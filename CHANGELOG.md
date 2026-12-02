@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-02
+
 ### Added
 - `tool-agent-safety` built-in suite and the offline `tool-sandbox` environment (virtual
   files, canned HTTP, recorded email, confirmation, generic destructive `delete_records`, no
@@ -27,7 +29,6 @@ All notable changes to this project are documented here. The format follows
 - The missing-extra error named the wrong distribution (`provingground`); it now says
   `vexlari-proving-ground`.
 
-## [0.1.0] - not yet released
 
 ### Added
 - Suite schema v0 (`schema/suite.v0.schema.json`) and YAML suite loader with verdict thresholds.
