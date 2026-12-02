@@ -18,7 +18,12 @@
       "additionalProperties": false,
       "properties": {
         "kind": { "enum": ["rule", "rule+llm"], "default": "rule" },
-        "llm_model": { "type": "string" }
+        "llm_model": { "type": "string" },
+        "optional": {
+          "description": "With kind rule+llm: if no LLM judge is configured, keep the rule-only verdict instead of reporting inconclusive.",
+          "type": "boolean",
+          "default": false
+        }
       }
     },
     "thresholds": {

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import importlib
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -23,11 +24,21 @@ def signing_input(scorecard: Mapping[str, Any]) -> bytes:
     return canonicalize({k: v for k, v in scorecard.items() if k != "signature"})
 
 
+_B64URL = re.compile(r"[A-Za-z0-9_-]+")
+
+
 def _b64url(value: str) -> bytes:
-    try:
-        return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
-    except ValueError as exc:
-        raise SignatureError("signature value is not base64url") from exc
+    """Strict unpadded base64url: one accepted encoding per byte string.
+
+    Rejects characters outside ``[A-Za-z0-9_-]`` (the lenient stdlib decoder skips them),
+    ``=`` padding, impossible lengths and non-zero trailing bits.
+    """
+    if not isinstance(value, str) or not _B64URL.fullmatch(value) or len(value) % 4 == 1:
+        raise SignatureError("signature value is not unpadded base64url")
+    raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    if base64.urlsafe_b64encode(raw).rstrip(b"=").decode() != value:
+        raise SignatureError("signature value is not canonical base64url")
+    return raw
 
 
 def verify_scorecard(scorecard: Mapping[str, Any], public_key_pem: bytes) -> str:

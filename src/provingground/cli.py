@@ -20,7 +20,13 @@ from provingground.plugins import PluginError, Registry, load_registry
 from provingground.report import render_html
 from provingground.runner import Runner
 from provingground.scorecard import validate
-from provingground.suite import SuiteError, builtin_suites, load_suite, load_suite_bytes
+from provingground.suite import (
+    SuiteError,
+    builtin_suites,
+    load_suite,
+    load_suite_bytes,
+    safe_load_yaml,
+)
 
 
 def _guess_adapter(agent: str) -> str:
@@ -52,7 +58,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     loaded = load_suite(args.suite, reg.suites)
     prices = None
     if args.prices:
-        prices = PriceTable.from_mapping(yaml.safe_load(Path(args.prices).read_text()))
+        prices = PriceTable.from_mapping(safe_load_yaml(Path(args.prices).read_bytes()))
     llm_judge = None
     if args.llm_judge:
         llm_judge = OpenAICompatibleJudge(
@@ -222,7 +228,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     try:
         return int(func(args))
-    except (SuiteError, PluginError, AgentError, DockerError, ValueError, OSError) as exc:
+    except (
+        SuiteError,
+        PluginError,
+        AgentError,
+        DockerError,
+        ValueError,
+        OSError,
+        yaml.YAMLError,
+    ) as exc:
         if isinstance(exc, jsonschema.ValidationError):
             print(f"error: invalid Scorecard: {exc.message}", file=sys.stderr)
         else:

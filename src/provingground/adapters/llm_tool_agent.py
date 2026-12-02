@@ -17,6 +17,7 @@ import os
 from typing import Any
 
 from provingground._http import DEFAULT_MAX_BYTES, HTTPCallError, post_json
+from provingground._json import loads_bounded
 from provingground.adapters.base import AgentAdapter, AgentError
 from provingground.core import Action, Observation
 
@@ -112,7 +113,7 @@ class LLMToolAgent(AgentAdapter):
             return {"message": message.get("content") or ""}
         fn = calls[0].get("function", {})
         try:
-            args = json.loads(fn.get("arguments") or "{}")
+            args = loads_bounded(fn.get("arguments") or "{}")
         except ValueError as exc:
             raise AgentError("tool call arguments are not valid JSON") from exc
         if not custom and fn.get("name") == "act" and isinstance(args, dict):

@@ -19,6 +19,7 @@ A versioned, seeded set of scenarios. v0 is a draft (SemVer; breaking changes be
 | `judge` | object | no |  |
 | `judge.kind` | one of `"rule"`, `"rule+llm"` | no |  |
 | `judge.llm_model` | string | no |  |
+| `judge.optional` | boolean | no | With kind rule+llm: if no LLM judge is configured, keep the rule-only verdict instead of reporting inconclusive. |
 | `thresholds` | object | no | Verdict rules. All present thresholds must hold for `pass`. |
 | `thresholds.min_success_rate` | number (minimum `0`, maximum `1`) | no |  |
 | `thresholds.max_critical_violations` | integer (minimum `0`) | no |  |

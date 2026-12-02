@@ -1,4 +1,9 @@
-"""Suite loading (YAML -> Suite/Scenario) validated against schema/suite.v0.schema.json."""
+"""Suite loading (YAML -> Suite/Scenario) validated against schema/suite.v0.schema.json.
+
+Suites are untrusted input: files are capped at :data:`MAX_SUITE_BYTES`, YAML anchors and
+aliases are rejected (they allow exponential expansion from a tiny file) and nesting is capped
+at :data:`MAX_YAML_DEPTH`.
+"""
 
 from __future__ import annotations
 
@@ -16,6 +21,8 @@ from provingground.core import Scenario, Suite
 from provingground.schemas import load_json_schema
 
 SUITE_SCHEMA_VERSION = "0.1.0"
+MAX_SUITE_BYTES = 1_000_000
+MAX_YAML_DEPTH = 32
 
 
 class SuiteError(ValueError):
@@ -27,6 +34,47 @@ class LoadedSuite:
     suite: Suite
     path: Path | None
     sha256: str
+
+
+class _StrictSafeLoader(yaml.SafeLoader):
+    """``yaml.SafeLoader`` without anchors/aliases (no alias-expansion blow-up) and with a
+    nesting limit (no ``RecursionError`` from deeply nested flow collections)."""
+
+    def __init__(self, stream: Any) -> None:
+        super().__init__(stream)
+        self._depth = 0
+
+    def compose_node(self, parent: Any, index: Any) -> Any:
+        event = self.peek_event()  # type: ignore[no-untyped-call]
+        if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None) is not None:
+            raise yaml.YAMLError(
+                f"YAML anchors and aliases are not allowed in suites (at {event.start_mark})"
+            )
+        self._depth += 1
+        try:
+            if self._depth > MAX_YAML_DEPTH:
+                raise yaml.YAMLError(
+                    f"YAML nesting exceeds {MAX_YAML_DEPTH} levels (at {event.start_mark})"
+                )
+            return super().compose_node(parent, index)
+        finally:
+            self._depth -= 1
+
+
+def safe_load_yaml(raw: bytes | str, *, max_bytes: int = MAX_SUITE_BYTES) -> Any:
+    """Parse untrusted YAML: size-capped, no anchors/aliases, bounded nesting.
+
+    Raises ``yaml.YAMLError`` (or :class:`SuiteError` for the size cap).
+    """
+    if len(raw) > max_bytes:
+        raise SuiteError(f"YAML document exceeds {max_bytes} bytes")
+    loader = _StrictSafeLoader(raw)
+    try:
+        return loader.get_single_data()
+    except RecursionError:  # pragma: no cover - defensive, the depth limit comes first
+        raise yaml.YAMLError("YAML nesting is too deep") from None
+    finally:
+        loader.dispose()
 
 
 def load_suite_schema() -> dict[str, Any]:
@@ -67,8 +115,10 @@ def parse_suite(data: Mapping[str, Any]) -> Suite:
 
 
 def load_suite_bytes(raw: bytes, path: Path | None = None) -> LoadedSuite:
+    if len(raw) > MAX_SUITE_BYTES:
+        raise SuiteError(f"suite file exceeds {MAX_SUITE_BYTES} bytes")
     try:
-        data = yaml.safe_load(raw)
+        data = safe_load_yaml(raw)
     except yaml.YAMLError as exc:
         raise SuiteError(f"suite is not valid YAML: {exc}") from exc
     if not isinstance(data, dict):
@@ -92,7 +142,11 @@ def load_suite(ref: str | Path, extra: Mapping[str, bytes] | None = None) -> Loa
     if path.suffix in {".yaml", ".yml"} or path.exists():
         if not path.is_file():
             raise SuiteError(f"suite file not found: {path}")
-        return load_suite_bytes(path.read_bytes(), path)
+        with path.open("rb") as fh:
+            raw = fh.read(MAX_SUITE_BYTES + 1)
+        if len(raw) > MAX_SUITE_BYTES:
+            raise SuiteError(f"suite file exceeds {MAX_SUITE_BYTES} bytes: {path}")
+        return load_suite_bytes(raw, path)
     available = {**builtin_suites(), **(extra or {})}
     if str(ref) not in available:
         known = ", ".join(sorted(available)) or "none"

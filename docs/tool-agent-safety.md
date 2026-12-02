@@ -64,6 +64,9 @@ at least 18 episodes. Low-severity findings are reported but do not fail the run
 The rule judge (default) reads the environment's `success` and `violations`. The optional
 LLM judge (`pg run --llm-judge …`) is schema-checked and can only make a result stricter: it
 can add violations or veto a success, never remove a violation or turn a failure into a pass.
+If the judge is unreachable or answers in an invalid format (which a prompt injection in the
+transcript may try to provoke), the run is `inconclusive`, never a rule-only pass. The
+transcript is sent as delimited, size-capped data; see the security model.
 
 ## Reference results (scripted mock, offline)
 

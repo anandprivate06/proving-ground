@@ -10,7 +10,8 @@ Protocol (one JSON object per line, each at most ``max_bytes``):
   ``{"id": n, "ok": false, "error": str}``
 
 The host reads exactly one line per request (bounded buffer) and kills the worker on any
-protocol violation: malformed, oversized, unsolicited or out-of-order (wrong ``id``) lines.
+protocol violation: malformed, oversized, too deeply nested (more than 64 levels),
+unsolicited or out-of-order (wrong ``id``) lines.
 
 Run as: ``python -m provingground.worker <agent-path>``. Inside the worker, file descriptor 1
 is redirected to stderr, so anything the agent prints cannot reach the protocol channel.
@@ -30,6 +31,7 @@ from typing import IO, Any
 
 import jsonschema
 
+from provingground._json import loads_bounded
 from provingground.adapters.base import AgentAdapter, AgentError, hash_path
 from provingground.core import Action, Observation
 
@@ -103,9 +105,9 @@ def serve(agent_path: str, stdin: IO[bytes], out: IO[bytes], max_bytes: int) -> 
             send({"ok": False, "error": "request exceeds size cap"})
             return 1
         try:
-            req = json.loads(line)
+            req = loads_bounded(line)
             validator.validate(req)
-        except (ValueError, jsonschema.ValidationError):
+        except (ValueError, RecursionError, jsonschema.ValidationError):
             send({"ok": False, "error": "malformed request"})
             return 1
         req_id = req["id"]
@@ -257,9 +259,11 @@ class ProcessAgent(AgentAdapter):
         if len(line) > self.max_bytes:
             raise self._violation("agent worker reply exceeds size cap")
         try:
-            resp = json.loads(line)
+            # Bounded depth: a deeply nested reply must be a protocol violation, never a
+            # RecursionError that aborts the run.
+            resp = loads_bounded(line)
             self._validator.validate(resp)
-        except (ValueError, jsonschema.ValidationError):
+        except (ValueError, RecursionError, jsonschema.ValidationError):
             raise self._violation("agent worker sent a malformed reply") from None
         if resp["id"] != req["id"]:
             raise self._violation("agent worker sent an unsolicited or out-of-order reply")
