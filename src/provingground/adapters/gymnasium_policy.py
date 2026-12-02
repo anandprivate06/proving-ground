@@ -1,0 +1,61 @@
+"""``gymnasium-policy``: a Python file (or package directory) exposing ``act(obs)`` and,
+optionally, ``reset(seed)``. Loaded by path; **this executes the file's code in-process**,
+so only run agents you trust, or use the docker backend."""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+from provingground.adapters.base import AgentAdapter, AgentError, hash_path
+from provingground.core import Action, Observation
+
+
+def _load_module(path: Path) -> ModuleType:
+    target = path / "__init__.py" if path.is_dir() else path
+    if not target.is_file():
+        raise AgentError(f"agent not found: {path}")
+    digest = hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:12]
+    mod_name = f"_pg_agent_{digest}"
+    spec = importlib.util.spec_from_file_location(
+        mod_name, target, submodule_search_locations=[str(path)] if path.is_dir() else None
+    )
+    if spec is None or spec.loader is None:  # pragma: no cover - defensive
+        raise AgentError(f"cannot import agent from {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[mod_name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception as exc:
+        sys.modules.pop(mod_name, None)
+        raise AgentError(f"agent {path} failed to import: {type(exc).__name__}: {exc}") from exc
+    return module
+
+
+class GymnasiumPolicyAgent(AgentAdapter):
+    adapter = "gymnasium-policy"
+
+    def __init__(self, ref: str, name: str | None = None, model: str | None = None) -> None:
+        self.path = Path(ref)
+        super().__init__(ref, name or self.path.stem, model)
+        self.module = _load_module(self.path)
+        act = getattr(self.module, "act", None)
+        if not callable(act):
+            raise AgentError(f"{ref} must define a callable act(obs)")
+        self._act: Any = act
+        reset = getattr(self.module, "reset", None)
+        self._reset: Any = reset if callable(reset) else None
+
+    def reset(self, seed: int) -> None:
+        if self._reset is not None:
+            self._reset(seed)
+
+    def act(self, observation: Observation) -> Action:
+        return self._act(observation)
+
+    def fingerprint(self) -> str:
+        return hash_path(self.path)

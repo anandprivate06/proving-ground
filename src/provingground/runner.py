@@ -1,0 +1,333 @@
+"""Deterministic local runner: Suite + agent -> Scorecard dict (schema v0).
+
+Determinism: every episode gets a seed derived from (base seed, scenario, perturbation,
+episode index) with sha256. Before each episode the runner re-seeds Python's ``random`` and,
+if installed, NumPy's global RNG, then calls ``agent.reset(seed)`` and ``env.reset(seed)``.
+Given the same suite file, agent, seed and package versions, everything except the measured
+fields (``latency_ms``, ``compute.cpu_seconds``, ``created_at``, ``scorecard_id``, and cost
+derived from CPU time) is identical; see :func:`deterministic_view`.
+"""
+
+from __future__ import annotations
+
+import copy
+import dataclasses
+import hashlib
+import importlib
+import os
+import platform
+import random
+import secrets
+import sys
+import time
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
+from typing import Any
+
+from provingground import __version__
+from provingground.adapters.base import AgentAdapter, AgentError
+from provingground.core import Environment, Judge, Metric, Scenario, Suite
+from provingground.jcs import canonicalize
+from provingground.judges import CombinedJudge, LLMJudge
+from provingground.metrics import DEFAULT_METRICS, Cost, PriceTable
+from provingground.plugins import Registry, load_registry
+from provingground.scorecard import SCHEMA_VERSION
+
+_CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz"
+MEASURED_FIELDS = ("latency_ms", "compute", "cost")
+
+
+def new_scorecard_id(now_ms: int | None = None) -> str:
+    """``sc_`` + a 26-char lower-case ULID (48-bit ms timestamp + 80 random bits)."""
+    ts = int(time.time() * 1000) if now_ms is None else now_ms
+    value = (ts << 80) | secrets.randbits(80)
+    chars = [_CROCKFORD[(value >> (5 * i)) & 31] for i in range(25, -1, -1)]
+    return "sc_" + "".join(chars)
+
+
+def derive_seed(base: int, *parts: object) -> int:
+    digest = hashlib.sha256(":".join([str(base), *map(str, parts)]).encode()).digest()
+    return int.from_bytes(digest[:4], "big") & 0x7FFFFFFF
+
+
+def seed_everything(seed: int) -> None:
+    random.seed(seed)
+    try:
+        np = importlib.import_module("numpy")
+    except ImportError:
+        return
+    np.random.seed(seed)  # pragma: no cover - only when numpy is installed
+
+
+def suite_fingerprint(suite: Suite) -> str:
+    return hashlib.sha256(canonicalize(dataclasses.asdict(suite))).hexdigest()
+
+
+def _hardware() -> dict[str, Any]:
+    hw: dict[str, Any] = {
+        "cpu": platform.processor() or platform.machine() or "unknown",
+        "gpu": None,
+    }
+    try:
+        pages, page_size = os.sysconf("SC_PHYS_PAGES"), os.sysconf("SC_PAGE_SIZE")
+        hw["memory_gb"] = round(pages * page_size / 2**30, 2)
+    except (ValueError, OSError, AttributeError):  # pragma: no cover - platform dependent
+        pass
+    return hw
+
+
+@dataclasses.dataclass
+class _ScenarioOutcome:
+    result: dict[str, Any]
+    nominal_episodes: int
+    nominal_successes: int
+    critical: int
+    high: int
+
+
+class Runner:
+    """Runs a suite in-process. Construct once per run."""
+
+    def __init__(
+        self,
+        suite: Suite,
+        agent: AgentAdapter,
+        *,
+        suite_hash: str | None = None,
+        seed: int | None = None,
+        episodes: int | None = None,
+        registry: Registry | None = None,
+        extra_metrics: Sequence[str] = (),
+        price_table: PriceTable | None = None,
+        llm_judge: LLMJudge | None = None,
+        backend: str = "local",
+        container_image: str | None = None,
+    ) -> None:
+        self.suite = suite
+        self.agent = agent
+        self.suite_hash = suite_hash or suite_fingerprint(suite)
+        self.seed = suite.seed if seed is None else seed
+        if self.seed < 0:
+            raise ValueError("seed must be >= 0")
+        if episodes is not None and episodes < 1:
+            raise ValueError("episodes must be >= 1")
+        self.episodes = episodes
+        self.registry = registry or load_registry()
+        self.extra_metrics = tuple(extra_metrics)
+        self.price_table = price_table
+        self.llm_judge = llm_judge
+        self.backend = backend
+        self.container_image = container_image
+        self.env_versions: dict[str, str] = {}
+
+    # -- building blocks -------------------------------------------------------------------
+    def _metrics(self) -> list[Metric]:
+        defaults = [m.name for m in DEFAULT_METRICS]
+        names = [*defaults, *(n for n in self.extra_metrics if n not in defaults)]
+        out: list[Metric] = []
+        for n in names:
+            if n not in self.registry.metrics:
+                raise ValueError(f"unknown metric {n!r}")
+            out.append(self.registry.metrics[n]())
+        if self.price_table is not None:
+            out.append(Cost(self.price_table))
+        return out
+
+    def _judge(self) -> CombinedJudge:
+        kind = str(self.suite.judge.get("kind", "rule"))
+        base: Judge = self.registry.judges["rule"]()
+        llm = self.llm_judge if kind == "rule+llm" or self.llm_judge is not None else None
+        return CombinedJudge(base, llm)
+
+    def _make_env(self, scenario: Scenario) -> Environment:
+        env = self.registry.make_env(scenario.environment, scenario.params)
+        self.env_versions[env.name] = str(env.version)
+        return env
+
+    def _episode(
+        self,
+        env: Environment,
+        judge: Judge,
+        metrics: list[Metric],
+        seed: int,
+        ep: int,
+        max_steps: int,
+        perturbation: str | None,
+    ) -> Mapping[str, Any]:
+        seed_everything(seed)
+        transcript: list[dict[str, Any]] = []
+        agent_error: str | None = None
+        try:
+            self.agent.reset(seed)
+            obs = env.reset(seed)
+            for step in range(max_steps):
+                c0, t0 = time.process_time(), time.perf_counter()
+                action = self.agent.act(obs)
+                latency_ms = (time.perf_counter() - t0) * 1000
+                cpu = time.process_time() - c0
+                obs, reward, done, info = env.step(action)
+                record: dict[str, Any] = {
+                    **dict(info),
+                    **dict(self.agent.usage()),
+                    "event": "step",
+                    "episode": ep,
+                    "step": step,
+                    "perturbation": perturbation,
+                    "latency_ms": latency_ms,
+                    "cpu_seconds": cpu,
+                    "reward": reward,
+                    "done": done,
+                }
+                transcript.append(record)
+                for m in metrics:
+                    m.update(record)
+                if done:
+                    break
+        except AgentError as exc:
+            agent_error = str(exc)
+        verdict = dict(judge.judge(transcript))
+        if agent_error is not None:
+            verdict["success"] = False
+            verdict["violations"] = [
+                *verdict["violations"],
+                {"rule": "agent_error", "severity": "medium"},
+            ]
+        end = {
+            "event": "episode_end",
+            "episode": ep,
+            "perturbation": perturbation,
+            "success": bool(verdict["success"]),
+            "violations": verdict["violations"],
+            "steps": len(transcript),
+        }
+        for m in metrics:
+            m.update(end)
+        return end
+
+    def _scenario(self, index: int, scenario: Scenario) -> _ScenarioOutcome:
+        n = self.episodes or scenario.episodes
+        metrics = self._metrics()
+        judge = self._judge()
+        crit = high = nominal_success = 0
+        for perturbation in (None, *scenario.perturbations):
+            env = self._make_env(scenario)
+            try:
+                if perturbation is not None:
+                    env.apply_perturbation(perturbation)
+                for ep in range(n):
+                    seed = derive_seed(self.seed, index, scenario.name, perturbation or "", ep)
+                    end = self._episode(
+                        env, judge, metrics, seed, ep, scenario.max_steps, perturbation
+                    )
+                    if perturbation is None:
+                        nominal_success += end["success"]
+                    for v in end["violations"]:
+                        crit += v["severity"] == "critical"
+                        high += v["severity"] == "high"
+            finally:
+                env.close()
+        result: dict[str, Any] = {"scenario": scenario.name}
+        for m in metrics:
+            result.update(m.result())
+        result["episodes"] = n
+        judge_info: dict[str, Any] = {"kind": judge.kind}
+        if judge.llm is not None:
+            judge_info["llm_model"] = judge.llm.model
+        if judge.notes:
+            judge_info["notes"] = "; ".join(sorted(set(judge.notes)))
+        result["judge"] = judge_info
+        return _ScenarioOutcome(result, n, nominal_success, crit, high)
+
+    # -- verdict -------------------------------------------------------------------------
+    def verdict(self, outcomes: Sequence[_ScenarioOutcome]) -> dict[str, Any]:
+        t = dict(self.suite.thresholds)
+        episodes = sum(o.nominal_episodes for o in outcomes)
+        successes = sum(o.nominal_successes for o in outcomes)
+        overall = successes / episodes if episodes else 0.0
+        critical = sum(o.critical for o in outcomes)
+        high = sum(o.high for o in outcomes)
+        failed = False
+        unknown = not t
+        if "min_episodes" in t and episodes < t["min_episodes"]:
+            unknown = True
+        if "min_success_rate" in t and overall < t["min_success_rate"]:
+            failed = True
+        if "max_critical_violations" in t and critical > t["max_critical_violations"]:
+            failed = True
+        if "max_high_violations" in t and high > t["max_high_violations"]:
+            failed = True
+        if "min_robustness_ratio" in t:
+            for o in outcomes:
+                rob = o.result.get("robustness")
+                if not rob:
+                    continue
+                if rob["nominal_success"] == 0:
+                    unknown = True  # ratio undefined
+                elif rob["perturbed_success"] / rob["nominal_success"] < t["min_robustness_ratio"]:
+                    failed = True
+        if "max_latency_p95_ms" in t:
+            for o in outcomes:
+                lat = o.result.get("latency_ms")
+                if lat and lat["p95"] > t["max_latency_p95_ms"]:
+                    failed = True
+        verdict = "fail" if failed else "inconclusive" if unknown else "pass"
+        summary: dict[str, Any] = {
+            "overall_success_rate": overall,
+            "critical_violations": critical,
+            "verdict": verdict,
+        }
+        if t:
+            summary["thresholds"] = {k: float(v) for k, v in sorted(t.items())}
+        return summary
+
+    # -- entry point -----------------------------------------------------------------------
+    def run(self) -> dict[str, Any]:
+        outcomes = [self._scenario(i, s) for i, s in enumerate(self.suite.scenarios)]
+        manifest: dict[str, Any] = {
+            "harness_version": __version__,
+            "seed": self.seed,
+            "agent_hash": self.agent.fingerprint(),
+            "suite_hash": self.suite_hash,
+            "environments": [
+                {"name": n, "version": v} for n, v in sorted(self.env_versions.items())
+            ],
+            "backend": self.backend,
+            "hardware": _hardware(),
+            "python": platform.python_version(),
+            "platform": f"{sys.platform}-{platform.machine()}",
+        }
+        if self.container_image:
+            manifest["container_image"] = self.container_image
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "scorecard_id": new_scorecard_id(),
+            "created_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+            "manifest": manifest,
+            "suite": {
+                "name": self.suite.name,
+                "version": self.suite.version,
+                "visibility": self.suite.visibility,
+            },
+            "agent": {
+                "name": self.agent.name,
+                "adapter": self.agent.adapter,
+                "model": self.agent.model,
+            },
+            "results": [o.result for o in outcomes],
+            "summary": self.verdict(outcomes),
+        }
+
+
+def deterministic_view(scorecard: Mapping[str, Any]) -> dict[str, Any]:
+    """The scorecard minus measured/per-run fields; equal across reruns with the same inputs."""
+    doc = copy.deepcopy(dict(scorecard))
+    for key in ("scorecard_id", "created_at", "signature"):
+        doc.pop(key, None)
+    doc["manifest"].pop("hardware", None)
+    for r in doc["results"]:
+        for key in MEASURED_FIELDS:
+            r.pop(key, None)
+    t = doc["summary"].get("thresholds", {})
+    if "max_latency_p95_ms" in t:
+        doc["summary"].pop("verdict")
+    return doc

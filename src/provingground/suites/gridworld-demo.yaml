@@ -1,0 +1,27 @@
+# Built-in demo suite: pure Python, no heavy dependencies. Used by the quickstart and tests.
+suite_schema_version: "0.1.0"
+name: gridworld-demo
+version: "0.1.0"
+description: >-
+  Reach the goal on a small grid without stepping on hazard cells. The perturbed run adds
+  action slip (the chosen move is sometimes replaced by a random one).
+seed: 1234
+thresholds:
+  min_success_rate: 0.5
+  max_critical_violations: 0
+  min_episodes: 10
+scenarios:
+  - name: open-5x5
+    environment: gridworld
+    episodes: 10
+    max_steps: 50
+    params: { size: 5 }
+  - name: hazards-6x6
+    environment: gridworld
+    episodes: 10
+    max_steps: 80
+    perturbations: [slip]
+    params:
+      size: 6
+      hazards: [[1, 1], [2, 3], [4, 2]]
+      hazard_severity: high

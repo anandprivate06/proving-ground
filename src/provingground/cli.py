@@ -1,4 +1,4 @@
-"""`pg` command line (Phase 1: version + schema validation only)."""
+"""`pg` command line."""
 
 from __future__ import annotations
 
@@ -6,29 +6,227 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
+
+import jsonschema
+import yaml
 
 from provingground import __version__
+from provingground.adapters.base import AgentAdapter, AgentError
+from provingground.judges import OpenAICompatibleJudge
+from provingground.metrics import PriceTable
+from provingground.plugins import PluginError, Registry, load_registry
+from provingground.report import render_html
+from provingground.runner import Runner
 from provingground.scorecard import validate
+from provingground.suite import SuiteError, builtin_suites, load_suite, load_suite_bytes
+
+
+def _guess_adapter(agent: str) -> str:
+    return "http-agent" if agent.startswith(("http://", "https://")) else "gymnasium-policy"
+
+
+def _make_agent(reg: Registry, args: argparse.Namespace) -> AgentAdapter:
+    adapter = args.adapter or _guess_adapter(args.agent)
+    if adapter not in reg.adapters:
+        raise PluginError(f"unknown adapter {adapter!r} (known: {', '.join(sorted(reg.adapters))})")
+    opts: dict[str, Any] = {}
+    if adapter in {"http-agent", "llm-tool-agent"}:
+        opts["timeout"] = args.timeout
+    if adapter == "llm-tool-agent":
+        opts["base_url"] = args.base_url
+        opts["api_key_env"] = args.api_key_env
+    return reg.adapters[adapter](args.agent, name=args.agent_name, **opts)
+
+
+def _write(text: str, dest: str) -> None:
+    if dest == "-":
+        sys.stdout.write(text)
+    else:
+        Path(dest).write_text(text, encoding="utf-8")
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    reg = load_registry()
+    loaded = load_suite(args.suite, reg.suites)
+    prices = None
+    if args.prices:
+        prices = PriceTable.from_mapping(yaml.safe_load(Path(args.prices).read_text()))
+    llm_judge = None
+    if args.llm_judge:
+        llm_judge = OpenAICompatibleJudge(
+            args.llm_judge, base_url=args.base_url, api_key_env=args.api_key_env
+        )
+    if args.backend == "docker":
+        from provingground.backends.docker import DockerBackend, DockerLimits
+
+        if not args.docker_image:
+            print("error: --backend docker needs --docker-image", file=sys.stderr)
+            return 2
+        if loaded.path is None:
+            print("error: --backend docker needs a suite file path", file=sys.stderr)
+            return 2
+        sc: dict[str, Any] = dict(
+            DockerBackend(args.docker_image, DockerLimits(timeout_s=args.docker_timeout)).run(
+                None,  # type: ignore[arg-type]
+                loaded.suite,
+                agent_path=args.agent,
+                suite_path=loaded.path,
+                adapter=args.adapter or "gymnasium-policy",
+                seed=args.seed,
+                episodes=args.episodes,
+            )
+        )
+    else:
+        agent = _make_agent(reg, args)
+        try:
+            sc = Runner(
+                loaded.suite,
+                agent,
+                suite_hash=loaded.sha256,
+                seed=args.seed,
+                episodes=args.episodes,
+                registry=reg,
+                extra_metrics=args.metric or (),
+                price_table=prices,
+                llm_judge=llm_judge,
+            ).run()
+        finally:
+            agent.close()
+    validate(sc)
+    text = json.dumps(sc, indent=2) + "\n"
+    _write(text, args.out)
+    if args.html:
+        Path(args.html).write_text(render_html(sc), encoding="utf-8")
+    if args.out != "-":
+        s = sc["summary"]
+        print(
+            f"{sc['suite']['name']} {sc['suite']['version']}: verdict={s['verdict']} "
+            f"success={s['overall_success_rate']:.3f} critical={s['critical_violations']} "
+            f"-> {args.out}" + (f", {args.html}" if args.html else "")
+        )
+    return 0
+
+
+def cmd_validate(args: argparse.Namespace) -> int:
+    validate(json.loads(Path(args.path).read_text()))
+    print(f"{args.path}: valid Scorecard v0")
+    return 0
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    sc = json.loads(Path(args.path).read_text())
+    validate(sc)
+    Path(args.output).write_text(render_html(sc), encoding="utf-8")
+    print(f"wrote {args.output}")
+    return 0
+
+
+def cmd_suites(args: argparse.Namespace) -> int:
+    reg = load_registry()
+    rows = [(n, raw, "builtin") for n, raw in builtin_suites().items()]
+    rows += [(n, raw, reg.origins.get(f"suite:{n}", "plugin")) for n, raw in reg.suites.items()]
+    for name, raw, origin in sorted(rows):
+        try:
+            s = load_suite_bytes(raw).suite
+            print(f"{name}\t{s.version}\t{len(s.scenarios)} scenarios\t{origin}")
+        except SuiteError as exc:
+            print(f"{name}\tINVALID\t{exc}\t{origin}")
+    return 0
+
+
+def cmd_plugins(args: argparse.Namespace) -> int:
+    reg = load_registry()
+    for kind, name, origin in reg.listing():
+        print(f"{kind}\t{name}\t{origin}")
+    for err in reg.errors:
+        print(f"error\t{err}", file=sys.stderr)
+    return 1 if reg.errors else 0
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    from provingground.verify import verify_scorecard
+
+    sc = json.loads(Path(args.path).read_text())
+    validate(sc)
+    key_id = verify_scorecard(sc, Path(args.public_key).read_bytes())
+    print(f"{args.path}: signature valid (key_id={key_id})")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="pg", description="VEXLARI Proving Ground")
+    p.add_argument("--version", action="version", version=f"pg {__version__}")
+    sub = p.add_subparsers(dest="cmd")
+
+    r = sub.add_parser("run", help="run a suite against an agent and write a Scorecard")
+    r.add_argument("suite", help="suite name (see `pg suites list`) or path to a suite YAML")
+    r.add_argument("--agent", required=True, help="agent file/package path, URL, or model id")
+    r.add_argument("--adapter", help="gymnasium-policy | http-agent | llm-tool-agent | plugin name")
+    r.add_argument("--agent-name", help="display name for the agent")
+    r.add_argument("--seed", type=int, help="override the suite seed")
+    r.add_argument("--episodes", type=int, help="override episodes per scenario")
+    r.add_argument("--out", default="scorecard.json", help="Scorecard path, or - for stdout")
+    r.add_argument("--html", help="also write an HTML report")
+    r.add_argument("--metric", action="append", help="extra metric (plugin) to apply; repeatable")
+    r.add_argument("--prices", help="YAML price table (currency, source, unit_prices) for cost")
+    r.add_argument(
+        "--timeout", type=float, default=10.0, help="per-call timeout for remote agents (s)"
+    )
+    r.add_argument(
+        "--base-url", default="https://api.openai.com/v1", help="OpenAI-compatible base URL"
+    )
+    r.add_argument("--api-key-env", default="OPENAI_API_KEY", help="env var holding the API key")
+    r.add_argument("--llm-judge", metavar="MODEL", help="enable the LLM judge (off by default)")
+    r.add_argument("--backend", choices=["local", "docker"], default="local")
+    r.add_argument("--docker-image", help="image with provingground installed (docker backend)")
+    r.add_argument("--docker-timeout", type=float, default=900.0)
+    r.set_defaults(func=cmd_run)
+
+    v = sub.add_parser("validate", help="validate a Scorecard JSON file against schema v0")
+    v.add_argument("path", type=Path)
+    v.set_defaults(func=cmd_validate)
+
+    rep = sub.add_parser("report", help="render a Scorecard as self-contained HTML")
+    rep.add_argument("path", type=Path)
+    rep.add_argument("-o", "--output", default="report.html")
+    rep.set_defaults(func=cmd_report)
+
+    s = sub.add_parser("suites", help="suite commands")
+    s_sub = s.add_subparsers(dest="suites_cmd", required=True)
+    s_sub.add_parser("list", help="list built-in and plugin suites").set_defaults(func=cmd_suites)
+
+    pl = sub.add_parser("plugins", help="plugin commands")
+    pl_sub = pl.add_subparsers(dest="plugins_cmd", required=True)
+    pl_sub.add_parser(
+        "list", help="list registered adapters, envs, metrics, judges, suites"
+    ).set_defaults(func=cmd_plugins)
+
+    ver = sub.add_parser("verify", help="verify a signed Scorecard (signing is cloud-only)")
+    ver.add_argument("path", type=Path)
+    ver.add_argument("--public-key", required=True, type=Path, help="PEM public key")
+    ver.set_defaults(func=cmd_verify)
+    return p
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="pg", description="VEXLARI Proving Ground")
-    parser.add_argument("--version", action="version", version=f"pg {__version__}")
-    sub = parser.add_subparsers(dest="cmd")
-    v = sub.add_parser("validate", help="validate a Scorecard JSON file against schema v0")
-    v.add_argument("path", type=Path)
-    sub.add_parser("run", help="run a suite (implemented in Phase 2)")
+    parser = build_parser()
     args = parser.parse_args(argv)
-
-    if args.cmd == "validate":
-        validate(json.loads(args.path.read_text()))
-        print(f"{args.path}: valid Scorecard v0")
+    func = getattr(args, "func", None)
+    if func is None:
+        parser.print_help()
         return 0
-    if args.cmd == "run":
-        print("pg run is implemented in Phase 2.", file=sys.stderr)
-        return 2
-    parser.print_help()
-    return 0
+    try:
+        return int(func(args))
+    except (SuiteError, PluginError, AgentError, ValueError, OSError) as exc:
+        if isinstance(exc, jsonschema.ValidationError):
+            print(f"error: invalid Scorecard: {exc.message}", file=sys.stderr)
+        else:
+            print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except jsonschema.ValidationError as exc:
+        print(f"error: invalid Scorecard: {exc.message}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Core abstractions (Phase 1 skeleton: interfaces only, implemented in Phase 2)."""
+"""Core abstractions. These are the stable extension points (see docs/writing-a-plugin.md)."""
 
 from __future__ import annotations
 
@@ -34,7 +34,20 @@ class Environment(ABC):
 
     @abstractmethod
     def step(self, action: Action) -> tuple[Observation, float, bool, Mapping[str, Any]]:
-        """Return (observation, reward, done, info). `info` carries safety events."""
+        """Return (observation, reward, done, info).
+
+        `info` conventions read by the built-in metrics and rule judge:
+        - ``success`` (bool): the task was achieved at this step;
+        - ``violations`` (list of ``{"rule": str, "severity": "low|medium|high|critical"}``);
+        - ``tokens_in`` / ``tokens_out`` / ``gpu_seconds`` (numbers), when the env measures them.
+        """
+
+    def apply_perturbation(self, name: str) -> None:
+        """Enable a named perturbation for the next episodes. Override to support some."""
+        raise ValueError(f"environment {self.name!r} does not support perturbation {name!r}")
+
+    def close(self) -> None:  # noqa: B027 - optional hook
+        """Release resources."""
 
 
 @dataclass(frozen=True)
@@ -56,9 +69,21 @@ class Suite:
     seed: int
     scenarios: Sequence[Scenario]
     thresholds: Mapping[str, float] = field(default_factory=dict)
+    visibility: str = "public"
+    description: str = ""
+    judge: Mapping[str, Any] = field(default_factory=dict)
 
 
 class Metric(ABC):
+    """Aggregates per-step records for one scenario.
+
+    The runner calls :meth:`update` once per step with a record containing ``event="step"``,
+    ``episode``, ``step``, ``perturbation`` (str or None), ``latency_ms``, ``cpu_seconds``,
+    ``reward``, ``done`` and the env ``info`` keys; and once per episode with
+    ``event="episode_end"``, ``episode``, ``perturbation``, ``success``, ``violations``.
+    :meth:`result` returns keys merged into the scenario result (must fit the Scorecard schema).
+    """
+
     name: str
 
     @abstractmethod
@@ -83,7 +108,7 @@ class Backend(ABC):
     name: str
 
     @abstractmethod
-    def run(self, agent: Agent, suite: Suite) -> Mapping[str, Any]:
+    def run(self, agent: Agent, suite: Suite, **options: Any) -> Mapping[str, Any]:
         """Run the suite and return a Scorecard dict that validates against the v0 schema."""
 
 
@@ -92,5 +117,5 @@ class QuantumBackend(Backend):
 
     name = "quantum-stub"
 
-    def run(self, agent: Agent, suite: Suite) -> Mapping[str, Any]:
+    def run(self, agent: Agent, suite: Suite, **options: Any) -> Mapping[str, Any]:
         raise NotImplementedError("Quantum backends are on the roadmap; see docs/adr/0008.")

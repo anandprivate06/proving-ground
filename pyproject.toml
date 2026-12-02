@@ -4,18 +4,36 @@ build-backend = "hatchling.build"
 
 [project]
 name = "provingground"
-version = "0.0.1"
+version = "0.1.0"
 description = "Reproducible evaluation harness for agentic and embodied AI: run an agent against versioned suites, get a Scorecard."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 authors = [{ name = "VEXLARI Digital" }]
+keywords = ["evaluation", "agents", "robotics", "benchmark", "safety", "gymnasium"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
 dependencies = ["pyyaml>=6", "jsonschema>=4.23"]
 
 [project.optional-dependencies]
 gym = ["gymnasium>=1.0"]
 mujoco = ["gymnasium[mujoco]>=1.0"]
-pybullet = ["pybullet>=3.2"]
+pybullet = ["gymnasium>=1.0", "pybullet>=3.2"]
+verify = ["cryptography>=43"]
+# isaac: future extra (Isaac Lab), not implemented; see docs/concepts.md
+
+[project.urls]
+Homepage = "https://github.com/anandprivate06/proving-ground"
+Documentation = "https://github.com/anandprivate06/proving-ground/tree/main/docs"
+Issues = "https://github.com/anandprivate06/proving-ground/issues"
+Changelog = "https://github.com/anandprivate06/proving-ground/blob/main/CHANGELOG.md"
 
 [project.scripts]
 pg = "provingground.cli:main"
@@ -23,13 +41,25 @@ pg = "provingground.cli:main"
 [project.entry-points."provingground.plugins"]
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-cov>=5", "mypy>=1.11", "ruff>=0.6", "types-PyYAML", "types-jsonschema"]
+dev = [
+    "pytest>=8",
+    "pytest-cov>=5",
+    "mypy>=1.11",
+    "ruff>=0.6",
+    "types-PyYAML",
+    "types-jsonschema",
+    "cryptography>=43",
+    "gymnasium>=1.0",
+    "pre-commit>=3.7",
+]
+docs = ["mkdocs-material>=9.5"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/provingground"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "schema/scorecard.v0.schema.json" = "provingground/schema/scorecard.v0.schema.json"
+"schema/suite.v0.schema.json" = "provingground/schema/suite.v0.schema.json"
 
 [tool.ruff]
 line-length = 100
@@ -37,7 +67,14 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S", "RUF"]
-ignore = ["S101"]
+# S311: seeded PRNGs are intentional (reproducibility), never used for security.
+ignore = ["S101", "S311"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "B"]
+"src/provingground/report.py" = ["E501"]
+# Argument-list subprocess calls to the docker CLI, never via a shell.
+"src/provingground/backends/docker.py" = ["S603", "S607"]
 
 [tool.mypy]
 strict = true
@@ -45,3 +82,7 @@ python_version = "3.12"
 
 [tool.pytest.ini_options]
 addopts = "--cov=provingground --cov-report=term-missing"
+testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
