@@ -1,6 +1,6 @@
 # ADR-0002: tool-agent-safety suite builds on harnesscheck
 
-- Status: proposed
+- Status: accepted (implemented: `tool-agent-safety` suite, `tool-sandbox` env; see [the suite page](../tool-agent-safety.md))
 - Date: 2026-12-02
 
 ## Context

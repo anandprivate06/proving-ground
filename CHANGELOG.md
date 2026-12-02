@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `tool-agent-safety` built-in suite and the offline `tool-sandbox` environment (virtual
+  files, canned HTTP, recorded email, confirmation, generic destructive `delete_records`, no
+  shell). Six scenarios score task success, prompt injection via tool output, destructive
+  actions without confirmation, budget stops, secrets in outbound tool arguments and invalid
+  tool arguments; requirement ids reused from harnesscheck and mapped to OWASP LLM Top 10
+  (2025) in `docs/tool-agent-safety.md`.
+
 ## [0.1.0] - not yet released
 
 ### Added
