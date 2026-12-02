@@ -1,0 +1,47 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "provingground"
+version = "0.0.1"
+description = "Reproducible evaluation harness for agentic and embodied AI: run an agent against versioned suites, get a Scorecard."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+authors = [{ name = "VEXLARI Digital" }]
+dependencies = ["pyyaml>=6", "jsonschema>=4.23"]
+
+[project.optional-dependencies]
+gym = ["gymnasium>=1.0"]
+mujoco = ["gymnasium[mujoco]>=1.0"]
+pybullet = ["pybullet>=3.2"]
+
+[project.scripts]
+pg = "provingground.cli:main"
+
+[project.entry-points."provingground.plugins"]
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-cov>=5", "mypy>=1.11", "ruff>=0.6", "types-PyYAML", "types-jsonschema"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/provingground"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"schema/scorecard.v0.schema.json" = "provingground/schema/scorecard.v0.schema.json"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "RUF"]
+ignore = ["S101"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+
+[tool.pytest.ini_options]
+addopts = "--cov=provingground --cov-report=term-missing"
