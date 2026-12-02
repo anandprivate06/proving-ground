@@ -71,14 +71,13 @@ def test_forged_or_malformed_replies_are_rejected() -> None:
     )
     with pytest.raises(AgentError, match="malformed"):
         forged.act({})
-    noaction = ProcessAgent(
-        [
-            sys.executable,
-            "-c",
-            "import sys; sys.stdin.readline(); print('{\"ok\": true}', flush=True)",
-        ],
-        "x.py",
+    echo = (
+        "import json, sys\n"
+        "req = json.loads(sys.stdin.readline())\n"
+        "print(json.dumps({'id': req['id'], 'ok': True}), flush=True)\n"
+        "sys.stdin.readline()\n"
     )
+    noaction = ProcessAgent([sys.executable, "-c", echo], "x.py")
     with pytest.raises(AgentError, match="no action"):
         noaction.act({})
     noaction.close()
@@ -90,14 +89,14 @@ def test_forged_or_malformed_replies_are_rejected() -> None:
 
 def test_serve_protocol_directly() -> None:
     inp = io.BytesIO(
-        b'{"op": "reset", "seed": 1}\n'
-        b'{"op": "act", "obs": {"position": [0, 0], "goal": [1, 1]}}\n'
-        b'{"op": "close"}\n'
+        b'{"id": 1, "op": "reset", "seed": 1}\n'
+        b'{"id": 2, "op": "act", "obs": {"position": [0, 0], "goal": [1, 1]}}\n'
+        b'{"id": 3, "op": "close"}\n'
     )
     out = io.BytesIO()
     assert serve(str(EXAMPLES / "greedy_agent.py"), inp, out, 10_000) == 0
     replies = [json.loads(x) for x in out.getvalue().splitlines()]
-    assert replies[0] == {"ok": True} and replies[2] == {"ok": True}
+    assert replies[0] == {"id": 1, "ok": True} and replies[2] == {"id": 3, "ok": True}
     assert "action" in replies[1]
 
 
@@ -113,15 +112,56 @@ def test_serve_rejects_bad_requests(data: bytes, code: int, error: str | None) -
     out = io.BytesIO()
     assert serve(str(EXAMPLES / "random_agent.py"), io.BytesIO(data), out, 100) == code
     if error:
-        assert json.loads(out.getvalue()) == {"ok": False, "error": error}
+        assert json.loads(out.getvalue()) == {"id": None, "ok": False, "error": error}
 
 
 def test_serve_bad_agent_and_large_action(tmp_path: Path) -> None:
     out = io.BytesIO()
-    assert serve(str(tmp_path / "missing.py"), io.BytesIO(b""), out, 1000) == 1
-    assert json.loads(out.getvalue())["ok"] is False
+    req = io.BytesIO(b'{"id": 4, "op": "reset", "seed": 0}\n')
+    assert serve(str(tmp_path / "missing.py"), req, out, 1000) == 1
+    reply = json.loads(out.getvalue())
+    assert reply["ok"] is False and reply["id"] == 4
     big = tmp_path / "big.py"
     big.write_text("def act(obs):\n    return 'x' * 500\n")
     out = io.BytesIO()
-    serve(str(big), io.BytesIO(b'{"op": "act", "obs": 1}\n'), out, 200)
+    serve(str(big), io.BytesIO(b'{"id": 1, "op": "act", "obs": 1}\n'), out, 200)
     assert json.loads(out.getvalue().splitlines()[0])["error"] == "response exceeds size cap"
+
+
+def test_unsolicited_output_kills_worker_and_memory_stays_bounded() -> None:
+    import time
+
+    spam = "import sys\nwhile True:\n    sys.stdout.write('x' * 100 + '\\n')\n"
+    a = ProcessAgent([sys.executable, "-c", spam], "x.py", max_bytes=10_000)
+    time.sleep(0.5)
+    # Nothing is read until a request is pending: the host buffer stays empty and the
+    # spammer is blocked on the OS pipe buffer.
+    assert a._lines.qsize() == 0 and a._buf == b""
+    with pytest.raises(AgentError, match="malformed"):
+        a.act({})
+    assert a.proc.poll() is not None  # killed
+    a.close()
+
+
+def test_extra_and_out_of_order_replies_are_violations() -> None:
+    extra = (
+        "import json, sys\n"
+        "req = json.loads(sys.stdin.readline())\n"
+        "r = json.dumps({'id': req['id'], 'ok': True, 'action': 1})\n"
+        "sys.stdout.write(r + '\\n' + r + '\\n'); sys.stdout.flush()\n"
+        "sys.stdin.readline()\n"
+    )
+    a = ProcessAgent([sys.executable, "-c", extra], "x.py")
+    with pytest.raises(AgentError, match="unsolicited output"):
+        a.act({})
+    assert a.proc.poll() is not None
+    wrong_id = (
+        "import json, sys\n"
+        "sys.stdin.readline()\n"
+        "print(json.dumps({'id': 999, 'ok': True, 'action': 1}), flush=True)\n"
+        "sys.stdin.readline()\n"
+    )
+    b = ProcessAgent([sys.executable, "-c", wrong_id], "x.py")
+    with pytest.raises(AgentError, match="out-of-order"):
+        b.act({})
+    assert b.proc.poll() is not None

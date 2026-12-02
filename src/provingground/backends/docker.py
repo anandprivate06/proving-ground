@@ -16,6 +16,7 @@ directory) is mounted, read-only. The image must have ``provingground`` installe
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -61,14 +62,27 @@ def docker_available() -> bool:
 
 
 def stage_agent(agent_path: Path, dest: Path) -> str:
-    """Copy only the agent file (or package dir) into ``dest``; return its in-container path."""
-    agent_path = agent_path.resolve()
+    """Copy only the agent file (or package dir) into ``dest``; return its in-container path.
+
+    Symlinks are rejected (anywhere in a package directory too): following them could copy
+    host files such as ``~/.ssh`` into the container.
+    """
+    agent_path = Path(os.path.abspath(agent_path))
+    if agent_path.is_symlink():
+        raise DockerError(f"agent path is a symlink, refusing to stage it: {agent_path}")
     if agent_path.is_dir():
+        for root, dirs, files in os.walk(agent_path, followlinks=False):
+            for entry in (*dirs, *files):
+                if Path(root, entry).is_symlink():
+                    raise DockerError(f"agent package contains a symlink: {Path(root, entry)}")
         shutil.copytree(
-            agent_path, dest / agent_path.name, ignore=shutil.ignore_patterns("__pycache__")
+            agent_path,
+            dest / agent_path.name,
+            symlinks=True,
+            ignore=shutil.ignore_patterns("__pycache__"),
         )
     elif agent_path.is_file():
-        shutil.copy2(agent_path, dest / agent_path.name)
+        shutil.copy2(agent_path, dest / agent_path.name, follow_symlinks=False)
     else:
         raise DockerError(f"agent not found: {agent_path}")
     return f"/pg/agent/{agent_path.name}"

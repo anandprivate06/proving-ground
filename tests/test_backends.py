@@ -114,3 +114,26 @@ def test_remote_backend_interface() -> None:
 
     out = Fake().run(None, Suite("s", "1", 0, ()), timeout=5)  # type: ignore[arg-type]
     assert out == {"run": "run1", "timeout": 5.0}
+
+
+def test_stage_agent_rejects_symlinks(tmp_path: Path) -> None:
+    host_secret = tmp_path / "host_secret"
+    host_secret.write_text("PRIVATE KEY")
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("def act(o):\n    return 0\n")
+    (pkg / "id_rsa").symlink_to(host_secret)
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    with pytest.raises(dk.DockerError, match="symlink"):
+        dk.stage_agent(pkg, dest)
+    (pkg / "id_rsa").unlink()
+    (pkg / "sub").mkdir()
+    (pkg / "sub" / "etc").symlink_to("/etc", target_is_directory=True)
+    with pytest.raises(dk.DockerError, match="symlink"):
+        dk.stage_agent(pkg, dest)
+    link = tmp_path / "agent.py"
+    link.symlink_to(host_secret)
+    with pytest.raises(dk.DockerError, match="symlink"):
+        dk.stage_agent(link, dest)
+    assert list(dest.iterdir()) == []
