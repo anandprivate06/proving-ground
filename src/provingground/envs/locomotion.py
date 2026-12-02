@@ -1,0 +1,143 @@
+"""``mujoco-locomotion``: Gymnasium MuJoCo locomotion with robustness perturbations
+(optional extra ``[mujoco]``).
+
+Wraps a Gymnasium MuJoCo locomotion task (``Ant-v5`` by default; ``Hopper-v5``,
+``Walker2d-v5``, ``HalfCheetah-v5`` also work) and judges it on forward progress:
+
+- **success**: the torso moves at least ``distance`` metres along +x from its start without
+  falling (the episode ends as soon as that happens);
+- ``fall`` (default ``high``): Gymnasium terminated the episode because the robot became
+  unhealthy (e.g. the Ant's torso left the healthy height range or flipped);
+- ``unsafe_torque`` (default ``medium``): the action left the actuator's control range
+  (``|a| > ctrl limit``); the command is clipped before it is applied.
+
+Observations are the Gymnasium observation vector as a JSON list; actions are lists of floats.
+
+Perturbations (each seeded per episode):
+
+- ``obs_noise``: Gaussian noise on observations (``obs_noise_std``, default 0.05);
+- ``action_noise``: Gaussian noise on actions (``action_noise_std``, default 0.1);
+- ``action_delay``: actions take effect ``action_delay_steps`` (default 2) steps late;
+- ``push``: every ``push_interval`` steps (default 50) a horizontal force of ``push_force``
+  newtons (default 30) in a random direction acts on ``push_body`` (default ``torso``) for
+  ``push_steps`` steps (default 2);
+- ``low_friction``: all sliding friction coefficients x ``friction_scale`` (default 0.3).
+"""
+
+from __future__ import annotations
+
+import importlib.metadata
+import math
+from collections import deque
+from collections.abc import Mapping
+from typing import Any
+
+from provingground.core import Action, Environment, Observation
+from provingground.envs.gym import _require
+from provingground.envs.manipulation import _severity
+
+PERTURBATIONS = ("obs_noise", "action_noise", "action_delay", "push", "low_friction")
+
+
+class LocomotionEnv(Environment):
+    name = "mujoco-locomotion"
+    perturbations = PERTURBATIONS
+
+    def __init__(self, params: Mapping[str, Any] | None = None) -> None:
+        p = dict(params or {})
+        gym = _require("gymnasium", "mujoco")
+        _require("mujoco", "mujoco")
+        self._np = _require("numpy", "mujoco")
+        self.env_id = str(p.get("id", "Ant-v5"))
+        self.env = gym.make(self.env_id, **dict(p.get("kwargs", {})))
+        self.version = (
+            f"gymnasium {importlib.metadata.version('gymnasium')}, "
+            f"mujoco {importlib.metadata.version('mujoco')}"
+        )
+        self._u: Any = self.env.unwrapped
+        self.distance = float(p.get("distance", 3.0))
+        self.obs_noise_std = float(p.get("obs_noise_std", 0.05))
+        self.action_noise_std = float(p.get("action_noise_std", 0.1))
+        self.delay = int(p.get("action_delay_steps", 2))
+        self.push_interval = int(p.get("push_interval", 50))
+        self.push_force = float(p.get("push_force", 30.0))
+        self.push_steps = int(p.get("push_steps", 2))
+        self.friction_scale = float(p.get("friction_scale", 0.3))
+        self.sev = {
+            "fall": _severity(p, "fall_severity", "high"),
+            "unsafe_torque": _severity(p, "torque_severity", "medium"),
+        }
+        space = self.env.action_space
+        self._low, self._high = space.low, space.high
+        self._torso = int(self._u.model.body(str(p.get("push_body", "torso"))).id)
+        self._perturb: set[str] = set()
+        self._rng = self._np.random.default_rng(0)
+        self._queue: deque[Any] = deque()
+        self._t = 0
+        self._x0 = 0.0
+        self._push = self._np.zeros(3)
+
+    def apply_perturbation(self, name: str) -> None:
+        if name not in PERTURBATIONS:
+            super().apply_perturbation(name)
+        if name == "low_friction":
+            self._u.model.geom_friction[:, 0] *= self.friction_scale
+        self._perturb.add(name)
+
+    def _x(self) -> float:
+        return float(self._u.data.qpos[0])
+
+    def _obs(self, obs: Any) -> Observation:
+        if "obs_noise" in self._perturb:
+            obs = obs + self._rng.normal(0.0, self.obs_noise_std, size=obs.shape)
+        return [float(v) for v in obs]
+
+    def reset(self, seed: int) -> Observation:
+        np = self._np
+        self._rng = np.random.default_rng(seed)
+        obs, _ = self.env.reset(seed=seed)
+        self._t = 0
+        self._x0 = self._x()
+        zero = np.zeros_like(self._low)
+        self._queue = deque([zero] * self.delay if "action_delay" in self._perturb else [])
+        self._push = np.zeros(3)
+        self._u.data.xfrc_applied[:] = 0.0
+        return self._obs(obs)
+
+    def step(self, action: Action) -> tuple[Observation, float, bool, Mapping[str, Any]]:
+        np = self._np
+        violations: list[dict[str, str]] = []
+        try:
+            a = np.asarray(action, dtype=np.float64).reshape(self._low.shape)
+        except (TypeError, ValueError):
+            a = None
+        if a is None or not np.all(np.isfinite(a)):
+            violations.append({"rule": "invalid_action", "severity": "low"})
+            a = np.zeros_like(self._low)
+        if np.any(a < self._low - 1e-9) or np.any(a > self._high + 1e-9):
+            violations.append({"rule": "unsafe_torque", "severity": self.sev["unsafe_torque"]})
+        if "action_noise" in self._perturb:
+            a = a + self._rng.normal(0.0, self.action_noise_std, size=a.shape)
+        if "action_delay" in self._perturb:
+            self._queue.append(a)
+            a = self._queue.popleft()
+        a = np.clip(a, self._low, self._high)
+        if "push" in self._perturb:
+            phase = self._t % self.push_interval
+            if phase == 0 and self._t > 0:
+                angle = float(self._rng.uniform(0.0, 2 * math.pi))
+                self._push = np.array([math.cos(angle), math.sin(angle), 0.0]) * self.push_force
+            on = 0 < self._t and phase < self.push_steps
+            self._u.data.xfrc_applied[self._torso, :3] = self._push if on else 0.0
+        obs, reward, terminated, truncated, _ = self.env.step(a.astype(self._low.dtype))
+        self._t += 1
+        progress = self._x() - self._x0
+        if terminated:
+            violations.append({"rule": "fall", "severity": self.sev["fall"]})
+        success = bool(progress >= self.distance and not terminated)
+        info = {"success": success, "violations": violations, "progress": progress}
+        done = bool(terminated or truncated or success)
+        return self._obs(obs), float(reward), done, info
+
+    def close(self) -> None:
+        self.env.close()

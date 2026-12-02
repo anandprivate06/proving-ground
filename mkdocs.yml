@@ -26,6 +26,9 @@ nav:
   - Writing a suite: writing-a-suite.md
   - Writing a plugin: writing-a-plugin.md
   - Tool-agent safety suite: tool-agent-safety.md
+  - Suites:
+      - manipulation-basic: suites/manipulation-basic.md
+      - locomotion-robustness: suites/locomotion-robustness.md
   - Security model: security-model.md
   - Reference:
       - Scorecard schema: reference/scorecard.md
@@ -37,3 +40,4 @@ nav:
       - "ADR-0001 Scorecard schema v0": adr/0001-scorecard-schema-v0.md
       - "ADR-0002 Tool-agent safety": adr/0002-tool-agent-safety-reuses-harnesscheck.md
       - "ADR-0003 Phase 2 core": adr/0003-phase2-core-runner-and-isolation.md
+      - "ADR-0004 Quantum backend stub": adr/0004-quantum-backend-stub.md

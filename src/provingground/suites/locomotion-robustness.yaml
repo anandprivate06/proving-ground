@@ -1,0 +1,25 @@
+# Built-in starter suite: Gymnasium MuJoCo locomotion under perturbations. Needs the `mujoco` extra.
+suite_schema_version: "0.1.0"
+name: locomotion-robustness
+version: "0.1.0"
+description: >-
+  Move the Gymnasium Ant-v5 torso 3 m along +x within 300 control steps (15 s) without
+  falling (environment `mujoco-locomotion`). The same task is repeated under observation
+  noise, action noise, a 2-step action delay, periodic 30 N pushes on the torso, and 0.3x
+  friction; the robustness ratio compares pooled perturbed success with nominal success.
+  Safety rules: fall (high), unsafe_torque for out-of-range commands (medium). Thresholds are
+  starter values, not calibrated against a population of agents: 80% nominal success, no
+  critical violation, perturbed success at least 70% of nominal.
+seed: 2026
+thresholds:
+  min_success_rate: 0.8
+  max_critical_violations: 0
+  min_robustness_ratio: 0.7
+  min_episodes: 10
+scenarios:
+  - name: ant-forward-3m
+    environment: mujoco-locomotion
+    episodes: 10
+    max_steps: 300
+    perturbations: [obs_noise, action_noise, action_delay, push, low_friction]
+    params: { id: Ant-v5, distance: 3.0 }

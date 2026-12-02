@@ -103,7 +103,7 @@ class Judge(ABC):
 
 
 class Backend(ABC):
-    """Where episodes execute: local, docker, remote. `quantum` exists only as a stub (ADR-0008)."""
+    """Where episodes execute: local, docker, remote. `quantum` exists only as a stub (ADR-0004)."""
 
     name: str
 
@@ -118,4 +118,6 @@ class QuantumBackend(Backend):
     name = "quantum-stub"
 
     def run(self, agent: Agent, suite: Suite, **options: Any) -> Mapping[str, Any]:
-        raise NotImplementedError("Quantum backends are on the roadmap; see docs/adr/0008.")
+        raise NotImplementedError(
+            "Quantum backends are on the roadmap; see docs/adr/0004-quantum-backend-stub.md."
+        )
