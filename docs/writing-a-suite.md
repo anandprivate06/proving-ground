@@ -25,6 +25,12 @@ scenarios:
 
 Field reference: [Suite schema](reference/suite.md). Rules of thumb:
 
+- **Plain YAML only.** Anchors, aliases and merge keys (`&a`, `*a`, `<<:`) are rejected,
+  files are limited to 1 MB and nesting to 32 levels.
+- **Declaring an LLM judge.** `judge: {kind: rule+llm}` means the suite needs the LLM judge;
+  run without `--llm-judge`, the verdict is `inconclusive`. Add `optional: true` if the
+  rule-only verdict is acceptable.
+
 - **Version everything.** The Scorecard records the suite name, version and sha256 of the
   exact file bytes. Changing a scenario without bumping `version` makes Scorecards
   incomparable.

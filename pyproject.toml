@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "vexlari-proving-ground"
-version = "0.1.0"
+version = "0.1.1"
 description = "Reproducible evaluation harness for agentic and embodied AI: run an agent against versioned suites, get a Scorecard."
 readme = "README.md"
 license = "Apache-2.0"
@@ -31,7 +31,7 @@ verify = ["cryptography>=43"]
 
 [project.urls]
 Homepage = "https://github.com/anandprivate06/proving-ground"
-Documentation = "https://github.com/anandprivate06/proving-ground/tree/main/docs"
+Documentation = "https://proving-docs.vexlari.tech/"
 Issues = "https://github.com/anandprivate06/proving-ground/issues"
 Changelog = "https://github.com/anandprivate06/proving-ground/blob/main/CHANGELOG.md"
 

@@ -2,11 +2,13 @@
 
 > Prove your AI agent works before it touches the real world.
 
+[![Docs](https://img.shields.io/badge/docs-proving--docs.vexlari.tech-blue)](https://proving-docs.vexlari.tech/)
+
 `provingground` runs an agent or robot policy against versioned, seeded scenario suites
 (simulation and tool use) and produces a reproducible **Scorecard**: task success, safety
 violations, robustness, latency, compute and cost per task.
 
-**Status: alpha (0.1.0, unreleased).** Core runner, adapters, metrics, judges, docker
+**Status: alpha (0.1.1).** Core runner, adapters, metrics, judges, docker
 sandbox and four suites are in place: `gridworld-demo`, `manipulation-basic` and
 `locomotion-robustness` (MuJoCo extra), and `tool-agent-safety`. Schemas are v0 drafts.
 
@@ -36,6 +38,8 @@ built-in `gridworld`; Gymnasium, MuJoCo and PyBullet via extras (`[gym]`, `[mujo
 `[pybullet]`). Untrusted agents: `--backend docker` (see the security model).
 
 ## Documentation
+Full documentation: **https://proving-docs.vexlari.tech/** (built from [`docs/`](docs/)).
+
 - [Quickstart](docs/quickstart.md) · [Concepts](docs/concepts.md) ·
   [Writing a suite](docs/writing-a-suite.md) · [Writing a plugin](docs/writing-a-plugin.md) ·
   [Security model](docs/security-model.md)

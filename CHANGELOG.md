@@ -6,6 +6,41 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-02
+
+### Security
+- **LLM judge fails closed.** Previously, if the optional LLM judge raised or returned an
+  answer that did not match its schema, the rule-only verdict was kept, so a prompt injection
+  that merely broke the judge's output format could turn a judge-detected failure into a pass;
+  some malformed completions (`TypeError`, `IndexError`) aborted the run instead. Now any
+  judge failure adds an `llm_judge_unavailable` (high) violation, is noted in
+  `results[].judge.notes`, and makes the run verdict `inconclusive`.
+- The LLM judge receives the transcript as data: deterministic ASCII-only JSON lines inside
+  `BEGIN_TRANSCRIPT_<id>`/`END_TRANSCRIPT_<id>` markers tagged with the text's SHA-256,
+  capped at 200 KB by default (`max_transcript_bytes`; head and tail steps kept, truncation
+  noted). Prompt-injection handling is documented in `docs/security-model.md`.
+- A declared LLM judge is never silently dropped: a suite with `judge.kind: rule+llm` run
+  without an LLM judge records `results[].judge.kind: rule` with the note
+  `declared llm judge not configured`, and the verdict is `inconclusive`. New suite field
+  `judge.optional: true` keeps the rule-only verdict.
+- A deeply nested reply from an agent (process worker, docker backend, `http-agent`,
+  `llm-tool-agent` tool arguments) raised `RecursionError` and aborted the run. Untrusted JSON
+  is now parsed with a nesting limit (64 levels) and a size cap, and violations become agent
+  errors.
+- An action the environment cannot interpret (for example `[1]` on `gridworld`) aborted the
+  run. Exceptions such as `TypeError`/`ValueError`/`KeyError` from `env.step` are now scored
+  as an `agent_error` for that episode.
+- `pg verify` decodes signature values as strict unpadded base64url: characters outside
+  `[A-Za-z0-9_-]` (previously skipped), `=` padding and non-canonical trailing bits are
+  rejected, so a signature has exactly one accepted encoding.
+- Suite YAML is loaded with a safe loader that rejects anchors, aliases and merge keys (an
+  alias "bomb" of a few hundred bytes could expand to 10^8 nodes), limits nesting to 32
+  levels and files to 1 MB. The `--prices` file uses the same loader.
+
+### Changed
+- Documentation URL is now https://proving-docs.vexlari.tech/ (README badge, package
+  metadata, `site_url`).
+
 ## [0.1.0] - 2026-12-02
 
 ### Added

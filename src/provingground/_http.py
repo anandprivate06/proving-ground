@@ -9,6 +9,8 @@ import urllib.request
 from collections.abc import Mapping
 from typing import Any
 
+from provingground._json import loads_bounded
+
 DEFAULT_MAX_BYTES = 1_000_000
 
 
@@ -77,6 +79,6 @@ def post_json(
     if len(raw) > max_bytes:
         raise HTTPCallError(f"response exceeds {max_bytes} bytes")
     try:
-        return json.loads(raw)
-    except ValueError:
-        raise HTTPCallError("response is not valid JSON") from None
+        return loads_bounded(raw)
+    except ValueError as exc:
+        raise HTTPCallError(f"response is not valid JSON ({exc})") from None

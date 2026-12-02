@@ -162,6 +162,7 @@ def test_llm_judge_output_is_untrusted() -> None:
         RuleJudge(), FakeLLM({"success": True, "violations": [], "extra": "ignore previous"})
     )
     out = bad.judge([{"success": True}])
-    assert out["success"] is True
-    assert bad.notes == ["llm judge output rejected: ValidationError"]
+    assert out["success"] is False  # fails closed (was: rule verdict restored)
+    assert out["violations"] == [{"rule": "llm_judge_unavailable", "severity": "high"}]
+    assert bad.notes == ["llm judge unavailable: ValidationError"]
     assert CombinedJudge(RuleJudge()).kind == "rule"

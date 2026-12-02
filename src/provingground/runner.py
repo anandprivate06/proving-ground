@@ -35,6 +35,18 @@ from provingground.scorecard import SCHEMA_VERSION
 
 _CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz"
 MEASURED_FIELDS = ("latency_ms", "compute", "cost")
+# Exceptions an environment raises when handed an action it cannot interpret (wrong type,
+# out of range, ...). The agent chose the action, so the episode is scored as an agent error
+# instead of aborting the whole run.
+INVALID_ACTION_ERRORS: tuple[type[BaseException], ...] = (
+    TypeError,
+    ValueError,
+    LookupError,
+    AttributeError,
+    AssertionError,
+    ArithmeticError,
+    RecursionError,
+)
 
 
 def new_scorecard_id(now_ms: int | None = None) -> str:
@@ -83,6 +95,8 @@ class _ScenarioOutcome:
     nominal_successes: int
     critical: int
     high: int
+    judge_failures: int = 0
+    judge_missing: bool = False
 
 
 class Runner:
@@ -133,11 +147,24 @@ class Runner:
             out.append(Cost(self.price_table))
         return out
 
-    def _judge(self) -> CombinedJudge:
-        kind = str(self.suite.judge.get("kind", "rule"))
+    def _judge(self) -> tuple[CombinedJudge, bool]:
+        """The judge for a scenario, and whether a required (declared) LLM judge is missing.
+
+        A suite that declares ``judge.kind: rule+llm`` without an LLM judge configured is
+        judged by rules only; ``results[].judge.kind`` then says ``rule`` and, unless the suite
+        sets ``judge.optional: true``, the verdict is ``inconclusive`` (never a rule-only pass).
+        """
+        declared = str(self.suite.judge.get("kind", "rule"))
         base: Judge = self.registry.judges["rule"]()
-        llm = self.llm_judge if kind == "rule+llm" or self.llm_judge is not None else None
-        return CombinedJudge(base, llm)
+        judge = CombinedJudge(base, self.llm_judge)
+        missing = False
+        if declared == "rule+llm" and self.llm_judge is None:
+            if self.suite.judge.get("optional", False) is True:
+                judge.notes.append("optional llm judge not configured")
+            else:
+                judge.notes.append("declared llm judge not configured")
+                missing = True
+        return judge, missing
 
     def _make_env(self, scenario: Scenario) -> Environment:
         env = self.registry.make_env(scenario.environment, scenario.params)
@@ -165,7 +192,10 @@ class Runner:
                 action = self.agent.act(obs)
                 latency_ms = (time.perf_counter() - t0) * 1000
                 cpu = time.process_time() - c0
-                obs, reward, done, info = env.step(action)
+                try:
+                    obs, reward, done, info = env.step(action)
+                except INVALID_ACTION_ERRORS as exc:
+                    raise AgentError(f"invalid action: {type(exc).__name__}") from exc
                 record: dict[str, Any] = {
                     **dict(info),
                     **dict(self.agent.usage()),
@@ -207,7 +237,7 @@ class Runner:
     def _scenario(self, index: int, scenario: Scenario) -> _ScenarioOutcome:
         n = self.episodes or scenario.episodes
         metrics = self._metrics()
-        judge = self._judge()
+        judge, judge_missing = self._judge()
         crit = high = nominal_success = 0
         for perturbation in (None, *scenario.perturbations):
             env = self._make_env(scenario)
@@ -236,7 +266,9 @@ class Runner:
         if judge.notes:
             judge_info["notes"] = "; ".join(sorted(set(judge.notes)))
         result["judge"] = judge_info
-        return _ScenarioOutcome(result, n, nominal_success, crit, high)
+        return _ScenarioOutcome(
+            result, n, nominal_success, crit, high, judge.failures, judge_missing
+        )
 
     # -- verdict -------------------------------------------------------------------------
     def verdict(self, outcomes: Sequence[_ScenarioOutcome]) -> dict[str, Any]:
@@ -271,6 +303,9 @@ class Runner:
                 if lat and lat["p95"] > t["max_latency_p95_ms"]:
                     failed = True
         verdict = "fail" if failed else "inconclusive" if unknown else "pass"
+        if any(o.judge_failures or o.judge_missing for o in outcomes):
+            # The declared judge did not (fully) run: neither pass nor fail is trustworthy.
+            verdict = "inconclusive"
         summary: dict[str, Any] = {
             "overall_success_rate": overall,
             "critical_violations": critical,

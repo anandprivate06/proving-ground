@@ -17,5 +17,5 @@ robustness under perturbations, latency, compute and (with your own price table)
 
 Start with the [Quickstart](quickstart.md), then read [Concepts](concepts.md).
 
-Status: **alpha (v0.1.0)**. The Scorecard and suite schemas are v0 drafts and may change
+Status: **alpha (v0.1.1)**. The Scorecard and suite schemas are v0 drafts and may change
 before 1.0.

@@ -34,10 +34,15 @@ meter is integrated), `cost` (only with `--prices`).
 Judges: the **rule judge** (default) reads `info["success"]` and `info["violations"]`. The
 **LLM judge** (`--llm-judge MODEL`, OpenAI-compatible) is off by default. Its output is
 untrusted: it must match a strict JSON Schema, and it can only make an outcome stricter
-(add violations, veto success). Rejected outputs are noted in `results[].judge.notes`.
+(add violations, veto success). It fails closed: if the judge call fails or its answer is
+invalid, the episode gets an `llm_judge_unavailable` (high) violation, the reason is noted in
+`results[].judge.notes`, and the run verdict is `inconclusive`. A suite that declares
+`judge: {kind: rule+llm}` run without `--llm-judge` is also `inconclusive` (and
+`results[].judge.kind` says `rule`), unless the suite sets `judge.optional: true`.
 
-An agent that raises (`AgentError`) fails that episode with an `agent_error` (medium)
-violation.
+An agent that raises (`AgentError`), or whose action makes the environment raise (for example
+a list where a move number is expected), fails that episode with an `agent_error` (medium)
+violation; the rest of the run continues.
 
 ## Verdict
 All present thresholds must hold for `pass`; any violated threshold gives `fail`;
