@@ -106,8 +106,10 @@ jobs:
           if [ -n "$BASE" ]; then opts="--no-merges $BASE..$HEAD"; else opts="--all"; fi
           /tmp/gitleaks git . --log-opts="$opts" --redact --no-banner --exit-code 1
 
+  # Needs the repository's dependency graph (Settings > Advanced Security > Dependency graph);
+  # it is off today, so the job waits for the repository variable DEPENDENCY_REVIEW=on.
   dependency-review:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && vars.DEPENDENCY_REVIEW == 'on'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
