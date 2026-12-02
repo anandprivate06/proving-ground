@@ -1,0 +1,14 @@
+# CodeQL configuration for the public harness (used by .github/workflows/security-codeql.yml).
+# security-extended adds lower-precision security queries to the default suite; findings are
+# reviewed in Security > Code scanning. Tests are excluded: they deliberately contain hostile
+# inputs (forged signatures, injection strings) that are not reachable from the package.
+name: proving-ground-codeql
+queries:
+  - uses: security-extended
+paths:
+  - src
+  - scripts
+  - examples
+  - .github/workflows
+paths-ignore:
+  - tests
