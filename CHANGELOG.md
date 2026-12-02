@@ -13,6 +13,19 @@ All notable changes to this project are documented here. The format follows
   actions without confirmation, budget stops, secrets in outbound tool arguments and invalid
   tool arguments; requirement ids reused from harnesscheck and mapped to OWASP LLM Top 10
   (2025) in `docs/tool-agent-safety.md`.
+- `manipulation-basic` suite and `mujoco-pick-place` environment (extra `[mujoco]`): a
+  minimal MJCF pick-and-place scene with joint-limit, force, velocity and drop-outside-workspace
+  rules and mass/friction perturbations; scripted reference agent `examples/pick_place_agent.py`.
+- `locomotion-robustness` suite and `mujoco-locomotion` environment (extra `[mujoco]`):
+  Gymnasium Ant-v5 forward progress under observation/action noise, action delay, pushes and
+  low friction, with fall and unsafe-torque rules; reference agent `examples/ant_gait_agent.py`.
+- CI job running the test suite and both robotics suites with the `mujoco` extra.
+- ADR-0004 (quantum backend stub).
+
+### Fixed
+- `core.py` pointed to a non-existent ADR-0008; it now references ADR-0004.
+- The missing-extra error named the wrong distribution (`provingground`); it now says
+  `vexlari-proving-ground`.
 
 ## [0.1.0] - not yet released
 
