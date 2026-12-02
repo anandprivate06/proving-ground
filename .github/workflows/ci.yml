@@ -1,15 +1,49 @@
 name: ci
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@v5
-      - run: uv sync
+        with: { python-version: "${{ matrix.python }}" }
+      - run: uv sync --python ${{ matrix.python }}
       - run: uv run python scripts/check_no_private_imports.py
       - run: uv run ruff check .
+      - run: uv run ruff format --check .
       - run: uv run mypy src
       - run: uv run pytest --cov-fail-under=85
+      - run: uv run python scripts/gen_schema_docs.py --check
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@v5
+      - run: uv run --group docs mkdocs build --strict
+  quickstart:
+    # The documented install path: a clean venv, pip install, run the demo suite.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: |
+          python -m venv /tmp/venv
+          /tmp/venv/bin/pip install .
+          /tmp/venv/bin/pg run gridworld-demo --agent examples/random_agent.py --out /tmp/sc.json --html /tmp/r.html
+          /tmp/venv/bin/pg validate /tmp/sc.json

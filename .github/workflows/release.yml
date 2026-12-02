@@ -1,0 +1,110 @@
+name: release
+# Tag vX.Y.Z -> build, SBOM, Sigstore signatures, SLSA provenance,
+# TestPyPI, then PyPI (Trusted Publishing), then a GitHub release.
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      hashes: ${{ steps.hash.outputs.hashes }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@v5
+        with: { python-version: "3.12" }
+      - name: Tag matches package version
+        run: |
+          version=$(uv run --no-project python -c "import re,pathlib;print(re.search(r'__version__ = \"(.+)\"', pathlib.Path('src/provingground/__init__.py').read_text()).group(1))")
+          test "v${version}" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} != v${version}"; exit 1; }
+      - run: uv build
+      - name: CycloneDX SBOM
+        run: |
+          python3 -m venv /tmp/sbom
+          /tmp/sbom/bin/pip install dist/*.whl
+          /tmp/sbom/bin/pip install "cyclonedx-bom>=4"
+          /tmp/sbom/bin/cyclonedx-py environment --pyproject pyproject.toml \
+            --output-format JSON --output-file sbom.cdx.json /tmp/sbom/bin/python
+      - name: Hashes for provenance
+        id: hash
+        run: echo "hashes=$(cd dist && sha256sum * | base64 -w0)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with: { name: dist, path: dist/ }
+      - uses: actions/upload-artifact@v4
+        with: { name: sbom, path: sbom.cdx.json }
+
+  provenance:
+    needs: build
+    permissions:
+      actions: read
+      id-token: write
+      contents: write
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0
+    with:
+      base64-subjects: ${{ needs.build.outputs.hashes }}
+      upload-assets: false
+
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: dist/ }
+      - uses: sigstore/cosign-installer@v3
+      - name: Keyless sign (GitHub OIDC)
+        run: |
+          mkdir signatures
+          for f in dist/*; do
+            cosign sign-blob --yes --bundle "signatures/$(basename "$f").cosign.bundle" "$f"
+          done
+      - uses: actions/upload-artifact@v4
+        with: { name: signatures, path: signatures/ }
+
+  publish-testpypi:
+    needs: [build, sign, provenance]
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/vexlari-proving-ground
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: dist/ }
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  publish-pypi:
+    needs: publish-testpypi
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/vexlari-proving-ground
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: dist/ }
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    needs: [publish-pypi, provenance]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: artifacts/ }
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes "See CHANGELOG.md. Verify with docs/releasing.md." \
+            artifacts/dist/* artifacts/sbom/* artifacts/signatures/* artifacts/*.intoto.jsonl/*
