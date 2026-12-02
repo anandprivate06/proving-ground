@@ -3,7 +3,7 @@
 | Phase | State |
 |---|---|
 | 1. Discovery & ADRs | **Done** (founder approvals recorded 2026-12-02) |
-| 2. OSS core | **Core built** (2026-12-02); the three suites (manipulation, locomotion, tool-agent-safety) are next |
+| 2. OSS core | **Done except release** (2026-12-02): core + 3 starter suites merged (#7, #8); v0.1.0 to TestPyPI/PyPI waits on the Trusted Publisher name fix |
 | 3. Cloud foundation | not started |
 | 4. Cloud product | not started |
 | 5. Trust layer | not started |

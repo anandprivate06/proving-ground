@@ -7,8 +7,8 @@
 violations, robustness, latency, compute and cost per task.
 
 **Status: alpha (0.1.0, unreleased).** Core runner, adapters, metrics, judges, docker
-sandbox and the `gridworld-demo` suite are in place; the manipulation, locomotion and
-tool-agent-safety suites are next. Schemas are v0 drafts.
+sandbox and four suites are in place: `gridworld-demo`, `manipulation-basic` and
+`locomotion-robustness` (MuJoCo extra), and `tool-agent-safety`. Schemas are v0 drafts.
 
 ## Quickstart (under a minute)
 
