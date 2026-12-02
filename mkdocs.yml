@@ -25,6 +25,7 @@ nav:
   - Concepts: concepts.md
   - Writing a suite: writing-a-suite.md
   - Writing a plugin: writing-a-plugin.md
+  - Tool-agent safety suite: tool-agent-safety.md
   - Security model: security-model.md
   - Reference:
       - Scorecard schema: reference/scorecard.md

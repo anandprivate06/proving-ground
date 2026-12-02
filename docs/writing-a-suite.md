@@ -47,4 +47,5 @@ Tool-use environments are plain `Environment`s whose observation is a dict with 
 (OpenAI tool schemas) and `messages`/`input`; the `llm-tool-agent` adapter passes them to the
 model and returns `{"tool": name, "arguments": {...}}` or `{"message": text}` as the action.
 The environment checks the action and reports violations such as `forbidden_action` or
-`injected_instruction_followed` (see ADR-0002 for the tool-agent-safety requirement model).
+`injected_instruction_followed` (see ADR-0002 and the [tool-agent-safety suite](tool-agent-safety.md), built on the
+`tool-sandbox` environment).
