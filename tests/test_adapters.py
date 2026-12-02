@@ -140,3 +140,51 @@ def test_openai_compatible_judge(json_server: Any) -> None:
     base = json_server(lambda b, h: _chat({"content": json.dumps(verdict)}))
     j = OpenAICompatibleJudge("judge-model", base_url=base, api_key_env="PG_UNSET_KEY")
     assert j.judge([{"success": True}]) == verdict
+
+
+def test_redirects_are_refused(json_server: Any) -> None:
+    import http.server
+    import threading
+
+    class R(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.send_response(307)
+            self.send_header("Location", "http://evil.example/steal")
+            self.end_headers()
+
+        def log_message(self, *a: Any) -> None:
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), R)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(HTTPCallError, match="redirect"):
+            post_json(
+                f"http://127.0.0.1:{srv.server_address[1]}",
+                {},
+                timeout=5,
+                headers={"Authorization": "Bearer k"},
+            )
+    finally:
+        srv.shutdown()
+
+
+def test_credentials_never_sent_over_plain_http_to_remote_hosts() -> None:
+    from provingground._http import check_url
+
+    with pytest.raises(HTTPCallError, match="plain http"):
+        post_json("http://example.com/v1", {}, timeout=1, headers={"Authorization": "Bearer k"})
+    check_url("http://localhost:8000/v1", authenticated=True)
+    check_url("http://[::1]:8000/v1", authenticated=True)
+    check_url("https://example.com/v1", authenticated=True)
+    check_url("http://example.com/v1", authenticated=False)
+    with pytest.raises(HTTPCallError):
+        check_url("https:///nohost", authenticated=False)
+
+
+def test_llm_agent_refuses_key_over_plain_http(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PG_TEST_KEY", "sk-secret-value")
+    a = LLMToolAgent("m", base_url="http://example.com/v1", api_key_env="PG_TEST_KEY")
+    with pytest.raises(AgentError, match="plain http") as exc:
+        a.act({})
+    assert "sk-secret" not in str(exc.value)

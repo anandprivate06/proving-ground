@@ -13,6 +13,7 @@ import yaml
 
 from provingground import __version__
 from provingground.adapters.base import AgentAdapter, AgentError
+from provingground.backends.docker import DockerBackend, DockerError, DockerLimits
 from provingground.judges import OpenAICompatibleJudge
 from provingground.metrics import PriceTable
 from provingground.plugins import PluginError, Registry, load_registry
@@ -58,23 +59,26 @@ def cmd_run(args: argparse.Namespace) -> int:
             args.llm_judge, base_url=args.base_url, api_key_env=args.api_key_env
         )
     if args.backend == "docker":
-        from provingground.backends.docker import DockerBackend, DockerLimits
-
         if not args.docker_image:
             print("error: --backend docker needs --docker-image", file=sys.stderr)
             return 2
-        if loaded.path is None:
-            print("error: --backend docker needs a suite file path", file=sys.stderr)
+        if args.adapter not in (None, "gymnasium-policy"):
+            print("error: the docker backend runs gymnasium-policy agents only", file=sys.stderr)
             return 2
+        backend = DockerBackend(args.docker_image, DockerLimits(timeout_s=args.docker_timeout))
         sc: dict[str, Any] = dict(
-            DockerBackend(args.docker_image, DockerLimits(timeout_s=args.docker_timeout)).run(
+            backend.run(
                 None,  # type: ignore[arg-type]
                 loaded.suite,
                 agent_path=args.agent,
-                suite_path=loaded.path,
-                adapter=args.adapter or "gymnasium-policy",
+                agent_name=args.agent_name,
+                suite_hash=loaded.sha256,
                 seed=args.seed,
                 episodes=args.episodes,
+                registry=reg,
+                extra_metrics=args.metric or (),
+                price_table=prices,
+                llm_judge=llm_judge,
             )
         )
     else:
@@ -218,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     try:
         return int(func(args))
-    except (SuiteError, PluginError, AgentError, ValueError, OSError) as exc:
+    except (SuiteError, PluginError, AgentError, DockerError, ValueError, OSError) as exc:
         if isinstance(exc, jsonschema.ValidationError):
             print(f"error: invalid Scorecard: {exc.message}", file=sys.stderr)
         else:

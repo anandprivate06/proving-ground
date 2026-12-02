@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -8,16 +9,14 @@ import pytest
 from provingground.backends import docker as dk
 from provingground.backends.remote import RemoteBackend
 from provingground.core import Agent, Suite
+from provingground.scorecard import validate
+from provingground.suite import load_suite
 
-from .conftest import EXAMPLES, ROOT
-
-SUITE = ROOT / "src" / "provingground" / "suites" / "gridworld-demo.yaml"
+from .conftest import EXAMPLES
 
 
-def test_docker_command_is_sandboxed() -> None:
-    cmd = dk.build_command(
-        "img:1", EXAMPLES / "random_agent.py", SUITE, seed=3, episodes=2, name="n"
-    )
+def test_docker_command_is_sandboxed(tmp_path: Path) -> None:
+    cmd = dk.build_command("img:1", tmp_path, "/pg/agent/a.py", name="n")
     joined = " ".join(cmd)
     for flag in (
         "--network none",
@@ -28,70 +27,81 @@ def test_docker_command_is_sandboxed() -> None:
         "--pids-limit 256",
         "--memory 1g",
         "--cpus 1.0",
+        " -i ",
     ):
         assert flag in joined
-    assert cmd[-4:] == ["--seed", "3", "--episodes", "2"]
-    assert f"{EXAMPLES}:/pg/agent:ro" in joined and "/pg/agent/random_agent.py" in cmd
-    pkg_cmd = dk.build_command("img", EXAMPLES, SUITE)
-    assert "/pg/agent" in pkg_cmd and "--seed" not in pkg_cmd
+    assert f"{tmp_path.resolve()}:/pg/agent:ro" in joined
+    assert cmd[-4:] == ["python", "-m", "provingground.worker", "/pg/agent/a.py"]
+    assert "pg" not in cmd[cmd.index("img:1") + 1 :]  # the runner never runs in the container
 
 
-def test_docker_backend_with_fake_docker(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    sc = {"manifest": {"backend": "local"}}
-    calls: list[list[str]] = []
+def test_stage_agent_copies_only_the_agent(tmp_path: Path) -> None:
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "agent.py").write_text("def act(o):\n    return 0\n")
+    (src / "secret.env").write_text("TOKEN=x")
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    assert dk.stage_agent(src / "agent.py", dest) == "/pg/agent/agent.py"
+    assert sorted(p.name for p in dest.iterdir()) == ["agent.py"]
+    pkg_dest = tmp_path / "pkg"
+    pkg_dest.mkdir()
+    (src / "__pycache__").mkdir()
+    assert dk.stage_agent(src, pkg_dest) == "/pg/agent/src"
+    assert not (pkg_dest / "src" / "__pycache__").exists()
+    with pytest.raises(dk.DockerError, match="not found"):
+        dk.stage_agent(tmp_path / "missing.py", dest)
+
+
+def test_docker_backend_runner_stays_on_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Substitute `docker run` with a local worker process: the Scorecard is built host-side."""
+    launched: list[list[str]] = []
+    real_popen = subprocess.Popen
+
+    def fake_popen(cmd: list[str], **kw: Any) -> Any:
+        launched.append(cmd)
+        agent_in = cmd[-1]
+        staged = Path(cmd[cmd.index("-v") + 1].split(":")[0])
+        local = staged / Path(agent_in).relative_to("/pg/agent")
+        return real_popen([sys.executable, "-m", "provingground.worker", str(local)], **kw)
 
     def fake_run(cmd: list[str], **kw: Any) -> Any:
-        calls.append(cmd)
         if cmd[:3] == ["docker", "image", "inspect"]:
             return subprocess.CompletedProcess(cmd, 0, json.dumps(["img@sha256:" + "a" * 64]), "")
-        return subprocess.CompletedProcess(cmd, 0, json.dumps(sc), "")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(dk, "docker_available", lambda: True)
+    monkeypatch.setattr("provingground.worker.subprocess.Popen", fake_popen)
     monkeypatch.setattr(dk.subprocess, "run", fake_run)
-    out = dk.DockerBackend("img").run(
-        None,
-        Suite("s", "1", 0, ()),
-        agent_path=EXAMPLES / "random_agent.py",
-        suite_path=SUITE,  # type: ignore[arg-type]
+    loaded = load_suite("gridworld-demo")
+    sc = dk.DockerBackend("img").run(
+        None,  # type: ignore[arg-type]
+        loaded.suite,
+        agent_path=EXAMPLES / "greedy_agent.py",
+        suite_hash=loaded.sha256,
+        episodes=2,
     )
-    assert out["manifest"] == {"backend": "docker", "container_image": "img@sha256:" + "a" * 64}
+    validate(sc)
+    assert sc["manifest"]["backend"] == "docker"
+    assert sc["manifest"]["container_image"] == "img@sha256:" + "a" * 64
+    assert sc["agent"]["adapter"] == "gymnasium-policy" and sc["agent"]["name"] == "greedy_agent"
+    assert sc["results"][0]["success_rate"] == 1.0
+    assert launched and launched[0][:2] == ["docker", "run"]
 
-    def failing(cmd: list[str], **kw: Any) -> Any:
-        return subprocess.CompletedProcess(cmd, 3, "", "bad")
 
-    monkeypatch.setattr(dk.subprocess, "run", failing)
-    with pytest.raises(dk.DockerError, match="exited 3"):
-        dk.DockerBackend("img").run(
-            None, Suite("s", "1", 0, ()), agent_path=EXAMPLES, suite_path=SUITE
-        )  # type: ignore[arg-type]
-    assert dk.image_digest("img") == "img"
-
-    def timeout(cmd: list[str], **kw: Any) -> Any:
-        if cmd[:2] == ["docker", "kill"]:
-            return subprocess.CompletedProcess(cmd, 0, "", "")
-        raise subprocess.TimeoutExpired(cmd, 1)
-
-    monkeypatch.setattr(dk.subprocess, "run", timeout)
-    with pytest.raises(dk.DockerError, match="exceeded"):
-        dk.DockerBackend("img", dk.DockerLimits(timeout_s=1)).run(
-            None,
-            Suite("s", "1", 0, ()),
-            agent_path=EXAMPLES,
-            suite_path=SUITE,  # type: ignore[arg-type]
-        )
+def test_docker_unavailable_and_image_digest(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(dk, "docker_available", lambda: False)
     with pytest.raises(dk.DockerError, match="not available"):
-        dk.DockerBackend("img").run(None, Suite("s", "1", 0, ()))  # type: ignore[arg-type]
+        dk.DockerBackend("img").run(None, Suite("s", "1", 0, ()), agent_path="x")  # type: ignore[arg-type]
+    monkeypatch.setattr(
+        dk.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "garbage", "")
+    )
+    assert dk.image_digest("img") == "img"
 
 
 def test_docker_available_without_binary(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(dk.shutil, "which", lambda name: None)
     assert dk.docker_available() is False
-
-
-@pytest.mark.skipif(not dk.docker_available(), reason="docker is not available")
-def test_docker_real_run_requires_image() -> None:  # pragma: no cover - needs docker + built image
-    pytest.skip("build docker/Dockerfile as provingground:local to run this test manually")
 
 
 def test_remote_backend_interface() -> None:
@@ -102,4 +112,5 @@ def test_remote_backend_interface() -> None:
         def fetch(self, run_id: str, *, timeout: float) -> Any:
             return {"run": run_id, "timeout": timeout}
 
-    assert Fake().run(None, Suite("s", "1", 0, ()), timeout=5) == {"run": "run1", "timeout": 5.0}  # type: ignore[arg-type]
+    out = Fake().run(None, Suite("s", "1", 0, ()), timeout=5)  # type: ignore[arg-type]
+    assert out == {"run": "run1", "timeout": 5.0}

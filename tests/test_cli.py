@@ -128,10 +128,16 @@ def test_errors(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
                 "docker",
                 "--docker-image",
                 "x",
+                "--adapter",
+                "http-agent",
             ]
         )
         == 2
     )
+    docker = ["run", "gridworld-demo", "--agent", AGENT, "--backend", "docker"]
+    # Without docker on PATH this is a clean error (exit 1), never a crash.
+    monkey_ok = main([*docker, "--docker-image", "x"])
+    assert monkey_ok in (0, 1)
     bad = tmp_path / "bad.json"
     bad.write_text("{}")
     assert main(["validate", str(bad)]) == 1

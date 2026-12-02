@@ -1,0 +1,228 @@
+"""Agent worker: runs an untrusted agent in its own process and speaks a narrow JSON-lines
+protocol on stdin/stdout. The trusted runner (host side, :class:`ProcessAgent`) builds the
+Scorecard; the worker only ever returns actions.
+
+Protocol (one JSON object per line, each at most ``max_bytes``):
+
+- host -> worker: ``{"op": "reset", "seed": int}`` | ``{"op": "act", "obs": <json>}`` |
+  ``{"op": "close"}``
+- worker -> host: ``{"ok": true}`` | ``{"ok": true, "action": <json>}`` |
+  ``{"ok": false, "error": str}``
+
+Run as: ``python -m provingground.worker <agent-path>``. Inside the worker, file descriptor 1
+is redirected to stderr, so anything the agent prints cannot reach the protocol channel.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import queue
+import subprocess
+import sys
+import threading
+from collections.abc import Sequence
+from typing import IO, Any
+
+import jsonschema
+
+from provingground.adapters.base import AgentAdapter, AgentError, hash_path
+from provingground.core import Action, Observation
+
+DEFAULT_MAX_BYTES = 1_000_000
+
+REQUEST_SCHEMA: dict[str, Any] = {
+    "oneOf": [
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["op", "seed"],
+            "properties": {"op": {"const": "reset"}, "seed": {"type": "integer", "minimum": 0}},
+        },
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["op", "obs"],
+            "properties": {"op": {"const": "act"}, "obs": {}},
+        },
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["op"],
+            "properties": {"op": {"const": "close"}},
+        },
+    ]
+}
+RESPONSE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["ok"],
+    "properties": {
+        "ok": {"type": "boolean"},
+        "action": {},
+        "error": {"type": "string", "maxLength": 2000},
+    },
+}
+
+
+def serve(agent_path: str, stdin: IO[bytes], out: IO[bytes], max_bytes: int) -> int:
+    from provingground.adapters.gymnasium_policy import GymnasiumPolicyAgent
+
+    def send(msg: dict[str, Any]) -> None:
+        raw = json.dumps(msg).encode()
+        if len(raw) > max_bytes:
+            raw = json.dumps({"ok": False, "error": "response exceeds size cap"}).encode()
+        out.write(raw + b"\n")
+        out.flush()
+
+    try:
+        agent = GymnasiumPolicyAgent(agent_path)
+    except AgentError as exc:
+        send({"ok": False, "error": str(exc)[:2000]})
+        return 1
+    validator = jsonschema.Draft202012Validator(REQUEST_SCHEMA)
+    while True:
+        line = stdin.readline(max_bytes + 1)
+        if not line:
+            return 0
+        if len(line) > max_bytes:
+            send({"ok": False, "error": "request exceeds size cap"})
+            return 1
+        try:
+            req = json.loads(line)
+            validator.validate(req)
+        except (ValueError, jsonschema.ValidationError):
+            send({"ok": False, "error": "malformed request"})
+            return 1
+        if req["op"] == "close":
+            send({"ok": True})
+            return 0
+        try:
+            if req["op"] == "reset":
+                agent.reset(req["seed"])
+                send({"ok": True})
+            else:
+                send({"ok": True, "action": agent.act(req["obs"])})
+        except Exception as exc:
+            send({"ok": False, "error": f"{type(exc).__name__}: {exc}"[:2000]})
+
+
+def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover - exercised via subprocess
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) != 1:
+        print("usage: python -m provingground.worker <agent-path>", file=sys.stderr)
+        return 2
+    proto = os.fdopen(os.dup(1), "wb")
+    os.dup2(2, 1)  # agent prints go to stderr, never to the protocol channel
+    sys.stdout = sys.stderr
+    max_bytes = int(os.environ.get("PG_WORKER_MAX_BYTES", DEFAULT_MAX_BYTES))
+    return serve(args[0], sys.stdin.buffer, proto, max_bytes)
+
+
+class ProcessAgent(AgentAdapter):
+    """Host-side proxy for an agent running in a separate process (or container).
+
+    ``command`` starts ``python -m provingground.worker <path>`` (directly or via
+    ``docker run -i``). Replies are size-capped, schema-checked and time-limited; the
+    action is the only thing taken from the worker.
+    """
+
+    adapter = "gymnasium-policy"
+
+    def __init__(
+        self,
+        command: Sequence[str],
+        agent_path: str,
+        *,
+        name: str | None = None,
+        timeout: float = 30.0,
+        max_bytes: int = DEFAULT_MAX_BYTES,
+        on_close: Any = None,
+    ) -> None:
+        from pathlib import Path
+
+        self.agent_path = Path(agent_path)
+        super().__init__(agent_path, name or self.agent_path.stem)
+        self.timeout = timeout
+        self.max_bytes = max_bytes
+        self._validator = jsonschema.Draft202012Validator(RESPONSE_SCHEMA)
+        self._on_close = on_close
+        self.proc = subprocess.Popen(  # noqa: S603 - argument list, no shell
+            list(command),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env={**os.environ, "PG_WORKER_MAX_BYTES": str(max_bytes)},
+        )
+        self._lines: queue.Queue[bytes] = queue.Queue()
+        threading.Thread(target=self._pump, daemon=True).start()
+
+    def _pump(self) -> None:
+        assert self.proc.stdout is not None
+        while True:
+            line = self.proc.stdout.readline(self.max_bytes + 1)
+            self._lines.put(line)
+            if not line or len(line) > self.max_bytes:
+                return
+
+    def fingerprint(self) -> str:
+        return hash_path(self.agent_path)
+
+    def _call(self, req: dict[str, Any]) -> dict[str, Any]:
+        raw = json.dumps(req).encode()
+        if len(raw) > self.max_bytes:
+            raise AgentError("observation exceeds size cap")
+        assert self.proc.stdin is not None
+        try:
+            self.proc.stdin.write(raw + b"\n")
+            self.proc.stdin.flush()
+        except (OSError, ValueError) as exc:  # broken pipe / closed stdin
+            raise AgentError("agent worker is not running") from exc
+        try:
+            line = self._lines.get(timeout=self.timeout)
+        except queue.Empty:
+            self.close()
+            raise AgentError(f"agent worker did not answer within {self.timeout}s") from None
+        if not line:
+            raise AgentError("agent worker exited")
+        if len(line) > self.max_bytes:
+            self.close()
+            raise AgentError("agent worker reply exceeds size cap")
+        try:
+            resp = json.loads(line)
+            self._validator.validate(resp)
+        except (ValueError, jsonschema.ValidationError):
+            self.close()
+            raise AgentError("agent worker sent a malformed reply") from None
+        if not resp["ok"]:
+            raise AgentError(f"agent error: {resp.get('error', 'unknown')}")
+        return dict(resp)
+
+    def reset(self, seed: int) -> None:
+        self._call({"op": "reset", "seed": seed})
+
+    def act(self, observation: Observation) -> Action:
+        resp = self._call({"op": "act", "obs": observation})
+        if "action" not in resp:
+            raise AgentError("agent worker reply has no action")
+        return resp["action"]
+
+    def close(self) -> None:
+        if self.proc.poll() is None:
+            try:
+                assert self.proc.stdin is not None
+                self.proc.stdin.close()
+            except OSError:  # pragma: no cover - defensive
+                pass
+            try:
+                self.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+        if self._on_close is not None:
+            cb, self._on_close = self._on_close, None
+            cb()
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

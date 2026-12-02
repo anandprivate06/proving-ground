@@ -1,9 +1,16 @@
-"""Docker backend: runs ``pg run`` inside a container so untrusted agent code is sandboxed.
+"""Docker backend: the untrusted agent runs in a sandboxed container; the trusted runner,
+environment, metrics, judge and Scorecard stay on the host.
 
-Defaults: ``--network none``, read-only root FS, all capabilities dropped,
-``no-new-privileges``, non-root user, CPU / memory / PID limits and a wall-clock timeout.
-The image must have ``provingground`` installed (build one from ``docker/Dockerfile``).
-Only file/package agents (``gymnasium-policy`` or plugins taking a path) are supported.
+The container runs only ``python -m provingground.worker`` and talks to the host over a
+JSON-lines stdin/stdout channel (see :mod:`provingground.worker`): observations in, actions
+out, every message size-capped and schema-checked. Agent code therefore cannot write or
+alter the Scorecard.
+
+Container defaults: ``--network none``, read-only root FS, all capabilities dropped,
+``no-new-privileges``, non-root user, CPU / memory / PID limits, a per-call timeout and a
+wall-clock limit for the whole run. Only a private copy of the agent file (or package
+directory) is mounted, read-only. The image must have ``provingground`` installed (see
+``docker/Dockerfile``).
 """
 
 from __future__ import annotations
@@ -11,6 +18,8 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import tempfile
+import threading
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -18,6 +27,8 @@ from pathlib import Path
 from typing import Any
 
 from provingground.core import Agent, Backend, Suite
+from provingground.runner import Runner
+from provingground.worker import ProcessAgent
 
 
 class DockerError(RuntimeError):
@@ -30,6 +41,7 @@ class DockerLimits:
     memory: str = "1g"
     pids: int = 256
     timeout_s: float = 900.0
+    call_timeout_s: float = 30.0
     network: str = "none"
     tmpfs_size: str = "64m"
 
@@ -40,10 +52,7 @@ def docker_available() -> bool:
     try:
         return (
             subprocess.run(
-                ["docker", "info"],
-                capture_output=True,
-                timeout=10,
-                check=False,
+                ["docker", "info"], capture_output=True, timeout=10, check=False
             ).returncode
             == 0
         )
@@ -51,69 +60,47 @@ def docker_available() -> bool:
         return False
 
 
+def stage_agent(agent_path: Path, dest: Path) -> str:
+    """Copy only the agent file (or package dir) into ``dest``; return its in-container path."""
+    agent_path = agent_path.resolve()
+    if agent_path.is_dir():
+        shutil.copytree(
+            agent_path, dest / agent_path.name, ignore=shutil.ignore_patterns("__pycache__")
+        )
+    elif agent_path.is_file():
+        shutil.copy2(agent_path, dest / agent_path.name)
+    else:
+        raise DockerError(f"agent not found: {agent_path}")
+    return f"/pg/agent/{agent_path.name}"
+
+
 def build_command(
     image: str,
-    agent_path: Path,
-    suite_path: Path,
+    staged_dir: Path,
+    agent_in_container: str,
     *,
-    adapter: str = "gymnasium-policy",
-    seed: int | None = None,
-    episodes: int | None = None,
     limits: DockerLimits = DockerLimits(),
     name: str | None = None,
 ) -> list[str]:
     """The exact ``docker run`` argument list (no shell involved)."""
-    agent_path = agent_path.resolve()
-    suite_path = suite_path.resolve()
-    mount_src = agent_path if agent_path.is_dir() else agent_path.parent
-    agent_in = "/pg/agent" if agent_path.is_dir() else f"/pg/agent/{agent_path.name}"
-    cmd = [
-        "docker",
-        "run",
-        "--rm",
-        "--name",
-        name or f"pg-{uuid.uuid4().hex[:12]}",
-        "--network",
-        limits.network,
+    return [
+        "docker", "run", "--rm", "-i",
+        "--name", name or f"pg-{uuid.uuid4().hex[:12]}",
+        "--network", limits.network,
         "--read-only",
-        "--tmpfs",
-        f"/tmp:rw,noexec,nosuid,size={limits.tmpfs_size}",  # noqa: S108 - container path
-        "--cap-drop",
-        "ALL",
-        "--security-opt",
-        "no-new-privileges",
-        "--user",
-        "65534:65534",
-        "--cpus",
-        str(limits.cpus),
-        "--memory",
-        limits.memory,
-        "--memory-swap",
-        limits.memory,
-        "--pids-limit",
-        str(limits.pids),
-        "-e",
-        "PYTHONDONTWRITEBYTECODE=1",
-        "-v",
-        f"{mount_src}:/pg/agent:ro",
-        "-v",
-        f"{suite_path}:/pg/suite.yaml:ro",
+        "--tmpfs", f"/tmp:rw,noexec,nosuid,size={limits.tmpfs_size}",  # noqa: S108 - container path
+        "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges",
+        "--user", "65534:65534",
+        "--cpus", str(limits.cpus),
+        "--memory", limits.memory,
+        "--memory-swap", limits.memory,
+        "--pids-limit", str(limits.pids),
+        "-e", "PYTHONDONTWRITEBYTECODE=1",
+        "-v", f"{staged_dir.resolve()}:/pg/agent:ro",
         image,
-        "pg",
-        "run",
-        "/pg/suite.yaml",
-        "--agent",
-        agent_in,
-        "--adapter",
-        adapter,
-        "--out",
-        "-",
-    ]
-    if seed is not None:
-        cmd += ["--seed", str(seed)]
-    if episodes is not None:
-        cmd += ["--episodes", str(episodes)]
-    return cmd
+        "python", "-m", "provingground.worker", agent_in_container,
+    ]  # fmt: skip
 
 
 def image_digest(image: str) -> str:
@@ -138,34 +125,39 @@ class DockerBackend(Backend):
         self.image = image
         self.limits = limits or DockerLimits()
 
-    def run(self, agent: Agent, suite: Suite, **options: Any) -> Mapping[str, Any]:
-        """Options: ``agent_path``, ``suite_path`` (required); ``adapter``, ``seed``, ``episodes``.
-
-        The ``agent`` argument is unused: the agent is loaded inside the container.
-        """
+    def make_agent(self, agent_path: Path, name: str | None = None) -> ProcessAgent:
+        """Start the sandboxed worker container and return the host-side proxy."""
         if not docker_available():
             raise DockerError("docker is not available")
-        name = f"pg-{uuid.uuid4().hex[:12]}"
-        cmd = build_command(
-            self.image,
-            Path(options["agent_path"]),
-            Path(options["suite_path"]),
-            adapter=options.get("adapter", "gymnasium-policy"),
-            seed=options.get("seed"),
-            episodes=options.get("episodes"),
-            limits=self.limits,
-            name=name,
+        staged = Path(tempfile.mkdtemp(prefix="pg-agent-"))
+        container = f"pg-{uuid.uuid4().hex[:12]}"
+        inner = stage_agent(Path(agent_path), staged)
+        cmd = build_command(self.image, staged, inner, limits=self.limits, name=container)
+
+        def cleanup() -> None:
+            subprocess.run(["docker", "rm", "-f", container], capture_output=True, check=False)
+            shutil.rmtree(staged, ignore_errors=True)
+
+        return ProcessAgent(
+            cmd, str(agent_path), name=name, timeout=self.limits.call_timeout_s, on_close=cleanup
         )
+
+    def run(self, agent: Agent, suite: Suite, **options: Any) -> Mapping[str, Any]:
+        """Options: ``agent_path`` (required), ``agent_name``; the rest go to the Runner.
+
+        The ``agent`` argument is ignored: the agent is loaded inside the container.
+        """
+        proxy = self.make_agent(Path(options.pop("agent_path")), options.pop("agent_name", None))
+        timer = threading.Timer(self.limits.timeout_s, proxy.close)
+        timer.start()
         try:
-            proc = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=self.limits.timeout_s, check=False
-            )
-        except subprocess.TimeoutExpired as exc:
-            subprocess.run(["docker", "kill", name], capture_output=True, check=False)
-            raise DockerError(f"container exceeded {self.limits.timeout_s}s") from exc
-        if proc.returncode != 0:
-            raise DockerError(f"container exited {proc.returncode}: {proc.stderr[-2000:]}")
-        scorecard: dict[str, Any] = json.loads(proc.stdout)
-        scorecard["manifest"]["backend"] = "docker"
-        scorecard["manifest"]["container_image"] = image_digest(self.image)
-        return scorecard
+            return Runner(
+                suite,
+                proxy,
+                backend="docker",
+                container_image=image_digest(self.image),
+                **options,
+            ).run()
+        finally:
+            timer.cancel()
+            proxy.close()

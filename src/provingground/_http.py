@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Mapping
 from typing import Any
@@ -11,8 +12,33 @@ from typing import Any
 DEFAULT_MAX_BYTES = 1_000_000
 
 
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
 class HTTPCallError(RuntimeError):
     """The remote call failed, timed out, or returned an oversized/invalid body."""
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect: following one could forward credentials cross-origin or
+    downgrade https to http."""
+
+    def redirect_request(
+        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
+    ) -> None:
+        raise HTTPCallError(f"refusing HTTP {code} redirect")
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def check_url(url: str, *, authenticated: bool) -> None:
+    """Allow http(s) only; credentials only over https, or plain http to a loopback host."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in {"http", "https"} or not parts.hostname:
+        raise HTTPCallError("only http(s) URLs are allowed")
+    if authenticated and parts.scheme == "http" and parts.hostname not in LOOPBACK_HOSTS:
+        raise HTTPCallError("refusing to send credentials over plain http to a non-loopback host")
 
 
 def post_json(
@@ -23,8 +49,8 @@ def post_json(
     max_bytes: int = DEFAULT_MAX_BYTES,
     headers: Mapping[str, str] | None = None,
 ) -> Any:
-    if not url.startswith(("http://", "https://")):
-        raise HTTPCallError("only http(s) URLs are allowed")
+    headers = dict(headers or {})
+    check_url(url, authenticated=any(k.lower() == "authorization" for k in headers))
     body = json.dumps(payload).encode("utf-8")
     if len(body) > max_bytes:
         raise HTTPCallError(f"request body exceeds {max_bytes} bytes")
@@ -39,8 +65,10 @@ def post_json(
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+        with _OPENER.open(req, timeout=timeout) as resp:
             raw = resp.read(max_bytes + 1)
+    except HTTPCallError:
+        raise
     except urllib.error.HTTPError as exc:
         # Never echo request headers (they may carry credentials).
         raise HTTPCallError(f"HTTP {exc.code} from {url}") from None
