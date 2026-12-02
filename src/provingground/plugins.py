@@ -31,6 +31,7 @@ from provingground.adapters.llm_tool_agent import LLMToolAgent
 from provingground.core import Environment, Judge, Metric
 from provingground.envs import gym as gym_envs
 from provingground.envs.gridworld import GridWorld
+from provingground.envs.tool_sandbox import ToolSandbox
 from provingground.judges import RuleJudge
 
 ENTRY_POINT_GROUP = "provingground.plugins"
@@ -96,6 +97,7 @@ def _register_builtins(reg: Registry) -> None:
     reg.add_env("gymnasium", gym_envs.GymnasiumEnv)
     reg.add_env("mujoco", gym_envs.MujocoEnv)
     reg.add_env("pybullet", gym_envs.PyBulletEnv)
+    reg.add_env("tool-sandbox", ToolSandbox)
     reg.add_adapter("gymnasium-policy", GymnasiumPolicyAgent)
     reg.add_adapter("http-agent", HTTPAgent)
     reg.add_adapter("llm-tool-agent", LLMToolAgent)
