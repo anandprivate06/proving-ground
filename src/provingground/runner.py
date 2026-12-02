@@ -56,7 +56,7 @@ def seed_everything(seed: int) -> None:
         np = importlib.import_module("numpy")
     except ImportError:
         return
-    np.random.seed(seed)  # pragma: no cover - only when numpy is installed
+    np.random.seed(seed)
 
 
 def suite_fingerprint(suite: Suite) -> str:

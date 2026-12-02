@@ -47,7 +47,7 @@ def _to_jsonable(value: Any) -> Any:
     return value
 
 
-class GymnasiumEnv(Environment):  # pragma: no cover - exercised only when gymnasium is installed
+class GymnasiumEnv(Environment):
     name = "gymnasium"
     extra = "gym"
     preload: tuple[str, ...] = ()

@@ -77,10 +77,10 @@ def _encode(value: Any, parts: list[str]) -> None:
         parts.append("]")
     elif isinstance(value, dict):
         parts.append("{")
+        if not all(isinstance(k, str) for k in value):
+            raise TypeError("JSON object keys must be strings")
         keys = sorted(value, key=lambda k: k.encode("utf-16-be"))
         for i, key in enumerate(keys):
-            if not isinstance(key, str):
-                raise TypeError("JSON object keys must be strings")
             if i:
                 parts.append(",")
             parts.append(json.dumps(key, ensure_ascii=False))
