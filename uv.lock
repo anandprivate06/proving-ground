@@ -1389,72 +1389,6 @@ wheels = [
 ]
 
 [[package]]
-name = "provingground"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "jsonschema" },
-    { name = "pyyaml" },
-]
-
-[package.optional-dependencies]
-gym = [
-    { name = "gymnasium" },
-]
-mujoco = [
-    { name = "gymnasium", extra = ["mujoco"] },
-]
-pybullet = [
-    { name = "gymnasium" },
-    { name = "pybullet" },
-]
-verify = [
-    { name = "cryptography" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "cryptography" },
-    { name = "gymnasium" },
-    { name = "mypy" },
-    { name = "pre-commit" },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "ruff" },
-    { name = "types-jsonschema" },
-    { name = "types-pyyaml" },
-]
-docs = [
-    { name = "mkdocs-material" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "cryptography", marker = "extra == 'verify'", specifier = ">=43" },
-    { name = "gymnasium", marker = "extra == 'gym'", specifier = ">=1.0" },
-    { name = "gymnasium", marker = "extra == 'pybullet'", specifier = ">=1.0" },
-    { name = "gymnasium", extras = ["mujoco"], marker = "extra == 'mujoco'", specifier = ">=1.0" },
-    { name = "jsonschema", specifier = ">=4.23" },
-    { name = "pybullet", marker = "extra == 'pybullet'", specifier = ">=3.2" },
-    { name = "pyyaml", specifier = ">=6" },
-]
-provides-extras = ["gym", "mujoco", "pybullet", "verify"]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "cryptography", specifier = ">=43" },
-    { name = "gymnasium", specifier = ">=1.0" },
-    { name = "mypy", specifier = ">=1.11" },
-    { name = "pre-commit", specifier = ">=3.7" },
-    { name = "pytest", specifier = ">=8" },
-    { name = "pytest-cov", specifier = ">=5" },
-    { name = "ruff", specifier = ">=0.6" },
-    { name = "types-jsonschema" },
-    { name = "types-pyyaml" },
-]
-docs = [{ name = "mkdocs-material", specifier = ">=9.5" }]
-
-[[package]]
 name = "pybullet"
 version = "3.2.7"
 source = { registry = "https://pypi.org/simple" }
@@ -1839,6 +1773,72 @@ sdist = { url = "https://files.pythonhosted.org/packages/e3/05/b17359e1cefb4f909
 wheels = [
     { url = "https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl", hash = "sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3", size = 135717, upload-time = "2026-09-15T19:29:34.577Z" },
 ]
+
+[[package]]
+name = "vexlari-proving-ground"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "jsonschema" },
+    { name = "pyyaml" },
+]
+
+[package.optional-dependencies]
+gym = [
+    { name = "gymnasium" },
+]
+mujoco = [
+    { name = "gymnasium", extra = ["mujoco"] },
+]
+pybullet = [
+    { name = "gymnasium" },
+    { name = "pybullet" },
+]
+verify = [
+    { name = "cryptography" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "cryptography" },
+    { name = "gymnasium" },
+    { name = "mypy" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "ruff" },
+    { name = "types-jsonschema" },
+    { name = "types-pyyaml" },
+]
+docs = [
+    { name = "mkdocs-material" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cryptography", marker = "extra == 'verify'", specifier = ">=43" },
+    { name = "gymnasium", marker = "extra == 'gym'", specifier = ">=1.0" },
+    { name = "gymnasium", marker = "extra == 'pybullet'", specifier = ">=1.0" },
+    { name = "gymnasium", extras = ["mujoco"], marker = "extra == 'mujoco'", specifier = ">=1.0" },
+    { name = "jsonschema", specifier = ">=4.23" },
+    { name = "pybullet", marker = "extra == 'pybullet'", specifier = ">=3.2" },
+    { name = "pyyaml", specifier = ">=6" },
+]
+provides-extras = ["gym", "mujoco", "pybullet", "verify"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "cryptography", specifier = ">=43" },
+    { name = "gymnasium", specifier = ">=1.0" },
+    { name = "mypy", specifier = ">=1.11" },
+    { name = "pre-commit", specifier = ">=3.7" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "pytest-cov", specifier = ">=5" },
+    { name = "ruff", specifier = ">=0.6" },
+    { name = "types-jsonschema" },
+    { name = "types-pyyaml" },
+]
+docs = [{ name = "mkdocs-material", specifier = ">=9.5" }]
 
 [[package]]
 name = "virtualenv"
