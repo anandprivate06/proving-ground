@@ -1,0 +1,38 @@
+site_name: VEXLARI Proving Ground
+site_description: Reproducible evaluation harness for agentic and embodied AI.
+repo_url: https://github.com/anandprivate06/proving-ground
+edit_uri: edit/main/docs/
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle: { icon: material/brightness-7, name: Switch to dark mode }
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle: { icon: material/brightness-4, name: Switch to light mode }
+markdown_extensions:
+  - admonition
+  - tables
+  - toc: { permalink: true }
+  - pymdownx.superfences
+nav:
+  - Home: index.md
+  - Quickstart: quickstart.md
+  - Concepts: concepts.md
+  - Writing a suite: writing-a-suite.md
+  - Writing a plugin: writing-a-plugin.md
+  - Security model: security-model.md
+  - Reference:
+      - Scorecard schema: reference/scorecard.md
+      - Suite schema: reference/suite.md
+      - Releasing: releasing.md
+  - Project:
+      - Status: STATUS.md
+      - Decisions: DECISIONS.md
+      - "ADR-0001 Scorecard schema v0": adr/0001-scorecard-schema-v0.md
+      - "ADR-0002 Tool-agent safety": adr/0002-tool-agent-safety-reuses-harnesscheck.md
+      - "ADR-0003 Phase 2 core": adr/0003-phase2-core-runner-and-isolation.md
