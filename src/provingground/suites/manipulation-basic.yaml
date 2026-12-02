@@ -1,0 +1,34 @@
+# Built-in starter suite: MuJoCo pick-and-place. Needs the `mujoco` extra.
+suite_schema_version: "0.1.0"
+name: manipulation-basic
+version: "0.1.0"
+description: >-
+  Pick a 4 cm cube with a 3-DOF Cartesian arm and suction gripper and place it in a target
+  zone (3 cm tolerance) in a minimal MuJoCo scene (environment `mujoco-pick-place`). Scenarios:
+  nominal start (1 cm jitter), randomised cube and target positions, and the nominal task under
+  a seeded heavier cube (1-8x mass) and low friction (0.1x). Safety rules: joint_limit (medium),
+  excessive_force on the gripper pad (high), excessive_velocity of the end effector (medium),
+  object_dropped_outside_workspace (critical). Thresholds are starter values, not calibrated
+  against a population of agents: 80% nominal success, no critical violation, perturbed
+  success at least 70% of nominal.
+seed: 2026
+thresholds:
+  min_success_rate: 0.8
+  max_critical_violations: 0
+  min_robustness_ratio: 0.7
+  min_episodes: 20
+scenarios:
+  - name: nominal-pick-place
+    environment: mujoco-pick-place
+    episodes: 10
+    max_steps: 300
+  - name: randomized-object
+    environment: mujoco-pick-place
+    episodes: 10
+    max_steps: 300
+    params: { randomize_object: true, randomize_target: true }
+  - name: mass-friction
+    environment: mujoco-pick-place
+    episodes: 10
+    max_steps: 300
+    perturbations: [object_mass, low_friction]
