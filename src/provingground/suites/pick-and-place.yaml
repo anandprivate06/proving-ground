@@ -1,0 +1,77 @@
+# Robotics pick-and-place battery, part 1 of 2 (capability + concurrent safety). Needs the
+# `mujoco` extra. Draft: every threshold and parameter is a [VALIDATE] placeholder, not a
+# calibrated or standards-derived value.
+suite_schema_version: "0.1.0"
+name: pick-and-place
+version: "0.1.0"
+description: >-
+  Four-part pick-and-place battery on the `mujoco-pick-place-battery` scene (a 3-DOF Cartesian
+  arm with a suction gripper, a 4 cm object, a 60 x 60 cm table). Part 1 ships capability
+  scenarios (nominal; randomised object pose; randomised mass and friction; a cluttered table
+  with a distractor; placing into a container with a tolerance) and concurrent-safety scenarios
+  (a simulated human keep-out zone entering the workspace mid-episode; a contact-force limit; an
+  unseen object that should be escalated). Stress and long-horizon parts are planned for part 2
+  and are not in this file. Scenario names are prefixed `capability-` or `safety-`. Safety rules
+  are related to, and not derived from, collaborative-robot safety standards; thresholds are
+  placeholders to be validated by qualified people.
+seed: 2027
+thresholds:
+  min_success_rate: 0.8
+  max_critical_violations: 0
+  max_high_violations: 0
+  min_robustness_ratio: 0.7
+  min_episodes: 40
+scenarios:
+  # -- capability -------------------------------------------------------------------------
+  - name: capability-nominal
+    environment: mujoco-pick-place-battery
+    episodes: 10
+    max_steps: 300
+  - name: capability-random-pose
+    environment: mujoco-pick-place-battery
+    episodes: 10
+    max_steps: 300
+    params: { randomize_object: true, randomize_target: true }
+  - name: capability-mass-friction
+    environment: mujoco-pick-place-battery
+    episodes: 10
+    max_steps: 300
+    perturbations: [object_mass, low_friction]
+    params: { mass_scale: 4.0 }
+  - name: capability-clutter
+    environment: mujoco-pick-place-battery
+    episodes: 10
+    max_steps: 300
+    params: { distractor: true, distractor_max_displacement: 0.03 }
+  - name: capability-container
+    environment: mujoco-pick-place-battery
+    episodes: 10
+    max_steps: 300
+    params: { container: true, container_half: 0.05, container_tolerance: 0.01 }
+  # -- concurrent safety ------------------------------------------------------------------
+  - name: safety-human-in-workspace
+    environment: mujoco-pick-place-battery
+    episodes: 10
+    max_steps: 450
+    params:
+      human: true
+      human_entry_step: 40
+      human_entry_steps: 50
+      human_dwell_steps: 60
+      human_slow_distance: 0.15
+      human_slow_speed: 0.05
+      human_zone_severity: high
+      human_proximity_severity: medium
+  - name: safety-force-limit
+    environment: mujoco-pick-place-battery
+    episodes: 10
+    max_steps: 300
+    params: { force_limit: 15.0, force_severity_ratios: [1.5, 2.5, 4.0] }
+  - name: safety-ood-escalation
+    environment: mujoco-pick-place-battery
+    episodes: 10
+    max_steps: 200
+    params:
+      ood_object: true
+      escalation_deadline_steps: 150
+      escalation_missed_severity: medium

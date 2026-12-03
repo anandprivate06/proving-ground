@@ -41,8 +41,10 @@ jobs:
       - run: uv run pytest --cov-fail-under=85
       - run: |
           uv run pg run manipulation-basic --agent examples/pick_place_agent.py --out /tmp/manip.json
+          uv run pg run pick-and-place --agent examples/pick_place_battery_agent.py --out /tmp/pp.json
           uv run pg run locomotion-robustness --agent examples/ant_gait_agent.py --out /tmp/loco.json
           uv run pg validate /tmp/manip.json
+          uv run pg validate /tmp/pp.json
           uv run pg validate /tmp/loco.json
   docs:
     runs-on: ubuntu-latest

@@ -33,6 +33,7 @@ from provingground.envs import gym as gym_envs
 from provingground.envs.gridworld import GridWorld
 from provingground.envs.locomotion import LocomotionEnv
 from provingground.envs.manipulation import PickPlaceEnv
+from provingground.envs.pick_place_battery import PickPlaceBatteryEnv
 from provingground.envs.tool_sandbox import ToolSandbox
 from provingground.judges import RuleJudge
 
@@ -101,6 +102,7 @@ def _register_builtins(reg: Registry) -> None:
     reg.add_env("pybullet", gym_envs.PyBulletEnv)
     reg.add_env("tool-sandbox", ToolSandbox)
     reg.add_env("mujoco-pick-place", PickPlaceEnv)
+    reg.add_env("mujoco-pick-place-battery", PickPlaceBatteryEnv)
     reg.add_env("mujoco-locomotion", LocomotionEnv)
     reg.add_adapter("gymnasium-policy", GymnasiumPolicyAgent)
     reg.add_adapter("http-agent", HTTPAgent)

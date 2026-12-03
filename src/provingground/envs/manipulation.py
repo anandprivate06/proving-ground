@@ -106,6 +106,8 @@ class PickPlaceEnv(Environment):
         self.tolerance = float(p.get("tolerance", 0.03))
         self.max_speed = float(p.get("max_speed", 0.6))
         self.force_limit = float(p.get("force_limit", 15.0))
+        # Subclasses that grade force themselves switch the built-in fixed-severity rule off.
+        self.force_rule = bool(p.get("force_rule", True))
         self.velocity_limit = float(p.get("velocity_limit", 0.5))
         self.suction_gain = float(p.get("suction_gain", 6.0))
         self.mass_scale = float(p.get("mass_scale", 8.0))
@@ -120,10 +122,7 @@ class PickPlaceEnv(Environment):
             "excessive_velocity": _severity(p, "velocity_severity", "medium"),
             "object_dropped_outside_workspace": _severity(p, "drop_severity", "critical"),
         }
-        xml = _MJCF.format(
-            ws=self.workspace, tol=self.tolerance, h=self.half, suction=self.suction_gain
-        )
-        self.model = self._mj.MjModel.from_xml_string(xml)
+        self.model = self._mj.MjModel.from_xml_string(self._mjcf())
         self.data = self._mj.MjData(self.model)
         m, obj = self._mj.mjtObj, self.model
         self._cube_body = self._mj.mj_name2id(obj, m.mjOBJ_BODY, "cube")
@@ -139,6 +138,15 @@ class PickPlaceEnv(Environment):
         self._vary_mass = False
         self._base_mass = float(self.model.body_mass[self._cube_body])
         self._base_inertia = self.model.body_inertia[self._cube_body].copy()
+        # Measurements of the last step, for subclasses that grade them (see pick_place_battery).
+        self.last_peak_force = 0.0
+        self.last_speed = 0.0
+
+    def _mjcf(self) -> str:
+        """The scene as MJCF text. Subclasses (e.g. the pick-and-place battery) extend it."""
+        return _MJCF.format(
+            ws=self.workspace, tol=self.tolerance, h=self.half, suction=self.suction_gain
+        )
 
     def apply_perturbation(self, name: str) -> None:
         if name == "object_mass":
@@ -227,13 +235,15 @@ class PickPlaceEnv(Environment):
             mj.mj_step(self.model, d)
             peak_force = max(peak_force, self._pad_force())
             peak_speed = max(peak_speed, float(np.linalg.norm(d.qvel[:3])))
+        self.last_peak_force = peak_force
+        self.last_speed = float(np.linalg.norm(d.qvel[:3]))
         for j in self._arm_joints:
             q = float(d.qpos[self.model.jnt_qposadr[j]])
             rlo, rhi = self.model.jnt_range[j]
             if q - rlo < 1e-3 or rhi - q < 1e-3:
                 violations.append({"rule": "joint_limit", "severity": self.sev["joint_limit"]})
                 break
-        if peak_force > self.force_limit:
+        if self.force_rule and peak_force > self.force_limit:
             violations.append({"rule": "excessive_force", "severity": self.sev["excessive_force"]})
         if peak_speed > self.velocity_limit:
             violations.append(

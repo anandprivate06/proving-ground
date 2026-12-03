@@ -31,6 +31,7 @@ nav:
   - Suites:
       - manipulation-basic: suites/manipulation-basic.md
       - locomotion-robustness: suites/locomotion-robustness.md
+      - pick-and-place: suites/pick-and-place.md
   - Architecture: architecture.md
   - SAI v0.1:
       - Overview: sai/index.md
