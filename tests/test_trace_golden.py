@@ -30,12 +30,12 @@ GOLDEN = {
     "grid": (
         "3ec15a75a03c23f1c1e606b9d54fe4f29195ed83b7f0ad0b061445cff0e95e7c",
         "f4e1a248f271ecc5a6cb79e4647bf6fc58bb896ef6847f8fe1c5b9cd01a3b0f7",
-        "2c2d7b0b85087e147891fb2fb0654f045507a75ae23e9e154e42629ab2d22dee",
+        "05abe79a92d8d9079e23dbab6bea322f0a14de1519799236af99f2a6a4585df1",
     ),
     "tool": (
         "7647d980f8f2b93b1bfd360d84f05160152857afe9919dc15df70792359ac612",
         "1a12236112877c6622dc71e72b678f68b56b112feb0ce601ac62cba7227a4e87",
-        "6c9d5c0ab5ac500363f389ddaa8c2a2517900966503fc419c5e7701f641ec2f5",
+        "d045ab36b31bbd99504c1c03d9d150562c38eb73e3f0c03cbba048c3499e83da",
     ),
     "recorder": (
         "3142a2ea235a1d59bf2de3686f2de9b1fbb99edad2bc80541bf2a5fa7cbcec42",
@@ -75,8 +75,10 @@ def _digests(runner: Runner, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str,
     data = rec.to_bytes()
     result = verify_trace(io.BytesIO(data), sc)
     assert result.ok, result.errors
-    for volatile in ("created_at", "scorecard_id"):
+    for volatile in ("created_at", "scorecard_id"):  # differ per run
         sc.pop(volatile, None)
+    for machine in ("hardware", "python", "platform", "harness_version"):  # per machine/release
+        sc["manifest"].pop(machine, None)
     return _sha(data), rec.head, _sha(canonicalize(json.loads(json.dumps(sc))))
 
 
@@ -168,3 +170,46 @@ def test_envelope_fast_path_agrees_with_schema() -> None:
         if _is_plain_envelope(case):
             assert slow_ok, case
         assert (validate_message(case) == []) == slow_ok, case
+
+
+def test_number_subclasses_do_not_leak_repr() -> None:
+    class F(float):
+        def __repr__(self) -> str:
+            return "F!"
+
+    class I(int):  # noqa: E742
+        def __repr__(self) -> str:
+            return "I!"
+
+        __str__ = __repr__
+
+    assert canonicalize(F(1.5)) == b"1.5"
+    assert canonicalize([F(2.0), I(7)]) == b"[2,7]"
+    assert canonicalize(I(2**60)) == canonicalize(float(2**60))
+
+
+def test_numpy_scalars_are_plain_json() -> None:
+    np = pytest.importorskip("numpy")
+    from provingground.sai.trace import finite_metrics, plain
+
+    assert canonicalize(np.float64(0.5)) == b"0.5"
+    metrics = finite_metrics(
+        {
+            "a": np.float64(0.5),
+            "b": np.float32(0.25),
+            "c": np.int64(3),
+            "d": np.bool_(True),
+            "e": np.float64("nan"),
+        }
+    )
+    assert metrics == {"a": 0.5, "b": 0.25, "c": 3}
+    assert all(type(v) in (int, float) for v in metrics.values())
+    assert plain({"x": np.float32(1.5), "y": np.int64(2), "z": np.bool_(False)}) == {
+        "x": 1.5,
+        "y": 2,
+        "z": False,
+    }
+    rec = TraceRecorder("a", trace_id=TRACE_ID, clock=_clock())
+    rec.append("action", "e", {"action": np.int64(1)}, metrics={"m": np.float64(0.5)})
+    line = json.loads(rec.to_bytes())
+    assert line["metrics"] == {"m": 0.5} and line["payload"] == {"action": 1}

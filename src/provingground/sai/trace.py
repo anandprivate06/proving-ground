@@ -101,12 +101,21 @@ def plain(value: Any, depth: int = 0) -> Any:
     return _text(str(value))
 
 
+def _scalar(value: Any) -> Any:
+    """NumPy scalars (np.float32, np.int64, np.bool_, ...) to builtins, without importing NumPy."""
+    if isinstance(value, bool | int | float):
+        return value
+    tolist = getattr(value, "tolist", None)
+    return tolist() if callable(tolist) else value
+
+
 def finite_metrics(values: Mapping[str, Any]) -> dict[str, float]:
-    return {
-        k: v
-        for k, v in values.items()
-        if isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
-    }
+    out: dict[str, float] = {}
+    for k, raw in values.items():
+        v = _scalar(raw)
+        if isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v):
+            out[k] = float(v) if isinstance(v, float) else int(v)
+    return out
 
 
 def safety_block(violations: Iterable[Any]) -> dict[str, Any] | None:
@@ -165,7 +174,7 @@ class TraceRecorder:
     agent_version: str | None = None
     trace_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     clock: Callable[[], datetime] = _now
-    messages: list[dict[str, Any]] = field(default_factory=list)
+    messages: list[dict[str, Any]] = field(default_factory=list)  # read-only: see to_bytes()
     truncated: bool = False
     _bytes: int = 0
     _last_ts: datetime | None = None
@@ -248,6 +257,8 @@ class TraceRecorder:
         return f"call-{self._calls}"
 
     def to_bytes(self) -> bytes:
+        """The trace file bytes, cached at record time: editing ``messages`` afterwards has no
+        effect on them (treat ``messages`` as read-only)."""
         return b"".join(self._lines)
 
     def summary(self) -> dict[str, Any]:

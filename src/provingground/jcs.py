@@ -26,10 +26,12 @@ def format_number(value: float | int) -> str:
     if isinstance(value, bool):  # pragma: no cover - guarded by caller
         raise TypeError("bool is not a number")
     if isinstance(value, int):
+        value = int(value)  # drop subclasses (their __str__/__repr__ must not leak)
         if abs(value) >= 2**53:
             # Integers beyond IEEE-754 safe range are serialised via their double value.
             return format_number(float(value))
         return str(value)
+    value = float(value)  # drop subclasses such as numpy.float64
     if math.isnan(value) or math.isinf(value):
         raise ValueError("NaN and Infinity are not valid JSON numbers")
     if value == 0:
