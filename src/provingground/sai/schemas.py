@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
@@ -159,8 +160,103 @@ def _fmt(err: jsonschema.ValidationError) -> str:
     return f"{loc}: {err.message}" if loc else err.message
 
 
+_ENVELOPE_KEYS = frozenset(
+    (
+        "sai_version trace_id parent_trace_id step timestamp kind agent env domain payload_schema "
+        "payload safety metrics prev_hash hash"
+    ).split()
+)
+_REQUIRED_KEYS = (
+    "sai_version trace_id parent_trace_id step timestamp kind agent env payload".split()
+)
+_KINDS = frozenset(("observation", "action", "tool_call", "tool_result", "judge", "event"))
+
+
+@cache
+def _patterns() -> dict[str, re.Pattern[str]]:
+    props = load_message_schema()["properties"]
+    return {k: re.compile(props[k]["pattern"]) for k in ("trace_id", "timestamp", "domain")} | {
+        "hash": re.compile(props["hash"]["pattern"])
+    }
+
+
+def _named(value: object, keys: tuple[str, ...]) -> bool:
+    """An ``agent``/``env`` block: ``id`` plus optionally one more key, all non-empty strings."""
+    if type(value) is not dict or "id" not in value or not set(value) <= {*keys}:
+        return False
+    return all(type(v) is str and v for v in value.values())
+
+
+def _is_plain_envelope(msg: object) -> bool:
+    """True only if ``msg`` surely satisfies the envelope schema (a hot-path shortcut).
+
+    Covers the plain shape a recorder emits; anything else (``safety``, ``x-`` extensions,
+    odd types) returns False and goes through the full JSON Schema validation.
+    """
+    if type(msg) is not dict or not _ENVELOPE_KEYS.issuperset(msg):
+        return False
+    if any(k not in msg for k in _REQUIRED_KEYS):
+        return False
+    pat = _patterns()
+    parent = msg["parent_trace_id"]
+    step = msg["step"]
+    return (
+        msg["sai_version"] == "0.1"
+        and type(msg["trace_id"]) is str
+        and pat["trace_id"].search(msg["trace_id"]) is not None
+        and (parent is None or (type(parent) is str and pat["trace_id"].search(parent) is not None))
+        and type(step) is int
+        and step >= 0
+        and type(msg["timestamp"]) is str
+        and pat["timestamp"].search(msg["timestamp"]) is not None
+        and type(msg["kind"]) is str
+        and msg["kind"] in _KINDS
+        and _named(msg["agent"], ("id", "version"))
+        and _named(msg["env"], ("id", "suite"))
+        and type(msg["payload"]) is dict
+        and all(
+            type(msg[k]) is str and pat[p].search(msg[k]) is not None
+            for k, p in (("domain", "domain"), ("prev_hash", "hash"), ("hash", "hash"))
+            if k in msg
+        )
+        and ("payload_schema" not in msg or type(msg["payload_schema"]) is str)
+        and ("metrics" not in msg or _plain_metrics(msg["metrics"]))
+        and ("safety" not in msg or _plain_safety(msg["safety"]))
+    )
+
+
+_SEVERITIES = frozenset(("low", "medium", "high", "critical"))
+
+
+def _plain_safety(value: object) -> bool:
+    if type(value) is not dict or set(value) != {"violations"}:
+        return False
+    items = value["violations"]
+    if type(items) is not list:
+        return False
+    for v in items:
+        if type(v) is not dict or not {"rule", "severity"} <= set(v) <= {
+            "rule",
+            "severity",
+            "detail",
+        }:
+            return False
+        rule, sev = v["rule"], v["severity"]
+        if type(rule) is not str or not rule or type(sev) is not str or sev not in _SEVERITIES:
+            return False
+        if "detail" in v and type(v["detail"]) is not str:
+            return False
+    return True
+
+
+def _plain_metrics(value: object) -> bool:
+    return type(value) is dict and all(type(v) in (int, float) for v in value.values())
+
+
 def validate_message(message: object) -> list[str]:
     """Envelope errors for one message (empty list if valid). Does not check the domain payload."""
+    if _is_plain_envelope(message):
+        return []
     errors = sorted(_message_validator().iter_errors(message), key=lambda e: list(e.absolute_path))
     return [_fmt(e) for e in errors]
 
