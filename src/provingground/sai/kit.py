@@ -8,8 +8,11 @@ the kit is open source and the report is not signed. See ``docs/sai/conformance-
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import math
 import os
+import signal
 import subprocess
 import tempfile
 import time
@@ -32,35 +35,90 @@ class KitError(RuntimeError):
     """The trace could not be obtained (command failed, timed out or produced too much)."""
 
 
-def run_command(argv: Sequence[str], *, timeout_s: float = DEFAULT_TIMEOUT_S) -> bytes:
-    """Run ``argv`` (no shell) and return its stdout, the trace. Hard timeout and size cap."""
+MAX_TIMEOUT_S = 3600.0
+BASE_ENV = ("PATH", "HOME", "LANG", "TMPDIR")
+
+
+def check_timeout(value: float) -> float:
+    """A usable timeout: finite, > 0 and at most :data:`MAX_TIMEOUT_S`."""
+    if not math.isfinite(value) or value <= 0 or value > MAX_TIMEOUT_S:
+        raise KitError(f"timeout must be a finite number of seconds in (0, {MAX_TIMEOUT_S:g}]")
+    return float(value)
+
+
+def child_env(pass_env: Sequence[str] = ()) -> dict[str, str]:
+    """The environment the vendor command sees: a minimal base plus the names the caller opted
+    into. Everything else (tokens, cloud credentials, ...) is withheld."""
+    names = [*BASE_ENV, *pass_env]
+    return {k: os.environ[k] for k in names if k in os.environ}
+
+
+def _limit_output() -> None:  # pragma: no cover - runs in the child between fork and exec
+    import resource
+
+    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FILE_BYTES + 1, MAX_FILE_BYTES + 1))
+
+
+def _kill_group(proc: subprocess.Popen[bytes]) -> None:
+    """SIGKILL the child's whole process group (the child leads its own session)."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(proc.pid, signal.SIGKILL)
+
+
+def run_command(
+    argv: Sequence[str],
+    *,
+    timeout_s: float = DEFAULT_TIMEOUT_S,
+    pass_env: Sequence[str] = (),
+) -> bytes:
+    """Run ``argv`` (no shell) and return its stdout, the trace.
+
+    The child gets a minimal environment (see :func:`child_env`), its own session, a hard
+    timeout and an output cap; its whole process group is killed on timeout, on overflow and
+    after it exits. It is not sandboxed: it inherits the working directory and runs with your
+    privileges, so only run commands you trust. POSIX only.
+    """
     if not argv:
         raise KitError("no command given")
+    timeout_s = check_timeout(timeout_s)
     with tempfile.TemporaryFile() as out:
         try:
             proc = subprocess.Popen(  # noqa: S603 - vendor-supplied argv, shell=False
-                list(argv), stdout=out, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL
+                list(argv),
+                stdout=out,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+                env=child_env(pass_env),
+                start_new_session=True,
+                preexec_fn=_limit_output,
             )
         except OSError as exc:
             raise KitError(f"cannot run {argv[0]!r}: {exc.strerror or exc}") from exc
-        deadline = time.monotonic() + timeout_s
-        while proc.poll() is None:
-            if time.monotonic() > deadline:
-                proc.kill()
-                proc.wait()
-                raise KitError(f"command timed out after {timeout_s:g}s")
-            if os.fstat(out.fileno()).st_size > MAX_FILE_BYTES:
-                proc.kill()
-                proc.wait()
-                raise KitError(f"command output exceeds {MAX_FILE_BYTES} bytes")
-            time.sleep(0.02)
+        try:
+            deadline = time.monotonic() + timeout_s
+            while proc.poll() is None:
+                if time.monotonic() > deadline:
+                    raise KitError(f"command timed out after {timeout_s:g}s")
+                if os.fstat(out.fileno()).st_size > MAX_FILE_BYTES:
+                    raise KitError(f"command output exceeds {MAX_FILE_BYTES} bytes")
+                time.sleep(0.005)
+        finally:
+            _kill_group(proc)  # also reaps stragglers (grandchildren) after a normal exit
+            proc.wait()
+        if os.fstat(out.fileno()).st_size > MAX_FILE_BYTES:  # also the RLIMIT_FSIZE stop
+            raise KitError(f"command output exceeds {MAX_FILE_BYTES} bytes")
         if proc.returncode != 0:
             raise KitError(f"command exited with status {proc.returncode}")
         out.seek(0)
-        data = out.read(MAX_FILE_BYTES + 1)
-    if len(data) > MAX_FILE_BYTES:
-        raise KitError(f"command output exceeds {MAX_FILE_BYTES} bytes")
-    return data
+        return out.read(MAX_FILE_BYTES + 1)
+
+
+def redact_command(argv: Sequence[str], *, record_argv: bool = False) -> list[str]:
+    """What a report records of the command: all of it with ``record_argv``, else only
+    ``argv[0]`` and the number of redacted arguments (arguments can carry secrets)."""
+    if record_argv or len(argv) <= 1:
+        return list(argv)
+    return [argv[0], f"<{len(argv) - 1} args redacted>"]
 
 
 def build_report(
@@ -70,6 +128,7 @@ def build_report(
     require_chain: bool = False,
     source: str = "file",
     command: Sequence[str] | None = None,
+    record_argv: bool = False,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Check ``data`` (JSON Lines) and return the report dict.
@@ -100,7 +159,7 @@ def build_report(
         "created_at": stamp,
         "input": {
             "source": source,
-            "command": list(command) if command else None,
+            "command": redact_command(command, record_argv=record_argv) if command else None,
             "bytes": len(data),
             "sha256": hashlib.sha256(data).hexdigest(),
         },

@@ -30,6 +30,10 @@ export function assertCanonicalisable(value: unknown, depth = 0): void {
     return;
   }
   if (typeof value === "object") {
+    const proto = Object.getPrototypeOf(value) as unknown;
+    if (proto !== Object.prototype && proto !== null) {
+      throw new CanonicalError("only plain objects, arrays and JSON primitives are allowed");
+    }
     for (const [key, item] of Object.entries(value)) {
       if (!key.isWellFormed()) throw new CanonicalError("key contains a lone surrogate");
       if (item === undefined) throw new CanonicalError(`undefined value at key ${JSON.stringify(key)}`);

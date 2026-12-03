@@ -296,6 +296,15 @@ def _check_scoring(scorecard: Mapping[str, Any], keyset: Keyset | None) -> dict[
             raise ScoringIntegrityError("a self-assessed Scorecard may claim tier 0 or 1 only")
     else:
         raise ScoringIntegrityError(f"unknown assessment {assessment!r}")
+    suite = scorecard.get("suite")
+    if (
+        isinstance(suite, Mapping)
+        and suite.get("visibility") == "holdout"
+        and assessment != "vexlari-verified"
+    ):
+        raise ScoringIntegrityError(
+            "holdout results are issued only by the hosted service (VEXLARI-verified)"
+        )
     check_consistency(scorecard)
     recomputed = compute_scoring(
         scorecard, config, assessment=str(assessment), signature_expected=expected

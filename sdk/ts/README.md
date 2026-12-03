@@ -17,10 +17,10 @@ Then check it: `pg sai conformance trace.jsonl --level full --html report.html`.
 
 - Types: `src/generated/message.ts` is generated from `schemas/sai/v0.1/message.schema.json`
   (`npm run gen:types`; CI runs `npm run check:types`).
-- Hash chain: `src/chain.ts` uses the `canonicalize` package (RFC 8785). Fixtures written by the
+- Hash chain: `src/chain.ts` uses the `canonicalize` package, pinned to 2.1.0 (RFC 8785). Fixtures written by the
   Python reference are verified byte for byte in `test/`; the trace the SDK writes
   (`test/fixtures/ts-trace.jsonl`) is verified by the Python tests.
 - The SDK rejects values that cannot be canonicalised (NaN, lone surrogates, `undefined`,
-  nesting over 32) instead of rewriting them as the Python recorder does. Integers of 2^53 or
+  non-plain objects such as `Date`, `Map` or class instances, nesting over 32) instead of rewriting them as the Python recorder does. Integers of 2^53 or
   more should be sent as strings.
 - Scripts: `npm run typecheck`, `npm run build`, `npm test`.

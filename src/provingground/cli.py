@@ -343,7 +343,7 @@ def cmd_sai_conformance(args: argparse.Namespace) -> int:
         return 2
     try:
         if argv:
-            data = run_command(argv, timeout_s=args.timeout)
+            data = run_command(argv, timeout_s=args.timeout, pass_env=args.pass_env or ())
         else:
             with open(args.path, "rb") as fh:
                 data = fh.read(MAX_FILE_BYTES + 1)
@@ -359,6 +359,7 @@ def cmd_sai_conformance(args: argparse.Namespace) -> int:
         require_chain=args.require_chain,
         source="command" if argv else "file",
         command=argv or None,
+        record_argv=args.record_argv,
     )
     if args.json:
         Path(args.json).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -611,6 +612,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--require-chain", action="store_true", help="fail if the trace is not hash-chained"
     )
     cf.add_argument("--timeout", type=float, default=60.0, help="seconds for --exec (default 60)")
+    cf.add_argument(
+        "--pass-env",
+        action="append",
+        metavar="NAME",
+        help="environment variable to pass to the --exec command (repeatable); "
+        "by default only PATH, HOME, LANG and TMPDIR are passed",
+    )
+    cf.add_argument(
+        "--record-argv",
+        action="store_true",
+        help="record the full --exec command line in the report (default: only argv[0])",
+    )
     cf.add_argument("--json", type=Path, help="write the JSON report here")
     cf.add_argument("--html", type=Path, help="write the HTML report here")
     cf.set_defaults(func=cmd_sai_conformance)

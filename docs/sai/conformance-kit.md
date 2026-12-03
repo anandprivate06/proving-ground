@@ -11,9 +11,23 @@ pg sai conformance --level full --json report.json --exec ./my-agent-trace
 ```
 
 `--exec` takes the rest of the command line as an argument vector, so put it last. The command
-must print the JSON Lines trace on stdout and exit 0. It runs without a shell, with a timeout
-(`--timeout`, default 60 s) and an output cap equal to the SAI file limit. Only run commands you
-trust: the kit executes what you give it.
+must print the JSON Lines trace on stdout and exit 0.
+
+What the kit does for `--exec` (POSIX only):
+
+- no shell; stdin is closed and stderr is discarded;
+- **minimal environment**: the child sees only `PATH`, `HOME`, `LANG` and `TMPDIR`. Tokens and
+  credentials in your environment are not passed. Add variables explicitly with
+  `--pass-env NAME` (repeatable);
+- its own session, a hard `--timeout` (default 60 s; must be finite, above 0 and at most 3600)
+  and an output cap equal to the SAI file limit (a file-size limit plus a size check);
+- its whole process group is killed on timeout, on overflow and after it exits, so a
+  backgrounded grandchild does not outlive the run;
+- the report records only `argv[0]` and the number of redacted arguments, because arguments
+  can carry secrets. `--record-argv` records the full command line.
+
+The child is **not sandboxed**: it inherits the working directory and runs with your
+privileges. Only run commands you trust, and prefer a throw-away directory or container.
 
 ## What is checked
 

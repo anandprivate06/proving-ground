@@ -109,6 +109,15 @@ describe("TraceWriter and SaiClient", () => {
     expect(() => w.append("event", "e", { u: undefined })).toThrow(CanonicalError);
     expect(() => w.append("event", "e", { f: () => 1 })).toThrow(CanonicalError);
     expect(() => w.append("event", "e", { "\ud800": 1 })).toThrow(CanonicalError);
+    class Point {
+      x = 1;
+    }
+    expect(() => w.append("event", "e", { d: new Date(0) })).toThrow(CanonicalError);
+    expect(() => w.append("event", "e", { p: new Point() })).toThrow(CanonicalError);
+    expect(() => w.append("event", "e", { m: new Map() })).toThrow(CanonicalError);
+    expect(() => w.append("event", "e", { j: Object.assign(Object.create({ toJSON: () => 1 })) })).toThrow(CanonicalError);
+    expect(() => w.append("event", "e", { n: Object.create(null) })).not.toThrow();
+    w.messages.pop();
     let deep: Record<string, unknown> = {};
     for (let i = 0; i < 40; i++) deep = { d: deep };
     expect(() => w.append("event", "e", deep)).toThrow(CanonicalError);

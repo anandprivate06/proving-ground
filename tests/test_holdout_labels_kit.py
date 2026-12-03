@@ -111,13 +111,39 @@ def test_cli_refuses_to_run_and_lists_holdout(
     assert f"holdout (reference only, sha256:{SHA})" in capsys.readouterr().out
 
 
-def test_scorecards_may_name_holdout_visibility() -> None:
+def test_only_the_hosted_service_may_issue_holdout_scorecards(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import jsonschema
+
+    from provingground import trust
+    from provingground.scoring import ScoringIntegrityError, check_scoring, compute_scoring
     from provingground.suite import load_suite
 
+    from .test_scoring import _es256, _keyset, _perfect, _sign
+
     loaded = load_suite("gridworld-demo")
-    sc = Runner(loaded.suite, _greedy(), suite_hash=loaded.sha256, episodes=1).run()
+    v0 = Runner(loaded.suite, _greedy(), suite_hash=loaded.sha256, episodes=1).run()
+    v0["suite"]["visibility"] = "holdout"
+    with pytest.raises(jsonschema.ValidationError):
+        validate(v0)  # v0 has no hosted-verified mode: holdout is not allowed at all
+    # v1, self-assessed: rejected by the schema and by the integrity check
+    sc = _perfect()
     sc["suite"]["visibility"] = "holdout"
-    validate(sc)
+    with pytest.raises(jsonschema.ValidationError):
+        validate(sc)
+    with pytest.raises(ScoringIntegrityError, match="holdout results are issued only"):
+        check_scoring(sc)
+    # v1, VEXLARI-verified against the pinned keyset: accepted
+    key, pem = _es256()
+    ok = _perfect()
+    ok["suite"]["visibility"] = "holdout"
+    ok["scoring"] = compute_scoring(ok, assessment="vexlari-verified", signature_expected=True)
+    ok = _sign(ok, key, "vexlari-test-1")
+    validate(ok)
+    check_scoring(ok, keyset=_keyset(pem))
+    monkeypatch.setattr(trust, "pinned_keys", lambda: _keyset(pem))
+    assert assessment_label(ok) == assessment.VERIFIED
 
 
 def _greedy() -> AgentAdapter:
@@ -231,6 +257,52 @@ def test_run_command(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         kit.run_command([sys.executable, "-c", "print('x'*5000)"])
     with pytest.raises(kit.KitError, match="exceeds"):
         kit.run_command([sys.executable, "-c", "import sys;sys.stdout.write('x'*11)"])
+
+
+def test_child_gets_minimal_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SECRET_TOKEN", "hunter2")
+    monkeypatch.setenv("OPTED_IN", "yes")
+    prog = "import os,sys;sys.stdout.write(repr(sorted(os.environ)))"
+    base = kit.run_command([sys.executable, "-c", prog]).decode()
+    assert "SECRET_TOKEN" not in base and "OPTED_IN" not in base and "PATH" in base
+    passed = kit.run_command([sys.executable, "-c", prog], pass_env=["OPTED_IN", "UNSET_ONE"])
+    assert "OPTED_IN" in passed.decode() and "SECRET_TOKEN" not in passed.decode()
+    assert "SECRET_TOKEN" not in kit.child_env(["OPTED_IN"])
+
+
+def test_process_group_is_killed_on_timeout_and_after_exit(tmp_path: Path) -> None:
+    import time
+
+    marker = tmp_path / "grandchild.txt"
+    script = tmp_path / "spawn.py"
+    script.write_text(
+        "import subprocess, sys, time\n"
+        'code = \'import time; time.sleep(1.5); open(%r, "w").write("x")\' % sys.argv[1]\n'
+        "subprocess.Popen([sys.executable, '-c', code])\n"
+        "if len(sys.argv) > 2:\n"
+        "    time.sleep(30)\n"
+        "print('ok')\n"
+    )
+    kit.run_command([sys.executable, str(script), str(marker)])  # normal exit
+    with pytest.raises(kit.KitError, match="timed out"):
+        kit.run_command([sys.executable, str(script), str(marker), "hang"], timeout_s=0.5)
+    time.sleep(2.0)
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), 0.0, -1.0, 1e9])
+def test_timeout_must_be_sane(bad: float) -> None:
+    with pytest.raises(kit.KitError, match="timeout"):
+        kit.run_command([sys.executable, "-c", "pass"], timeout_s=bad)
+
+
+def test_argv_is_redacted_unless_recorded() -> None:
+    argv = ["prog", "--token", "s3cret"]
+    rep = kit.build_report(b"", command=argv)
+    assert rep["input"]["command"] == ["prog", "<2 args redacted>"]
+    assert "s3cret" not in json.dumps(rep)
+    assert kit.build_report(b"", command=argv, record_argv=True)["input"]["command"] == argv
+    assert kit.redact_command(["solo"]) == ["solo"]
 
 
 def test_cli_conformance(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

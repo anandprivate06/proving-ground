@@ -78,4 +78,7 @@ holdout:
 
 Running one locally is refused (`pg run`, the Docker backend and the `Runner` all raise) with a
 message that holdout runs happen only on the hosted service. `pg suites list` shows it as
-"reference only". Scorecards issued by the hosted service record `suite.visibility: holdout`.
+"reference only". Only the hosted service issues Scorecards for a holdout suite: Scorecard v0 does not allow
+`holdout`, and a v1 Scorecard with `suite.visibility: holdout` is accepted only if it is
+`vexlari-verified` (signature checked against the pinned keyset). A self-assessed Scorecard
+that names a holdout suite is rejected by `pg validate`, `pg verify` and `pg report`.

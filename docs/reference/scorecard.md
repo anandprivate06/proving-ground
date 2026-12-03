@@ -39,7 +39,7 @@ Result of running one agent/policy against one versioned suite. v0 is a draft: f
 | `suite` | object | yes |  |
 | `suite.name` | string | yes |  |
 | `suite.version` | string | yes |  |
-| `suite.visibility` | one of `"public"`, `"private"`, `"holdout"` | no |  |
+| `suite.visibility` | one of `"public"`, `"private"` | no |  |
 | `agent` | object | yes |  |
 | `agent.name` | string | yes |  |
 | `agent.adapter` | one of `"gymnasium-policy"`, `"http-agent"`, `"llm-tool-agent"`, `"plugin"` | yes |  |
