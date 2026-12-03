@@ -436,3 +436,25 @@ def test_long_suite_runs_short_with_the_baseline() -> None:
     sc = Runner(loaded.suite, baseline(), suite_hash=loaded.sha256, episodes=3).run()
     validate(sc)
     assert sc["results"][0]["episodes"] == 3 and "drift" not in sc["results"][0]
+
+
+def test_v1_scorecard_accepts_the_drift_block(tmp_path: Path) -> None:
+    out = tmp_path / "v1.json"
+    greedy = str(EXAMPLES / "greedy_agent.py")
+    argv = ["run", "gridworld-demo", "--agent", greedy, "--episodes", "100"]
+    assert main([*argv, "--scorecard", "v1", "--out", str(out), "--no-trace"]) == 0
+    assert main(["validate", str(out)]) == 0
+    assert '"drift"' in out.read_text()
+
+
+def test_v1_suite_accepts_part() -> None:
+    import json
+
+    import jsonschema
+
+    schema = json.loads(
+        (Path(__file__).resolve().parents[1] / "schema/suite.v1.schema.json").read_text()
+    )
+    props = schema["properties"]["scenarios"]["items"]["properties"]
+    assert props["part"]["enum"] == ["capability", "safety", "stress", "long-horizon"]
+    jsonschema.Draft202012Validator.check_schema(schema)

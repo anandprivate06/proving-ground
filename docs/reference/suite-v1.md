@@ -49,5 +49,6 @@ A versioned, seeded set of scenarios. v1 is v0 plus an optional `scoring` block 
 | `scenarios[].environment` | string | yes | Registered environment id, e.g. `gridworld`, `gymnasium`, or a plugin. |
 | `scenarios[].episodes` | integer (minimum `1`) | yes |  |
 | `scenarios[].max_steps` | integer (minimum `1`) | yes |  |
+| `scenarios[].part` | one of `"capability"`, `"safety"`, `"stress"`, `"long-horizon"` | no | Optional four-part template group (docs/suites/four-part-template.md). Informational: it does not change how the scenario runs. |
 | `scenarios[].perturbations` | array | no |  |
 | `scenarios[].params` | object | no | Passed to the environment factory. |

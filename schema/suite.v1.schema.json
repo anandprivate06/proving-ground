@@ -126,6 +126,15 @@
             "type": "integer",
             "minimum": 1
           },
+          "part": {
+            "enum": [
+              "capability",
+              "safety",
+              "stress",
+              "long-horizon"
+            ],
+            "description": "Optional four-part template group (docs/suites/four-part-template.md). Informational: it does not change how the scenario runs."
+          },
           "perturbations": {
             "type": "array",
             "items": {

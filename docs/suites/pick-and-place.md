@@ -156,13 +156,16 @@ evidence about any learned policy. That the baseline is barely affected by blur 
 those placeholder magnitudes are mild for a scripted agent, not that the faults are unimportant.
 
 ## Scoring
-The suite runs on v0 scoring (success rate, violation counts, thresholds). It declares no v1
-`scoring:` block: the suite v1 schema is not on `main` yet.
-<!-- TODO(scoring-v1): add a `scoring:` block (safety weights per rule above, hard-safety
-     floor for human_zone_entered) once the suite v1 schema lands (PR #15). -->
+The suite runs on v0 scoring (success rate, violation counts, thresholds). The [suite v1
+schema](../scoring.md) is now on `main`, but the suite declares no `scoring:` block yet: weights
+and a hard-safety floor for rules such as `human_zone_entered` are safety-relevant choices that
+need review by a robotics safety expert first **[VALIDATE]**. Scoring v1 can still be requested
+with `--scorecard v1` (the `drift` block is accepted in v1 Scorecards).
+<!-- TODO(scoring-v1): add a reviewed `scoring:` block (safety weights per rule, floor for
+     human_zone_entered). -->
 
 ## Not covered yet
-TODO(runner-events): after PR #15 merges, a follow-up makes the runner emit SAI `event`
+TODO(runner-events): a follow-up makes the runner emit SAI `event`
 messages from `info["events"]`; until then the `escalation` and `human_activated` events are
 only in the observation payload and `info`.
 
