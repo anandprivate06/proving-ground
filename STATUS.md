@@ -1,0 +1,17 @@
+# Status
+
+Roadmap detail: [docs/roadmap.md](docs/roadmap.md). Current release: **v0.1.1 (alpha)**.
+
+| Stage | Scope | Status |
+|---|---|---|
+| R0 | Current harness (core, runner, adapters, metrics, judges, docker backend, starter suites, Scorecard v0, verify) | Done; released v0.1.0, v0.1.1 |
+| R1 | SAI v0.1 and hash-chained traces | Planned (ADRs proposed) |
+| R2 | Scoring v1 and tiers (v0.2.0); target public launch 25 Dec 2026 | Planned |
+| R3 | Robotics pick-and-place battery [VALIDATE] | Planned |
+| R4 | DomainSuite, domain outlines, holdouts (v0.3.0) [VALIDATE] | Planned |
+| R5 | Validated domain suites [VALIDATE] | Not started |
+| R6 | Standards mapping reviewed [VALIDATE] | Not started |
+| R7 | Trust layer (VC 2.0, transparency log, OpenTimestamps) [VALIDATE] | Not started |
+| R8 | Ecosystem | Not started |
+
+Scorecards and tiers are evidence, not legal certification.

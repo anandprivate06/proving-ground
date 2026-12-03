@@ -22,6 +22,7 @@ markdown_extensions:
   - pymdownx.superfences
 nav:
   - Home: index.md
+  - Vision: vision.md
   - Quickstart: quickstart.md
   - Concepts: concepts.md
   - Writing a suite: writing-a-suite.md
@@ -30,15 +31,27 @@ nav:
   - Suites:
       - manipulation-basic: suites/manipulation-basic.md
       - locomotion-robustness: suites/locomotion-robustness.md
+  - Architecture: architecture.md
   - Security model: security-model.md
   - Reference:
       - Scorecard schema: reference/scorecard.md
       - Suite schema: reference/suite.md
       - Releasing: releasing.md
   - Project:
+      - Roadmap: roadmap.md
+      - Governance: governance.md
+      - Standards map: standards-map.md
+      - Glossary: glossary.md
       - Status: STATUS.md
       - Decisions: DECISIONS.md
       - "ADR-0001 Scorecard schema v0": adr/0001-scorecard-schema-v0.md
       - "ADR-0002 Tool-agent safety": adr/0002-tool-agent-safety-reuses-harnesscheck.md
       - "ADR-0003 Phase 2 core": adr/0003-phase2-core-runner-and-isolation.md
       - "ADR-0004 Quantum backend stub": adr/0004-quantum-backend-stub.md
+      - "ADR-0005 Scoring v1 dimensions": adr/0005-scoring-v1-dimensions.md
+      - "ADR-0006 Hard safety floor": adr/0006-hard-safety-floor.md
+      - "ADR-0007 Scorecard v1 additive": adr/0007-scorecard-v1-additive.md
+      - "ADR-0008 Self-assessed vs verified": adr/0008-self-assessed-vs-verified.md
+      - "ADR-0009 SAI conformance levels": adr/0009-sai-v01-conformance-levels.md
+      - "ADR-0010 Hash-chained traces": adr/0010-hash-chained-traces.md
+      - "ADR-0011 Trust layer": adr/0011-trust-layer.md
