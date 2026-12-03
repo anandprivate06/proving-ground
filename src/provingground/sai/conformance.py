@@ -4,7 +4,7 @@ Levels are cumulative. The rules are defined in ``docs/sai/conformance.md``; ADR
 the exact requirements open, so every rule here is v0.1 and may change.
 
 Basic     every message is a valid envelope; the stream has at least one ``observation`` and one
-          ``action`` message; sai_version, trace and timestamps parse.
+          ``action`` or ``tool_call`` message; sai_version, trace and timestamps parse.
 Standard  Basic plus, per trace: steps strictly increase, timestamps never go backwards, and
           every payload validates against its domain schema. (A safety violation is signalled
           by a non-empty ``safety.violations`` on the message where it occurs; the envelope
@@ -104,11 +104,16 @@ def _basic(items: list[tuple[int, Any]], errors: list[ConformanceError]) -> list
     if not items:
         errors.append(ConformanceError("basic", 0, "empty", "stream contains no messages"))
     else:
-        for needed in ("observation", "action"):
-            if needed not in kinds:
-                errors.append(
-                    ConformanceError("basic", 0, "missing-kind", f"no {needed!r} message in stream")
+        if "observation" not in kinds:
+            errors.append(
+                ConformanceError("basic", 0, "missing-kind", "no 'observation' message in stream")
+            )
+        if not kinds & {"action", "tool_call"}:
+            errors.append(
+                ConformanceError(
+                    "basic", 0, "missing-kind", "no 'action' or 'tool_call' message in stream"
                 )
+            )
     return good
 
 
@@ -246,7 +251,7 @@ def check_jsonl(lines: Iterable[str | bytes]) -> ConformanceReport:
     return _check(items, pre)
 
 
-def _bounded_lines(fh: BinaryIO) -> Iterator[bytes]:
+def bounded_lines(fh: BinaryIO) -> Iterator[bytes]:
     """Yield lines without ever buffering more than MAX_LINE_BYTES + 1 of one line.
 
     An over-long line is yielded truncated to MAX_LINE_BYTES + 1 bytes (so it is rejected by the
@@ -266,4 +271,4 @@ def _bounded_lines(fh: BinaryIO) -> Iterator[bytes]:
 
 def check_file(fh: BinaryIO) -> ConformanceReport:
     """Check a binary file object of JSON Lines with bounded memory per line."""
-    return check_jsonl(_bounded_lines(fh))
+    return check_jsonl(bounded_lines(fh))

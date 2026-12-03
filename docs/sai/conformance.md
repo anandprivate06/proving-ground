@@ -9,7 +9,7 @@ below it. Rules are evaluated per trace (`trace_id`) unless stated otherwise.
 |---|---|---|
 | Basic | Input is non-empty JSON Lines within the v0.1 limits: at most 1 MiB per line, 64 MiB and 100,000 messages per file, nesting at most 64 | `empty`, `json`, `limit` |
 | Basic | Every message is a valid envelope (`step` a true integer: `1.0` is rejected) and its timestamp is a real date-time | `envelope` |
-| Basic | The stream has at least one `observation` and one `action` message | `missing-kind` |
+| Basic | The stream has at least one `observation` and at least one `action` or `tool_call` message | `missing-kind` |
 | Standard | `step` strictly increases in stream order | `step-order` |
 | Standard | Timestamps never go backwards (equal is allowed) | `timestamp-order` |
 | Standard | The domain is registered, `payload_schema` (if any) matches it, the payload validates against the domain schema, and the keys the registry requires for the kind are present | `payload` |
@@ -35,7 +35,7 @@ Notes:
   server-side request risks when traces come from untrusted agents.
 - No numeric thresholds are defined. Metric names and values are not interpreted.
 - Per ADR-0009 the level is meant to be recorded in the trace and to affect the Auditability
-  dimension. Out of scope here; planned for PR 4 (trace emission) and PR 5 (scoring).
+  dimension. The level is recorded in the Scorecard manifest (`manifest.trace.sai_level`, see [Traces](traces.md)); its use in scoring is planned for PR 5.
 
 ## `pg sai check`
 

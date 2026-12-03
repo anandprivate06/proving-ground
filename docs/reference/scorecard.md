@@ -30,6 +30,12 @@ Result of running one agent/policy against one versioned suite. v0 is a draft: f
 | `manifest.hardware.memory_gb` | number | no |  |
 | `manifest.python` | string | no |  |
 | `manifest.platform` | string | no |  |
+| `manifest.trace` | object | no | Chain head of the SAI trace of this run (docs/sai/traces.md). Optional; covered by the signature with the rest of the manifest. |
+| `manifest.trace.head` | string (pattern `^[0-9a-f]{64}$`) (`sha256`) | yes | Hash of the last message (the genesis hash if the trace is empty). |
+| `manifest.trace.count` | integer (minimum `0`) | yes | Number of messages. |
+| `manifest.trace.sha256` | string (pattern `^[0-9a-f]{64}$`) (`sha256`) | yes | sha256 of the trace file bytes. |
+| `manifest.trace.sai_level` | one of `"none"`, `"basic"`, `"standard"`, `"full"` | yes | Highest SAI v0.1 conformance level achieved. |
+| `manifest.trace.truncated` | const `true` | no | Present when recording stopped at the v0.1 size caps. |
 | `suite` | object | yes |  |
 | `suite.name` | string | yes |  |
 | `suite.version` | string | yes |  |

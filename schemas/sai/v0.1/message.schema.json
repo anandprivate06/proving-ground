@@ -48,8 +48,8 @@
       "additionalProperties": false
     },
     "metrics": { "type": "object", "additionalProperties": { "type": "number" } },
-    "prev_hash": { "type": "string", "minLength": 1, "description": "Reserved for hash-chained traces (a later release). Not required and not checked in v0.1." },
-    "hash": { "type": "string", "minLength": 1, "description": "Reserved for hash-chained traces (a later release). Not required and not checked in v0.1." }
+    "prev_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Hash chain link (see docs/sai/traces.md). Optional in the envelope; checked by pg trace verify, not by conformance levels." },
+    "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "sha256 of the JCS form of this message without hash (see docs/sai/traces.md)." }
   },
   "patternProperties": { "^x-": {} },
   "additionalProperties": false
