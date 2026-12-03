@@ -264,6 +264,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
             return 1
     key_id = verify_scorecard(sc, pem)
     mode = f" ({sc['scoring']['assessment']})" if label == "v1" else ""
+    if label == "v1" and sc["scoring"]["assessment"] != "vexlari-verified":
+        mode += "; not VEXLARI-verified"
     print(f"{args.path}: Scorecard {label};{recomputed} signature valid (key_id={key_id}){mode}")
     return 0
 
