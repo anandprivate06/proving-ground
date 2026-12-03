@@ -95,13 +95,14 @@ class Degrader:
 
     def __init__(self, config: StressConfig) -> None:
         self.config = config
-        self._rng = random.Random(0)  # nosec B311 - reproducible simulation noise, not security
+        # Seeded PRNGs on purpose: simulation noise must be reproducible (not security).
+        self._rng = random.Random(0)  # nosec B311
         self._episodes = 0
         self.active: frozenset[str] = frozenset()
 
     def start_episode(self, seed: int, active: Collection[str]) -> None:
         """Call once per reset. ``self._episodes`` counts resets (the drift clock)."""
-        self._rng = random.Random(f"pg-noise:{seed}")  # nosec B311 - seeded, reproducible noise
+        self._rng = random.Random(f"pg-noise:{seed}")  # nosec B311
         self.active = frozenset(active)
         self._episodes += 1
 
