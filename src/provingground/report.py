@@ -7,6 +7,12 @@ from collections.abc import Mapping
 from html import escape
 from typing import Any
 
+from provingground.assessment import (
+    SELF_ASSESSED,
+    UNVERIFIED_CLAIM,
+    VERIFIED,
+    assessment_label,
+)
 from provingground.trust import Keyset, TrustError, verify_vexlari_claim
 
 CSS = """
@@ -105,7 +111,7 @@ def _assessment_label(sc: Mapping[str, Any], keyset: Keyset | None) -> tuple[str
     assessment = str(sc["scoring"]["assessment"])
     if assessment == "self-assessed":
         return (
-            "self-assessed",
+            SELF_ASSESSED,
             "Self-assessed: produced by the open-source harness, not by the hosted service; "
             "the tier claim is at most 1.",
         )
@@ -113,12 +119,12 @@ def _assessment_label(sc: Mapping[str, Any], keyset: Keyset | None) -> tuple[str
         key_id = verify_vexlari_claim(sc, keyset)
     except TrustError:
         return (
-            "unverified claim",
+            UNVERIFIED_CLAIM,
             "UNVERIFIED CLAIM: this Scorecard claims to be VEXLARI-verified, but its signature "
             "does not verify against a pinned VEXLARI key. Treat its tier as unverified.",
         )
     return (
-        "VEXLARI-verified",
+        VERIFIED,
         f"VEXLARI-verified: signature valid against pinned VEXLARI key {key_id}.",
     )
 
@@ -250,6 +256,7 @@ def render_html(sc: Mapping[str, Any], *, keyset: Keyset | None = None) -> str:
 <h1>{escape(title)}</h1>
 <p class="verdict {verdict_cls}" role="status">Verdict: {escape(verdict.upper())}</p>
 <p class="muted">{_e(sc["scorecard_id"])} &middot; {_e(sc["created_at"])} &middot; {signed}</p>
+<p role="note"><span class="badge">{escape(assessment_label(sc, keyset))}</span></p>
 {_scoring_section(sc["scoring"], _assessment_label(sc, keyset)) if "scoring" in sc else ""}
 {
         _kv_table(

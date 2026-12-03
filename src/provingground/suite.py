@@ -36,6 +36,21 @@ class SuiteError(ValueError):
     """The suite file is missing, unparsable or does not match the suite schema."""
 
 
+class HoldoutSuiteError(SuiteError):
+    """A holdout suite was asked to run locally. Holdout runs happen only on the hosted service."""
+
+
+def refuse_holdout(suite: Suite) -> None:
+    """Raise :class:`HoldoutSuiteError` for a holdout suite (the single refusal point)."""
+    if suite.visibility == "holdout":
+        raise HoldoutSuiteError(
+            f"suite {suite.name!r} is a holdout suite: its scenarios and seeds are not "
+            "distributed and the open-source runner never runs it (reference only: "
+            f"{suite.name} {suite.version} sha256:{suite.holdout_sha256}). Holdout runs happen "
+            "only on the VEXLARI hosted service."
+        )
+
+
 @dataclass(frozen=True)
 class LoadedSuite:
     suite: Suite
@@ -102,6 +117,17 @@ def parse_suite(data: Mapping[str, Any]) -> Suite:
     except jsonschema.ValidationError as exc:
         where = "/".join(str(p) for p in exc.absolute_path) or "<root>"
         raise SuiteError(f"invalid suite at {where}: {exc.message}") from exc
+    if data.get("visibility") == "holdout":
+        return Suite(
+            name=data["name"],
+            version=data["version"],
+            seed=0,
+            scenarios=(),
+            visibility="holdout",
+            description=data.get("description", ""),
+            schema_version=str(version),
+            holdout_sha256=data["holdout"]["sha256"],
+        )
     scoring = dict(data.get("scoring", {}))
     try:
         ScoringConfig.from_suite(scoring)

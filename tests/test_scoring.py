@@ -805,11 +805,11 @@ def test_cli_run_v1_validate_verify_report(
     agent = str(EXAMPLES / "greedy_agent.py")
     assert main(["run", "gridworld-demo", "--agent", agent, "--scorecard", "v1",
                  "--out", str(out), "--html", str(html)]) == 0  # fmt: skip
-    assert "tier=0 (self-assessed)" in capsys.readouterr().out
+    assert "tier=0 (self-assessed (open-source run))" in capsys.readouterr().out
     assert main(["validate", str(out)]) == 0
     assert "valid Scorecard v1 (scores recomputed" in capsys.readouterr().out
     assert main(["verify", str(out)]) == 0
-    assert "unsigned (self-assessed)" in capsys.readouterr().out
+    assert "self-assessed (open-source run), unsigned" in capsys.readouterr().out
     assert main(["report", str(out), "-o", str(tmp_path / "r2.html")]) == 0
     assert "Scoring v1" in html.read_text()
     doc = json.loads(out.read_text())
@@ -922,13 +922,14 @@ def test_cli_verified_with_pinned_keyset(
     monkeypatch.setattr(trust, "pinned_keys", lambda: _keyset(pem))
     path = _write(tmp_path, "v.json", _verified(key))
     assert main(["verify", path]) == 0
-    assert "VEXLARI-verified (signature valid against pinned key vexlari-test-1)" in (
-        capsys.readouterr().out
+    assert (
+        "VEXLARI-verified (hosted service) (signature valid against pinned key vexlari-test-1)"
+        in (capsys.readouterr().out)
     )
     (tmp_path / "pinned.pub").write_bytes(pem)
     (tmp_path / "other.pub").write_bytes(other_pem)
     assert main(["verify", path, "--public-key", str(tmp_path / "pinned.pub")]) == 0
-    assert "(vexlari-verified)" in capsys.readouterr().out
+    assert "; VEXLARI-verified (hosted service)" in capsys.readouterr().out
     assert main(["verify", path, "--public-key", str(tmp_path / "other.pub")]) == 1
     assert "not pinned" in capsys.readouterr().err
     assert main(["report", path, "-o", str(tmp_path / "v.html")]) == 0

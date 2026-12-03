@@ -57,7 +57,7 @@
         },
         "container_image": {
           "type": "string",
-          "description": "image@sha256:… digest when run in docker/remote."
+          "description": "image@sha256:\u2026 digest when run in docker/remote."
         },
         "environments": {
           "type": "array",
@@ -176,7 +176,8 @@
         "visibility": {
           "enum": [
             "public",
-            "private"
+            "private",
+            "holdout"
           ],
           "default": "public"
         }
@@ -965,6 +966,42 @@
                 "maximum": 1
               }
             }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "suite": {
+            "properties": {
+              "visibility": {
+                "const": "holdout"
+              }
+            },
+            "required": [
+              "visibility"
+            ]
+          }
+        },
+        "required": [
+          "suite"
+        ]
+      },
+      "then": {
+        "required": [
+          "scoring"
+        ],
+        "properties": {
+          "scoring": {
+            "properties": {
+              "assessment": {
+                "const": "vexlari-verified"
+              }
+            },
+            "required": [
+              "assessment"
+            ]
           }
         }
       }

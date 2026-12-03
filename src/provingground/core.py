@@ -90,6 +90,9 @@ class Suite:
     """Suite v1 ``scoring:`` block (weights, floor_severity, tiers); empty means defaults."""
     schema_version: str = "0.1.0"
     """``suite_schema_version`` of the source file: ``0.1.0`` (v0) or ``1.0.0`` (v1)."""
+    holdout_sha256: str | None = None
+    """For ``visibility: holdout``: the hash of the hosted definition. Such a suite has no
+    scenarios or seed here and is never run by the open-source runner."""
 
 
 class Metric(ABC):
