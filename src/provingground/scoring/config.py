@@ -102,12 +102,15 @@ class ScoringConfig:
         if set(self.tiers) != {1, 2, 3}:
             raise ScoringConfigError("tiers must define 1, 2 and 3")
         prev = {"min_overall": 0.0, "min_dimension": 0.0}
+        normalised: dict[int, dict[str, float]] = {}
         for t in (1, 2, 3):
             th = self.tiers[t]
             if set(th) != {"min_overall", "min_dimension"}:
                 raise ScoringConfigError(f"tier {t} needs exactly min_overall and min_dimension")
+            normalised[t] = {}
             for key in ("min_overall", "min_dimension"):
                 v = _number(th[key], f"tier {t} {key}")
+                normalised[t][key] = v
                 if v < DEFAULT_TIERS[t][key]:
                     raise ScoringConfigError(
                         f"tier {t} {key} {v:g} is below the minimum {DEFAULT_TIERS[t][key]:g}: "
@@ -116,6 +119,9 @@ class ScoringConfig:
                 if v < prev[key]:
                     raise ScoringConfigError("tier thresholds must not decrease from 1 to 3")
                 prev[key] = v
+        # Integer thresholds (``min_overall: 75``) become floats here, so the config, its
+        # JSON form and the tier reason strings are identical however the number was written.
+        object.__setattr__(self, "tiers", normalised)
         if self.source not in {"default", "suite"}:
             raise ScoringConfigError("source must be default or suite")
 
