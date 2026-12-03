@@ -14,14 +14,16 @@ Scorecard manifest as ``trace``. Tail truncation is only detectable against that
 from __future__ import annotations
 
 import hashlib
+import json
 import math
+import re
 import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, BinaryIO
 
-from provingground._json import loads_bounded
+from provingground._json import check_depth
 from provingground.jcs import canonicalize
 from provingground.sai.conformance import (
     MAX_FILE_BYTES,
@@ -35,6 +37,9 @@ GENESIS_PREFIX = "provingground-sai-trace-v0.1"
 VOLATILE_KEYS = ("trace_id", "timestamp", "prev_hash", "hash", "metrics")
 SEVERITIES = ("low", "medium", "high", "critical")
 MAX_DEPTH = 32
+SAFE_INT = 2**53
+_SURROGATES = re.compile("[\ud800-\udfff]")
+ENCODE_ERRORS = (TypeError, ValueError, OverflowError, UnicodeError, RecursionError)
 
 
 def genesis_hash(trace_id: str) -> str:
@@ -56,26 +61,43 @@ def replay_digest(messages: Iterable[Mapping[str, Any]]) -> str:
     return hashlib.sha256(canonicalize(stripped)).hexdigest()
 
 
-def plain(value: Any, depth: int = 0) -> Any:
-    """Convert a value to JSON data without inventing content.
+def _text(value: str) -> str:
+    return _SURROGATES.sub("\ufffd", value)
 
-    Tuples and NumPy-like values become lists/numbers, non-finite floats become their string
-    name, mapping keys become strings, anything else becomes its ``str``.
+
+def plain(value: Any, depth: int = 0) -> Any:
+    """Convert a value to JSON data that JCS can always encode, without inventing content.
+
+    - integers with absolute value of 2**53 or more are recorded as their decimal string
+      (JCS would round them to a double); an integer too large to print becomes a marker string;
+    - lone UTF-16 surrogates in strings (and keys) are replaced by U+FFFD;
+    - non-finite floats become ``{"$float": "nan" | "inf" | "-inf"}`` (distinct from the strings);
+    - tuples and NumPy-like values become lists/numbers, mapping keys become strings, anything
+      else becomes its ``str``; nesting deeper than 32 becomes the string ``"<too deep>"``.
     """
     if depth > MAX_DEPTH:
         return "<too deep>"
-    if value is None or isinstance(value, bool | int | str):
+    if value is None or isinstance(value, bool):
         return value
+    if isinstance(value, int):
+        if -SAFE_INT < value < SAFE_INT:
+            return int(value)
+        try:
+            return str(int(value))
+        except ValueError:  # beyond Python's int-to-str digit limit
+            return f"<integer, {int(value).bit_length()} bits>"
+    if isinstance(value, str):
+        return _text(str(value))
     if isinstance(value, float):
-        return value if math.isfinite(value) else str(value)
+        return float(value) if math.isfinite(value) else {"$float": str(float(value))}
     if isinstance(value, Mapping):
-        return {str(k): plain(v, depth + 1) for k, v in value.items()}
+        return {_text(str(k)): plain(v, depth + 1) for k, v in value.items()}
     if isinstance(value, list | tuple):
         return [plain(v, depth + 1) for v in value]
     tolist = getattr(value, "tolist", None)
     if callable(tolist):
         return plain(tolist(), depth + 1)
-    return str(value)
+    return _text(str(value))
 
 
 def finite_metrics(values: Mapping[str, Any]) -> dict[str, float]:
@@ -101,6 +123,10 @@ def safety_block(violations: Iterable[Any]) -> dict[str, Any] | None:
     return {"violations": out} if out else None
 
 
+def _size(msg: Mapping[str, Any]) -> int:
+    return len(canonicalize({**msg, "hash": "0" * 64})) + 1
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -118,6 +144,7 @@ class TraceRecorder:
     truncated: bool = False
     _bytes: int = 0
     _last_ts: datetime | None = None
+    _calls: int = 0
 
     @property
     def head(self) -> str:
@@ -139,12 +166,12 @@ class TraceRecorder:
         if self._last_ts is not None and now < self._last_ts:
             now = self._last_ts  # never go backwards
         self._last_ts = now
-        agent: dict[str, Any] = {"id": self.agent_id}
+        agent: dict[str, Any] = {"id": plain(self.agent_id)}
         if self.agent_version:
-            agent["version"] = self.agent_version
-        env: dict[str, Any] = {"id": env_id}
+            agent["version"] = plain(self.agent_version)
+        env: dict[str, Any] = {"id": plain(env_id)}
         if self.suite:
-            env["suite"] = self.suite
+            env["suite"] = plain(self.suite)
         msg: dict[str, Any] = {
             "sai_version": "0.1",
             "trace_id": self.trace_id,
@@ -154,26 +181,36 @@ class TraceRecorder:
             "kind": kind,
             "agent": agent,
             "env": env,
-            "payload": plain(payload),
+            "payload": {},
             "prev_hash": self.head,
         }
-        if domain:
-            msg["domain"] = domain
-        if safety:
-            msg["safety"] = safety
-        fm = finite_metrics(metrics or {})
-        if fm:
-            msg["metrics"] = fm
-        size = len(canonicalize({**msg, "hash": "0" * 64})) + 1
-        if size > MAX_LINE_BYTES:
-            msg["payload"] = {"truncated": True, "original_bytes": size}
-            size = len(canonicalize({**msg, "hash": "0" * 64})) + 1
+        try:
+            msg["payload"] = plain(payload)
+            if domain:
+                msg["domain"] = domain
+            if safety:
+                msg["safety"] = plain(safety)
+            fm = finite_metrics(metrics or {})
+            if fm:
+                msg["metrics"] = fm
+            size = _size(msg)
+            if size > MAX_LINE_BYTES:
+                msg["payload"] = {"truncated": True, "original_bytes": size}
+                size = _size(msg)
+        except ENCODE_ERRORS as exc:  # recording must never crash the run
+            msg = {k: v for k, v in msg.items() if k not in ("safety", "metrics")}
+            msg["payload"] = {"unencodable": True, "reason": type(exc).__name__}
+            size = _size(msg)
         if len(self.messages) >= MAX_MESSAGES or self._bytes + size > MAX_FILE_BYTES:
             self.truncated = True
             return
         msg["hash"] = message_hash(msg)
         self._bytes += size
         self.messages.append(msg)
+
+    def next_call_id(self) -> str:
+        self._calls += 1
+        return f"call-{self._calls}"
 
     def to_bytes(self) -> bytes:
         return b"".join(canonicalize(m) + b"\n" for m in self.messages)
@@ -210,6 +247,7 @@ class TraceVerification:
     head: str | None
     sha256: str
     sai_level: str
+    messages: list[dict[str, Any]] = field(default_factory=list, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -222,12 +260,40 @@ class TraceVerification:
         }
 
 
-def verify_trace(fh: BinaryIO, scorecard: Mapping[str, Any] | None = None) -> TraceVerification:
+def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate key {key!r}")
+        out[key] = value
+    return out
+
+
+def _reject_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not valid JSON")
+
+
+def parse_strict(raw: bytes) -> Any:
+    """Parse one trace line: duplicate keys, NaN/Infinity and over-deep nesting are errors."""
+    try:
+        value = json.loads(raw, object_pairs_hook=_no_duplicates, parse_constant=_reject_constant)
+    except RecursionError:
+        raise ValueError("JSON nesting is too deep") from None
+    check_depth(value)
+    return value
+
+
+def verify_trace(
+    fh: BinaryIO, scorecard: Mapping[str, Any] | None = None, *, keep_messages: bool = False
+) -> TraceVerification:
     """Recompute the chain of a JSON Lines trace and, if given, compare it to a Scorecard.
 
-    Detects edits (``hash-mismatch``), inserted, deleted or reordered messages
-    (``chain-break``) and, with a Scorecard, truncation or substitution (``head-mismatch``,
-    ``count-mismatch``, ``sha256-mismatch``, ``level-mismatch``). Honours the SAI input caps.
+    Every line must be byte-for-byte the canonical form of its message followed by ``"\\n"``
+    (``non-canonical`` otherwise). Detects edits (``hash-mismatch``), inserted, deleted or
+    reordered messages (``chain-break``) and, with a Scorecard, truncation or substitution
+    (``head-mismatch``, ``count-mismatch``, ``sha256-mismatch``, ``level-mismatch``). Never
+    raises on hostile input; honours the SAI input caps. Whether the Scorecard itself is
+    authentic is the caller's job (``pg verify``).
     """
     errors: list[TraceError] = []
     messages: list[dict[str, Any]] = []
@@ -242,17 +308,26 @@ def verify_trace(fh: BinaryIO, scorecard: Mapping[str, Any] | None = None) -> Tr
             errors.append(TraceError(n, "limit", "input exceeds the v0.1 size limits"))
             break
         digest.update(raw)
-        if not raw.strip():
+        if len(raw) > MAX_LINE_BYTES:
+            errors.append(TraceError(n, "limit", "line exceeds the v0.1 size limit"))
             continue
         try:
-            msg = loads_bounded(raw, max_bytes=MAX_LINE_BYTES)
-        except ValueError as exc:
+            msg = parse_strict(raw)
+        except (ValueError, OverflowError) as exc:
             errors.append(TraceError(n, "json", f"not valid JSON: {exc}"))
             continue
         if not isinstance(msg, dict):
             errors.append(TraceError(n, "json", "message is not an object"))
             continue
         messages.append(msg)
+        try:
+            canon = canonicalize(msg)
+        except ENCODE_ERRORS:
+            errors.append(TraceError(n, "unencodable", "message cannot be canonicalised"))
+            expected = None
+            continue
+        if raw != canon + b"\n":
+            errors.append(TraceError(n, "non-canonical", "line is not the canonical form"))
         tid = msg.get("trace_id")
         if not isinstance(tid, str):
             errors.append(TraceError(n, "trace-id", "missing trace_id"))
@@ -271,21 +346,22 @@ def verify_trace(fh: BinaryIO, scorecard: Mapping[str, Any] | None = None) -> Tr
             errors.append(
                 TraceError(n, "chain-break", "prev_hash does not match the previous message")
             )
-        try:
-            computed = message_hash(msg)
-        except (TypeError, ValueError):
-            computed = ""
-        if claimed != computed:
+        if claimed != message_hash(msg):
             errors.append(TraceError(n, "hash-mismatch", "hash does not match message content"))
         expected = last_hash = claimed
     if not messages:
         errors.append(TraceError(0, "empty", "trace contains no messages"))
-    level = check_stream(messages).level or "none"
+    try:
+        level = check_stream(messages).level or "none"
+    except ENCODE_ERRORS:  # pragma: no cover - defensive
+        level = "none"
+    head = last_hash or (genesis_hash(trace_id) if trace_id else None)
     if scorecard is not None:
-        _compare(scorecard, errors, len(messages), last_hash, digest.hexdigest(), level)
-    return TraceVerification(
-        not errors, errors, len(messages), last_hash, digest.hexdigest(), level
-    )
+        _compare(scorecard, errors, len(messages), head, digest.hexdigest(), level)
+    result = TraceVerification(not errors, errors, len(messages), head, digest.hexdigest(), level)
+    if keep_messages:
+        result.messages = messages
+    return result
 
 
 def _compare(

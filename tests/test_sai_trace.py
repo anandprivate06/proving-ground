@@ -145,7 +145,7 @@ def test_agent_error_is_an_event() -> None:
 def test_helpers() -> None:
     assert plain({1: (1, 2), "n": float("nan"), "o": object}) == {
         "1": [1, 2],
-        "n": "nan",
+        "n": {"$float": "nan"},
         "o": str(object),
     }
     assert plain([[[[0]]]], 40) == "<too deep>"
@@ -387,3 +387,265 @@ def test_cli_replay_matches_and_detects_change(tmp_path: Path) -> None:
     args = ["trace", "replay", str(trace), "gridworld-demo", "--agent", AGENT]
     assert main([*args, "--scorecard", str(out)]) == 0
     assert main([*args, "--seed", "12345"]) == 1
+
+
+# -- hostile values (recorder is total) ---------------------------------------------------
+
+
+def test_plain_big_ints_surrogates_and_floats() -> None:
+    assert plain(2**53 - 1) == 2**53 - 1
+    assert plain(2**53) == str(2**53)
+    assert plain(-(2**53)) == str(-(2**53))
+    assert plain(10**400) == "1" + "0" * 400
+    huge = 10**5000
+    assert plain(huge).startswith("<integer, ")
+    assert plain("a\ud800b") == "a\ufffdb"
+    assert plain({"k\udc00": 1}) == {"k\ufffd": 1}
+    assert plain(float("inf")) == {"$float": "inf"}
+    assert plain(float("-inf")) == {"$float": "-inf"}
+    assert plain(float("nan")) != plain("nan")
+    assert plain(True) is True
+
+
+def test_recorder_never_crashes_on_hostile_payloads() -> None:
+    rec = TraceRecorder("a\ud800", suite="s")
+    rec.append("action", "e\udfff", {"action": 10**400})
+    rec.append("action", "e", {"action": "x\ud800", 3: float("nan")})
+    assert rec.messages[0]["payload"] == {"action": "1" + "0" * 400}
+    assert rec.messages[0]["agent"]["id"] == "a\ufffd"
+    assert verify(rec.to_bytes()).ok
+
+
+def test_recorder_unencodable_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    from provingground.sai import trace as T
+
+    real = T.plain
+    calls = {"n": 0}
+
+    def flaky(value: Any, depth: int = 0) -> Any:
+        if isinstance(value, dict) and "boom" in value:
+            raise OverflowError("x")
+        calls["n"] += 1
+        return real(value, depth)
+
+    monkeypatch.setattr(T, "plain", flaky)
+    rec = TraceRecorder("a")
+    rec.append("action", "e", {"boom": 1})
+    assert rec.messages[0]["payload"] == {"unencodable": True, "reason": "OverflowError"}
+
+
+def test_runner_survives_hostile_agent_output() -> None:
+    reg = load_registry(entry_points=False)
+    reg.add_env("toolenv", ToolEnv)
+    suite = Suite("t", "0.1.0", 0, (Scenario("s", "toolenv", 1, 4),))
+    agent = ToolAgent([{"tool": "t\ud800", "arguments": {"n": 10**400}, "x": float("nan")}])
+    runner = Runner(suite, agent, registry=reg, trace=True)
+    runner.run()
+    assert runner.trace is not None
+    assert verify(runner.trace.to_bytes()).ok
+    call = next(m for m in runner.trace.messages if m["kind"] == "tool_call")
+    assert call["payload"]["arguments"] == {"n": "1" + "0" * 400}
+    assert call["payload"]["extra"] == {"x": {"$float": "nan"}}
+
+
+def test_full_action_in_digest_and_unique_call_ids() -> None:
+    reg = load_registry(entry_points=False)
+    reg.add_env("toolenv", ToolEnv)
+    suite = Suite("t", "0.1.0", 0, (Scenario("s", "toolenv", 1, 4),))
+
+    def digest(extra: Any) -> tuple[str, list[str]]:
+        agent = ToolAgent([{"tool": "t", "arguments": [1], "flag": extra}])
+        r = Runner(suite, agent, registry=reg, trace=True)
+        r.run()
+        assert r.trace is not None
+        ids = [m["payload"]["call_id"] for m in r.trace.messages if m["kind"] == "tool_call"]
+        return replay_digest(r.trace.messages), ids
+
+    d1, ids = digest(float("nan"))
+    d2, _ = digest("nan")
+    assert d1 != d2
+    assert len(set(ids)) == len(ids)
+
+
+# -- strict verification -----------------------------------------------------------------
+
+
+def test_verify_rejects_huge_ints_and_does_not_crash(
+    traced: tuple[list[bytes], dict[str, Any]],
+) -> None:
+    ls, _ = traced
+    ls[2] = ls[2].replace(b'"payload":{', b'"payload":{"n":' + b"9" * 400 + b",", 1)
+    r = verify(b"".join(ls))
+    assert not r.ok
+    assert {"unencodable", "non-canonical"} & codes(r)
+
+
+def test_verify_rejects_float_overflow_and_constants(
+    traced: tuple[list[bytes], dict[str, Any]],
+) -> None:
+    ls, _ = traced
+    for token in (b"1e999", b"NaN", b"Infinity"):
+        mod = list(ls)
+        mod[2] = mod[2].replace(b'"payload":{', b'"payload":{"n":' + token + b",", 1)
+        r = verify(b"".join(mod))
+        assert not r.ok and {"json", "unencodable"} & codes(r), token
+
+
+def test_verify_rejects_2_53_rounding_edit() -> None:
+    rec = TraceRecorder("a")
+    rec.append("observation", "e", {"observation": 9007199254740992})  # recorded as a string
+    line = rec.to_bytes()
+    assert b'"9007199254740992"' in line
+    forged = line.replace(b'"9007199254740992"', b"9007199254740993")
+    r = verify(forged)
+    assert "non-canonical" in codes(r)
+    assert "hash-mismatch" in codes(r)
+
+
+def test_verify_rejects_duplicate_keys_and_whitespace(
+    traced: tuple[list[bytes], dict[str, Any]],
+) -> None:
+    ls, _ = traced
+    dup = list(ls)
+    dup[1] = dup[1].replace(b'"step":', b'"step":0,"step":', 1)
+    assert "json" in codes(verify(b"".join(dup)))
+    ws = list(ls)
+    ws[1] = ws[1].replace(b'"kind":', b'"kind" :', 1)
+    r = verify(b"".join(ws))
+    assert "non-canonical" in codes(r)
+    assert "hash-mismatch" not in codes(r)  # same content, only the bytes differ
+    assert "non-canonical" in codes(verify(b"".join(ls).rstrip(b"\n")))
+    assert "json" in codes(verify(b"".join(ls) + b"\n"))
+
+
+def test_verify_head_of_hashless_trace_is_genesis() -> None:
+    msg = {"trace_id": "11111111-1111-4111-8111-111111111111"}
+    r = verify(canonicalize(msg) + b"\n")
+    assert r.head == genesis_hash(msg["trace_id"])
+    assert verify(b"").head is None
+
+
+def test_overlong_line_is_a_limit_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    from provingground.sai import conformance as C
+    from provingground.sai import trace as T
+
+    monkeypatch.setattr(C, "MAX_LINE_BYTES", 50)
+    monkeypatch.setattr(T, "MAX_LINE_BYTES", 50)
+    assert "limit" in codes(verify(b"x" * 200 + b"\n"))
+
+
+# -- CLI: authenticity, replay hardening --------------------------------------------------
+
+
+def _keypair() -> tuple[Any, bytes]:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    pub = key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    return key, pub
+
+
+def _sign(sc: dict[str, Any], key: Any) -> dict[str, Any]:
+    import base64
+
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+
+    from provingground.verify import signing_input
+
+    r, s = decode_dss_signature(key.sign(signing_input(sc), ec.ECDSA(hashes.SHA256())))
+    raw = r.to_bytes(32, "big") + s.to_bytes(32, "big")
+    value = base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+    return {**sc, "signature": {"alg": "ES256", "key_id": "k1", "value": value}}
+
+
+def test_cli_verify_with_public_key(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    out = tmp_path / "sc.json"
+    assert main(["run", "gridworld-demo", "--agent", AGENT, "--out", str(out)]) == 0
+    trace = tmp_path / "sc.trace.jsonl"
+    key, pub = _keypair()
+    (tmp_path / "pub.pem").write_bytes(pub)
+    signed = tmp_path / "signed.json"
+    signed.write_text(json.dumps(_sign(json.loads(out.read_text()), key)))
+    capsys.readouterr()
+    base = ["trace", "verify", str(trace), "--scorecard"]
+    assert main([*base, str(signed), "--public-key", str(tmp_path / "pub.pem")]) == 0
+    cap = capsys.readouterr()
+    assert "signature valid" in cap.out and "warning" not in cap.err
+    # unsigned scorecard without a key: works but warns
+    assert main([*base, str(out)]) == 0
+    assert "not signature-checked" in capsys.readouterr().err
+    assert main([*base, str(out), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["scorecard_authenticated"] is False
+    # tampered signed scorecard fails the signature check before anything else
+    bad = json.loads(signed.read_text())
+    bad["manifest"]["trace"]["count"] += 1
+    (tmp_path / "bad.json").write_text(json.dumps(bad))
+    assert main([*base, str(tmp_path / "bad.json"), "--public-key", str(tmp_path / "pub.pem")]) == 1
+    assert "signature" in capsys.readouterr().err
+    assert main(["trace", "verify", str(trace), "--public-key", str(tmp_path / "pub.pem")]) == 2
+    # unsigned scorecard with a key
+    assert main([*base, str(out), "--public-key", str(tmp_path / "pub.pem")]) == 1
+
+
+def test_cli_verify_bad_scorecard_and_hostile_trace(tmp_path: Path) -> None:
+    trace = tmp_path / "t.jsonl"
+    trace.write_bytes(b'{"a":' + b"9" * 400 + b"}\n")
+    assert main(["trace", "verify", str(trace)]) == 1
+    sc = tmp_path / "sc.json"
+    sc.write_text("[1]")
+    assert main(["trace", "verify", str(trace), "--scorecard", str(sc)]) == 2
+    sc.write_text("{nope")
+    assert main(["trace", "verify", str(trace), "--scorecard", str(sc)]) == 2
+
+
+def test_cli_replay_hardening(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    out = tmp_path / "sc.json"
+    assert main(["run", "gridworld-demo", "--agent", AGENT, "--out", str(out)]) == 0
+    trace = tmp_path / "sc.trace.jsonl"
+    args = ["trace", "replay", str(trace), "gridworld-demo", "--agent", AGENT]
+    # tampered trace is refused before any agent code runs
+    data = trace.read_bytes().splitlines(keepends=True)
+    del data[3]
+    broken = tmp_path / "broken.jsonl"
+    broken.write_bytes(b"".join(data))
+    capsys.readouterr()
+    assert main(["trace", "replay", str(broken), "gridworld-demo", "--agent", AGENT]) == 1
+    assert "does not verify" in capsys.readouterr().out
+    # scorecard without a seed
+    sc = json.loads(out.read_text())
+    del sc["manifest"]["seed"]
+    noseed = tmp_path / "noseed.json"
+    noseed.write_text(json.dumps(sc))
+    assert main([*args, "--scorecard", str(noseed)]) == 2
+    assert "no valid seed" in capsys.readouterr().err
+    assert main([*args, "--scorecard", str(tmp_path / "missing.json")]) == 2
+    assert main([*args, "--backend", "docker"]) == 2
+    assert "docker" in capsys.readouterr().err
+    assert (
+        main(["trace", "replay", str(tmp_path / "nope"), "gridworld-demo", "--agent", AGENT]) == 2
+    )
+
+
+def test_cli_refuses_trace_equal_to_out(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    out = tmp_path / "sc.json"
+    assert (
+        main(["run", "gridworld-demo", "--agent", AGENT, "--out", str(out), "--trace", str(out)])
+        == 2
+    )
+    assert not out.exists()
+    assert "must differ" in capsys.readouterr().err
+
+
+def test_scorecard_read_is_capped(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from provingground import cli
+
+    monkeypatch.setattr(cli, "MAX_SCORECARD_BYTES", 10)
+    f = tmp_path / "s.json"
+    f.write_text("{" + " " * 50 + "}")
+    with pytest.raises(ValueError, match="exceeds"):
+        cli._read_scorecard(f)

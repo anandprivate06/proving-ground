@@ -58,9 +58,13 @@ def _is_tool_call(action: Any) -> bool:
 
 
 def _tool_payload(action: Mapping[str, Any]) -> dict[str, Any]:
+    """``tool`` and dict ``arguments``; every other key of the action goes under ``extra``."""
     out: dict[str, Any] = {"tool": action["tool"]}
+    extra = {k: v for k, v in action.items() if k != "tool"}
     if isinstance(action.get("arguments"), Mapping):
-        out["arguments"] = action["arguments"]
+        out["arguments"] = extra.pop("arguments")
+    if extra:
+        out["extra"] = extra
     return out
 
 
@@ -231,7 +235,7 @@ class Runner:
                 cpu = time.process_time() - c0
                 usage = dict(self.agent.usage())
                 is_tool = self.agent.adapter in TOOL_ADAPTERS and _is_tool_call(action)
-                call_id = f"call-{len(tr.messages)}" if tr is not None else ""
+                call_id = tr.next_call_id() if tr is not None and is_tool else ""
                 if tr is not None:
                     agent_metrics = {"latency_ms": latency_ms, "cpu_seconds": cpu, **usage}
                     if is_tool:

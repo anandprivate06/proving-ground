@@ -12,6 +12,7 @@ import jsonschema
 import yaml
 
 from provingground import __version__
+from provingground._json import loads_bounded
 from provingground.adapters.base import AgentAdapter, AgentError
 from provingground.backends.docker import DockerBackend, DockerError, DockerLimits
 from provingground.judges import OpenAICompatibleJudge
@@ -76,6 +77,13 @@ def cmd_run(args: argparse.Namespace) -> int:
             args.llm_judge, base_url=args.base_url, api_key_env=args.api_key_env
         )
     trace_path = _trace_path(args)
+    if (
+        trace_path is not None
+        and args.out != "-"
+        and trace_path.resolve() == Path(args.out).resolve()
+    ):
+        print("error: --trace must differ from --out", file=sys.stderr)
+        return 2
     if args.backend == "docker":
         if not args.docker_image:
             print("error: --backend docker needs --docker-image", file=sys.stderr)
@@ -211,18 +219,49 @@ def cmd_sai_check(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+MAX_SCORECARD_BYTES = 16 * 1024 * 1024
+
+
+def _read_scorecard(path: Path) -> dict[str, Any]:
+    """Read a Scorecard with a size cap; raises ValueError/OSError (exit 2 in the callers)."""
+    with open(path, "rb") as fh:
+        raw = fh.read(MAX_SCORECARD_BYTES + 1)
+    doc = loads_bounded(raw, max_bytes=MAX_SCORECARD_BYTES)
+    if not isinstance(doc, dict):
+        raise ValueError(f"{path}: not a Scorecard object")
+    return doc
+
+
 def cmd_trace_verify(args: argparse.Namespace) -> int:
     from provingground.sai.trace import verify_trace
+    from provingground.verify import SignatureError, verify_scorecard
 
-    scorecard = json.loads(args.scorecard.read_text()) if args.scorecard else None
+    scorecard = None
+    authenticated = False
     try:
+        if args.scorecard:
+            scorecard = _read_scorecard(args.scorecard)
+            if args.public_key:
+                key_id = verify_scorecard(scorecard, args.public_key.read_bytes())
+                authenticated = True
+                if not args.json:
+                    print(f"scorecard signature valid (key_id={key_id})")
+        elif args.public_key:
+            print("error: --public-key needs --scorecard", file=sys.stderr)
+            return 2
         with open(args.path, "rb") as fh:
             result = verify_trace(fh, scorecard)
-    except OSError as exc:
+    except SignatureError as exc:
+        print(f"error: Scorecard signature check failed: {exc}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    warn = scorecard is not None and not authenticated
     if args.json:
-        print(json.dumps(result.to_dict(), indent=2))
+        out = result.to_dict()
+        out["scorecard_authenticated"] = authenticated if scorecard is not None else None
+        print(json.dumps(out, indent=2))
     else:
         print(f"{args.path}: {result.count} messages, sai_level={result.sai_level}")
         print(f"head={result.head} sha256={result.sha256}")
@@ -230,20 +269,43 @@ def cmd_trace_verify(args: argparse.Namespace) -> int:
             where = f"line {e.line}" if e.line else "file"
             print(f"  {where}: {e.code}: {e.message}")
         print("trace: OK" if result.ok else "trace: FAILED")
+    if warn:
+        print(
+            "warning: the Scorecard was not signature-checked (no --public-key); a match only "
+            "rules out accidental damage. Run `pg verify` or pass --public-key.",
+            file=sys.stderr,
+        )
     return 0 if result.ok else 1
 
 
 def cmd_trace_replay(args: argparse.Namespace) -> int:
-    from provingground.sai.trace import replay_digest
+    from provingground.sai.trace import replay_digest, verify_trace
 
+    if args.backend == "docker":
+        print(
+            "error: the docker backend does not emit traces yet, so it cannot be replayed",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        seed = args.seed
+        if seed is None and args.scorecard:
+            seed = _read_scorecard(args.scorecard).get("manifest", {}).get("seed")
+            if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+                print("error: Scorecard manifest has no valid seed", file=sys.stderr)
+                return 2
+        with open(args.path, "rb") as fh:
+            recorded = verify_trace(fh, keep_messages=True)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if not recorded.ok:
+        first = recorded.errors[0]
+        print(f"error: the trace does not verify ({first.code}); run `pg trace verify`")
+        return 1
     reg = load_registry()
     loaded = load_suite(args.suite, reg.suites)
-    with open(args.path, "rb") as fh:
-        original = [m for m in _read_trace(fh)]
-    seed = args.seed
-    if seed is None and args.scorecard:
-        seed = json.loads(args.scorecard.read_text())["manifest"]["seed"]
-    agent = _make_agent(reg, args)
+    agent = _make_agent(reg, args)  # note: this executes the agent's code
     try:
         runner = Runner(
             loaded.suite,
@@ -258,16 +320,9 @@ def cmd_trace_replay(args: argparse.Namespace) -> int:
     finally:
         agent.close()
     assert runner.trace is not None
-    same = replay_digest(original) == replay_digest(runner.trace.messages)
+    same = replay_digest(recorded.messages) == replay_digest(runner.trace.messages)
     print("replay: MATCH" if same else "replay: MISMATCH")
     return 0 if same else 1
-
-
-def _read_trace(fh: Any) -> list[dict[str, Any]]:
-    from provingground._json import loads_bounded
-    from provingground.sai.conformance import bounded_lines
-
-    return [loads_bounded(line) for line in bounded_lines(fh) if line.strip()]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -334,6 +389,7 @@ def build_parser() -> argparse.ArgumentParser:
     tv = tr_sub.add_parser("verify", help="recompute a trace's hash chain (and check a Scorecard)")
     tv.add_argument("path", type=Path)
     tv.add_argument("--scorecard", type=Path, help="Scorecard whose manifest.trace must match")
+    tv.add_argument("--public-key", type=Path, help="PEM key: verify the Scorecard signature first")
     tv.add_argument("--json", action="store_true", help="machine-readable output")
     tv.set_defaults(func=cmd_trace_verify)
     rp = tr_sub.add_parser(
@@ -347,6 +403,7 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--seed", type=int, help="seed (default: from --scorecard, else the suite's)")
     rp.add_argument("--episodes", type=int)
     rp.add_argument("--scorecard", type=Path)
+    rp.add_argument("--backend", choices=["local", "docker"], default="local")
     rp.add_argument("--timeout", type=float, default=10.0)
     rp.add_argument("--base-url", default="https://api.openai.com/v1")
     rp.add_argument("--api-key-env", default="OPENAI_API_KEY")
