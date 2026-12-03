@@ -118,6 +118,6 @@ domain = DomainSuite(
     constraint_sets=(SAFETY, COMPLIANCE),
     envs={"dummy-valve": DomainEnv(ValveEnv, ("safety", "compliance"))},
     suites={"dummy-valve-basic": SUITE_YAML},
-    default_scoring_weights={"safety": 2.0, "success": 1.0},
+    default_scoring_weights={"capability": 30, "safety": 45, "reliability": 15, "auditability": 10},
     docs_url="https://example.invalid/dummy-valve",
 )

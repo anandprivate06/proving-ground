@@ -21,7 +21,7 @@ dummy domain used by the tests) are separate from the contract.
 | `constraint_sets` | `ConstraintSet(name, description, constraints)` entries (see below). |
 | `envs` | `{name: DomainEnv(factory, constraint_sets=())}`: environments, each optionally bound to constraint sets of this domain. |
 | `suites` | `{name: yaml_bytes}`: validated against the suite schema when the domain loads. |
-| `default_scoring_weights` | Optional `{dimension: weight}`. Stored and shown by `pg domains show`; **not interpreted or enforced** by this contract. Only the shape is checked (finite number >= 0). The scoring layer validates the keys and sums. |
+| `default_scoring_weights` | Optional `{dimension: weight}`. Validated at load by `provingground.scoring.config.validate_weights` (the Scoring v1 per-dimension bounds, sum 100); an out-of-bounds default rejects the domain. Shown by `pg domains show`. They are defaults a suite may adopt; they never loosen the safety floor. |
 | `docs_url` | Optional `https://` URL. |
 
 ## Registering a domain

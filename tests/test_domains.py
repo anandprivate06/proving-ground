@@ -219,6 +219,15 @@ def kw(**over: Any) -> DomainSuite:
         {"description": "  "},
         {"docs_url": "http://insecure"},
         {"default_scoring_weights": {"a": -1.0}},
+        {
+            "default_scoring_weights": {
+                "capability": 30,
+                "safety": 30,
+                "reliability": 25,
+                "auditability": 15,
+            }
+        },
+        {"default_scoring_weights": {"capability": 50, "safety": 50}},
         {"default_scoring_weights": {"a": float("nan")}},
         {"default_scoring_weights": {"a": True}},
         {"default_scoring_weights": {"": 1.0}},
@@ -364,7 +373,12 @@ def test_describe_and_cli(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     desc = dd.domain.describe()
-    assert desc["default_scoring_weights"] == {"safety": 2.0, "success": 1.0}
+    assert desc["default_scoring_weights"] == {
+        "capability": 30,
+        "safety": 45,
+        "reliability": 15,
+        "auditability": 10,
+    }
     assert desc["constraint_sets"][0]["constraints"][0]["severity"] == "high"
     assert kw(default_scoring_weights=None).describe()["default_scoring_weights"] is None
     install(monkeypatch, [FakeEP("dummy-valve", dd.domain)])

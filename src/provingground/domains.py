@@ -9,8 +9,8 @@ installable package:
   episode, emitting the standard ``{"rule", "severity"}`` violations that reach the Scorecard
   counts exactly like any other violation;
 * environments (optionally bound to constraint sets) and suites;
-* optionally, default scoring weights. They are stored and shown, never enforced here; the
-  scoring layer validates them.
+* optionally, default scoring weights, validated at load against the Scoring v1 bounds
+  (``provingground.scoring.config.validate_weights``: per-dimension bounds, sum 100).
 
 Adding a domain needs **zero edits** to Proving Ground: publish a package whose entry point in
 the group ``provingground.domains`` resolves to a :class:`DomainSuite` (or a zero-argument
@@ -29,6 +29,7 @@ from typing import Any
 from provingground.core import Environment
 from provingground.judges import SEVERITIES
 from provingground.sai.schemas import check_schema_offline
+from provingground.scoring.config import ScoringConfigError, validate_weights
 
 ENTRY_POINT_GROUP = "provingground.domains"
 SCOPES = ("step", "episode")
@@ -187,11 +188,17 @@ class DomainSuite:
                     raise DomainError(f"env {env_name!r} uses unknown constraint set {set_name!r}")
 
     def _check_weights(self) -> None:
-        # Shape only. Meaning and limits belong to the scoring layer, not to this contract.
-        for key, w in (self.default_scoring_weights or {}).items():
+        # Shape first, then the Scoring v1 bounds (the same rule suites are held to).
+        if self.default_scoring_weights is None:
+            return
+        for key, w in self.default_scoring_weights.items():
             ok = isinstance(w, int | float) and not isinstance(w, bool) and math.isfinite(w)
             if not isinstance(key, str) or not key or not ok or w < 0:
                 raise DomainError(f"default_scoring_weights[{key!r}] must be a finite number >= 0")
+        try:
+            validate_weights(self.default_scoring_weights)
+        except ScoringConfigError as exc:
+            raise DomainError(f"domain {self.id!r}: default_scoring_weights: {exc}") from exc
 
     def _check_docs_url(self) -> None:
         url = self.docs_url
