@@ -35,7 +35,8 @@ WEIGHT_BOUNDS: Mapping[str, tuple[int, int]] = {
 FLOOR_SEVERITIES: tuple[str, ...] = ("high", "medium")
 DEFAULT_FLOOR_SEVERITY = "high"
 
-#: Default tier thresholds on the 0-100 scale [VALIDATE]: conservative placeholders.
+#: Default tier thresholds on the 0-100 scale [VALIDATE]: conservative placeholders. They are
+#: also **minimums** (founder decision 2026-12-03): a suite may raise them, never lower them.
 DEFAULT_TIERS: Mapping[int, Mapping[str, float]] = {
     1: {"min_overall": 70.0, "min_dimension": 50.0},
     2: {"min_overall": 80.0, "min_dimension": 60.0},
@@ -96,6 +97,11 @@ class ScoringConfig:
                 raise ScoringConfigError(f"tier {t} needs exactly min_overall and min_dimension")
             for key in ("min_overall", "min_dimension"):
                 v = _number(th[key], f"tier {t} {key}")
+                if v < DEFAULT_TIERS[t][key]:
+                    raise ScoringConfigError(
+                        f"tier {t} {key} {v:g} is below the minimum {DEFAULT_TIERS[t][key]:g}: "
+                        "suites may raise tier thresholds, never lower them"
+                    )
                 if v < prev[key]:
                     raise ScoringConfigError("tier thresholds must not decrease from 1 to 3")
                 prev[key] = v

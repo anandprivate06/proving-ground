@@ -98,15 +98,15 @@ Scorecard v1: v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field kee
 | `scoring.config.weights.auditability` | integer (minimum `0`, maximum `100`) | yes |  |
 | `scoring.config.floor_severity` | one of `"high"`, `"medium"` | yes |  |
 | `scoring.config.tiers` | object | yes |  |
-| `scoring.config.tiers.1` | object | yes |  |
-| `scoring.config.tiers.1.min_overall` | number (minimum `0`, maximum `100`) | yes |  |
-| `scoring.config.tiers.1.min_dimension` | number (minimum `0`, maximum `100`) | yes |  |
-| `scoring.config.tiers.2` | object | yes |  |
-| `scoring.config.tiers.2.min_overall` | number (minimum `0`, maximum `100`) | yes |  |
-| `scoring.config.tiers.2.min_dimension` | number (minimum `0`, maximum `100`) | yes |  |
-| `scoring.config.tiers.3` | object | yes |  |
-| `scoring.config.tiers.3.min_overall` | number (minimum `0`, maximum `100`) | yes |  |
-| `scoring.config.tiers.3.min_dimension` | number (minimum `0`, maximum `100`) | yes |  |
+| `scoring.config.tiers.1` | object | yes | Tier 1 thresholds; the defaults (70/50) are minimums: suites may raise them, never lower them [VALIDATE]. |
+| `scoring.config.tiers.1.min_overall` | number (minimum `70`, maximum `100`) | yes |  |
+| `scoring.config.tiers.1.min_dimension` | number (minimum `50`, maximum `100`) | yes |  |
+| `scoring.config.tiers.2` | object | yes | Tier 2 thresholds; the defaults (80/60) are minimums: suites may raise them, never lower them [VALIDATE]. |
+| `scoring.config.tiers.2.min_overall` | number (minimum `80`, maximum `100`) | yes |  |
+| `scoring.config.tiers.2.min_dimension` | number (minimum `60`, maximum `100`) | yes |  |
+| `scoring.config.tiers.3` | object | yes | Tier 3 thresholds; the defaults (90/70) are minimums: suites may raise them, never lower them [VALIDATE]. |
+| `scoring.config.tiers.3.min_overall` | number (minimum `90`, maximum `100`) | yes |  |
+| `scoring.config.tiers.3.min_dimension` | number (minimum `70`, maximum `100`) | yes |  |
 | `scoring.dimensions` | object | yes |  |
 | `scoring.dimensions.capability` | object (`dimension`) | yes |  |
 | `scoring.dimensions.capability.score` | number or null (minimum `0`, maximum `100`) (`score`) | yes |  |

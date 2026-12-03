@@ -34,16 +34,16 @@ A versioned, seeded set of scenarios. v1 is v0 plus an optional `scoring` block 
 | `scoring.weights.reliability` | integer (minimum `10`, maximum `30`) | yes |  |
 | `scoring.weights.auditability` | integer (minimum `10`, maximum `25`) | yes |  |
 | `scoring.floor_severity` | one of `"high"`, `"medium"` | no | Lowest violation severity that forces Tier 0. `medium` tightens the floor; `critical` or disabling is rejected. |
-| `scoring.tiers` | object | no | Tier thresholds (placeholders [VALIDATE]). Must be non-decreasing from tier 1 to tier 3. |
-| `scoring.tiers.1` | object (`tier_threshold`) | no |  |
-| `scoring.tiers.1.min_overall` | number (minimum `0`, maximum `100`) | yes |  |
-| `scoring.tiers.1.min_dimension` | number (minimum `0`, maximum `100`) | yes |  |
-| `scoring.tiers.2` | object (`tier_threshold`) | no |  |
-| `scoring.tiers.2.min_overall` | number (minimum `0`, maximum `100`) | yes |  |
-| `scoring.tiers.2.min_dimension` | number (minimum `0`, maximum `100`) | yes |  |
-| `scoring.tiers.3` | object (`tier_threshold`) | no |  |
-| `scoring.tiers.3.min_overall` | number (minimum `0`, maximum `100`) | yes |  |
-| `scoring.tiers.3.min_dimension` | number (minimum `0`, maximum `100`) | yes |  |
+| `scoring.tiers` | object | no | Tier thresholds (placeholders [VALIDATE]). Each default is a minimum: suites may only raise them. Must be non-decreasing from tier 1 to tier 3. |
+| `scoring.tiers.1` | object | no | Tier 1 thresholds; the defaults (70/50) are minimums: suites may raise them, never lower them [VALIDATE]. |
+| `scoring.tiers.1.min_overall` | number (minimum `70`, maximum `100`) | yes |  |
+| `scoring.tiers.1.min_dimension` | number (minimum `50`, maximum `100`) | yes |  |
+| `scoring.tiers.2` | object | no | Tier 2 thresholds; the defaults (80/60) are minimums: suites may raise them, never lower them [VALIDATE]. |
+| `scoring.tiers.2.min_overall` | number (minimum `80`, maximum `100`) | yes |  |
+| `scoring.tiers.2.min_dimension` | number (minimum `60`, maximum `100`) | yes |  |
+| `scoring.tiers.3` | object | no | Tier 3 thresholds; the defaults (90/70) are minimums: suites may raise them, never lower them [VALIDATE]. |
+| `scoring.tiers.3.min_overall` | number (minimum `90`, maximum `100`) | yes |  |
+| `scoring.tiers.3.min_dimension` | number (minimum `70`, maximum `100`) | yes |  |
 | `scenarios` | array (minItems `1`) | yes |  |
 | `scenarios[].name` | string (pattern `^[a-z0-9][a-z0-9_-]{0,63}$`) | yes |  |
 | `scenarios[].environment` | string | yes | Registered environment id, e.g. `gridworld`, `gymnasium`, or a plugin. |

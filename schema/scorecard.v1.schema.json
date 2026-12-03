@@ -678,15 +678,16 @@
                     "min_overall",
                     "min_dimension"
                   ],
+                  "description": "Tier 1 thresholds; the defaults (70/50) are minimums: suites may raise them, never lower them [VALIDATE].",
                   "properties": {
                     "min_overall": {
                       "type": "number",
-                      "minimum": 0,
+                      "minimum": 70,
                       "maximum": 100
                     },
                     "min_dimension": {
                       "type": "number",
-                      "minimum": 0,
+                      "minimum": 50,
                       "maximum": 100
                     }
                   }
@@ -698,15 +699,16 @@
                     "min_overall",
                     "min_dimension"
                   ],
+                  "description": "Tier 2 thresholds; the defaults (80/60) are minimums: suites may raise them, never lower them [VALIDATE].",
                   "properties": {
                     "min_overall": {
                       "type": "number",
-                      "minimum": 0,
+                      "minimum": 80,
                       "maximum": 100
                     },
                     "min_dimension": {
                       "type": "number",
-                      "minimum": 0,
+                      "minimum": 60,
                       "maximum": 100
                     }
                   }
@@ -718,15 +720,16 @@
                     "min_overall",
                     "min_dimension"
                   ],
+                  "description": "Tier 3 thresholds; the defaults (90/70) are minimums: suites may raise them, never lower them [VALIDATE].",
                   "properties": {
                     "min_overall": {
                       "type": "number",
-                      "minimum": 0,
+                      "minimum": 90,
                       "maximum": 100
                     },
                     "min_dimension": {
                       "type": "number",
-                      "minimum": 0,
+                      "minimum": 70,
                       "maximum": 100
                     }
                   }

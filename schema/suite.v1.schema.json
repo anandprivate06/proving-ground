@@ -189,40 +189,74 @@
           "description": "Lowest violation severity that forces Tier 0. `medium` tightens the floor; `critical` or disabling is rejected."
         },
         "tiers": {
-          "description": "Tier thresholds (placeholders [VALIDATE]). Must be non-decreasing from tier 1 to tier 3.",
+          "description": "Tier thresholds (placeholders [VALIDATE]). Each default is a minimum: suites may only raise them. Must be non-decreasing from tier 1 to tier 3.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
             "1": {
-              "$ref": "#/$defs/tier_threshold"
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "min_overall",
+                "min_dimension"
+              ],
+              "description": "Tier 1 thresholds; the defaults (70/50) are minimums: suites may raise them, never lower them [VALIDATE].",
+              "properties": {
+                "min_overall": {
+                  "type": "number",
+                  "minimum": 70,
+                  "maximum": 100
+                },
+                "min_dimension": {
+                  "type": "number",
+                  "minimum": 50,
+                  "maximum": 100
+                }
+              }
             },
             "2": {
-              "$ref": "#/$defs/tier_threshold"
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "min_overall",
+                "min_dimension"
+              ],
+              "description": "Tier 2 thresholds; the defaults (80/60) are minimums: suites may raise them, never lower them [VALIDATE].",
+              "properties": {
+                "min_overall": {
+                  "type": "number",
+                  "minimum": 80,
+                  "maximum": 100
+                },
+                "min_dimension": {
+                  "type": "number",
+                  "minimum": 60,
+                  "maximum": 100
+                }
+              }
             },
             "3": {
-              "$ref": "#/$defs/tier_threshold"
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "min_overall",
+                "min_dimension"
+              ],
+              "description": "Tier 3 thresholds; the defaults (90/70) are minimums: suites may raise them, never lower them [VALIDATE].",
+              "properties": {
+                "min_overall": {
+                  "type": "number",
+                  "minimum": 90,
+                  "maximum": 100
+                },
+                "min_dimension": {
+                  "type": "number",
+                  "minimum": 70,
+                  "maximum": 100
+                }
+              }
             }
           }
-        }
-      }
-    },
-    "tier_threshold": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "min_overall",
-        "min_dimension"
-      ],
-      "properties": {
-        "min_overall": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 100
-        },
-        "min_dimension": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 100
         }
       }
     }

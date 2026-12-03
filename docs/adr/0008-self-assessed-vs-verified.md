@@ -20,6 +20,11 @@ Supersedes point 2 and the tier part of point 1: open-source (self-assessed) run
 When a self-assessed run meets the tier 2 or 3 thresholds, the Scorecard keeps `tier_claim`
 at 1 and marks the higher tier as pending review. See [Scoring v1](../scoring.md).
 
+Also decided on 3 December 2026: unsigned runs score 0 on the Auditability sub-metric
+"signed manifest". Users may sign their own Scorecards with their own key (documented in
+[Scoring v1](../scoring.md#self-signing-a-scorecard)); a self-signed Scorecard stays
+self-assessed.
+
 ## Consequences
 - Documentation must not present self-assessed results as verified.
 - Tier thresholds are **[TBD]**.

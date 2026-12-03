@@ -235,6 +235,9 @@ def test_tightened_floor_from_suite() -> None:
         ("{weights: {capability: 40, safety: 35, reliability: 20, auditability: 15}}", "100"),
         ("{weights: {capability: 45, safety: 30, reliability: 15, auditability: 10}}", "safety"),
         ("{tiers: {'1': {min_overall: 90, min_dimension: 50}}}", "decrease"),
+        ("{tiers: {'1': {min_overall: 69.9, min_dimension: 50}}}", "minimum"),
+        ("{tiers: {'2': {min_overall: 80, min_dimension: 59}}}", "minimum"),
+        ("{tiers: {'3': {min_overall: 0, min_dimension: 0}}}", "minimum"),
         ("{tiers: {'4': {min_overall: 90, min_dimension: 50}}}", "tiers"),
         ("{weights: {capability: 30}}", "weights"),
     ],
@@ -257,6 +260,8 @@ def test_scoring_config_direct_errors() -> None:
         )
     with pytest.raises(ScoringConfigError, match="number"):
         ScoringConfig(tiers={t: {"min_overall": "x", "min_dimension": 1} for t in (1, 2, 3)})
+    with pytest.raises(ScoringConfigError, match="below the minimum"):
+        ScoringConfig(tiers={t: {"min_overall": 1, "min_dimension": 1} for t in (1, 2, 3)})
     with pytest.raises(ScoringConfigError, match=r"0\.\.100"):
         ScoringConfig(tiers={t: {"min_overall": 101, "min_dimension": 1} for t in (1, 2, 3)})
     with pytest.raises(ScoringConfigError, match="source"):
@@ -272,10 +277,10 @@ def test_scoring_config_direct_errors() -> None:
     cfg = ScoringConfig.from_suite(
         {
             "weights": {"capability": 25, "safety": 40, "reliability": 20, "auditability": 15},
-            "tiers": {"1": {"min_overall": 60, "min_dimension": 40}},
+            "tiers": {"1": {"min_overall": 75, "min_dimension": 55}},
         }
     )
-    assert cfg.tiers[1] == {"min_overall": 60, "min_dimension": 40}
+    assert cfg.tiers[1] == {"min_overall": 75, "min_dimension": 55}
     assert cfg.tiers[3]["min_overall"] == 90.0
     assert ScoringConfig.from_scorecard(cfg.to_json()) == cfg
 
@@ -455,7 +460,7 @@ def test_tier_requires_pass_and_thresholds() -> None:
     assert s["tier_computed"] == 0 and "tier 1 not met" in s["tier_reasons"][0]
     mid = ScoringConfig(
         tiers={
-            1: {"min_overall": 50, "min_dimension": 50},
+            1: {"min_overall": 70, "min_dimension": 50},
             2: {"min_overall": 99.9, "min_dimension": 99.9},
             3: {"min_overall": 99.9, "min_dimension": 99.9},
         }
@@ -743,3 +748,23 @@ def test_cli_verify_signed_v1(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     del sc["signature"]
     (tmp_path / "s.json").write_text(json.dumps(sc))
     assert main(["verify", str(tmp_path / "s.json")]) == 1
+
+
+def test_tampered_config_cannot_lower_tier_thresholds() -> None:
+    sc = _perfect()
+    sc["scoring"]["config"]["tiers"]["1"]["min_overall"] = 10.0
+    with pytest.raises(ScoringIntegrityError, match="below the minimum"):
+        check_scoring(sc)
+
+
+def test_traced_v1_run_scores_trace_evidence() -> None:
+    loaded = load_suite("gridworld-demo")
+    agent = GymnasiumPolicyAgent(str(EXAMPLES / "greedy_agent.py"))
+    sc = Runner(
+        loaded.suite, agent, suite_hash=loaded.sha256, scorecard_version="v1", trace=True
+    ).run()
+    validate(sc)
+    check_scoring(sc)
+    ev = sc["scoring"]["dimensions"]["auditability"]["evidence"]
+    assert ev["trace_present"]["available"] and ev["trace_sai_level"]["available"]
+    assert ev["trace_head_signed"]["score"] == 0.0
