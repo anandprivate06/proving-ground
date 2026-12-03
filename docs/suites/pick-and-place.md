@@ -110,8 +110,7 @@ instance whose object-pose estimate carries a slowly growing calibration bias,
 `calibration_drift_per_episode` (0.2 mm per episode **[VALIDATE]**, deliberately large so the
 reference baseline visibly degrades). The Scorecard result gets an optional `drift` block
 (the first and last 10% of episodes: `early_success`, `late_success`, `success_delta`,
-`early_mean_steps`, `late_mean_steps`). Drift is **reported, not gated** by a threshold until
-scoring v1 is available (TODO(scoring-v1)). Any suite with at least 100 nominal episodes gets
+`early_mean_steps`, `late_mean_steps`). Drift is **reported only**: it is never used in the verdict or in tiers by this suite, until drift thresholds are validated **[VALIDATE]** (TODO(scoring-v1)). Scoring v1 separately computes its own first-half versus second-half `drift` reliability sub-metric from per-episode outcomes; that is a Scoring v1 feature, not a gate added here. Any suite with at least 100 nominal episodes gets
 the block.
 
 It is not part of default CI. Run it locally (about 20 s on one core) with the command above,
