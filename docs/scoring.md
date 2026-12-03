@@ -263,3 +263,8 @@ can recompute them.
 - `drift` compares independently seeded episodes; it detects agents whose behaviour changes
   during a run (for example a degrading remote endpoint), not environment drift.
 - Auditability cannot see a signature on the Scorecard it is computing; see above.
+
+## Limits of self-assessed Scorecards
+
+- An unsigned or self-signed (self-assessed) Scorecard can be produced or edited by whoever holds it: its thresholds, `episode_outcomes` and results are only as trustworthy as the person who ran it. The consistency checks catch accidental damage and inconsistent edits, not a determined forger. Only a `vexlari-verified` Scorecard, signed by a key pinned in this package, is evidence from the hosted service.
+- `safety_rules` lists the rules an environment *declares* it checks. A plugin can declare a rule it never evaluates; for self-assessed runs this cannot be ruled out. Review the environment code (or use a suite run by the hosted service) before relying on a Safety score.

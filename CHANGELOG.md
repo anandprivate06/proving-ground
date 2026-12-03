@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-03
+
+Highlights: SAI v0.1 and hash-chained traces, Scoring v1 with the hard safety floor and tiers (OSS runs are self-assessed, at most Tier 1), Scorecard v1 (additive; v0 still verifies), the first part of the robotics pick-and-place battery. All weights, penalties and thresholds are placeholders [VALIDATE].
+
 ### Added
 - `pick-and-place` suite, part 1 of the robotics battery (R3): 5 capability scenarios and 3 concurrent-safety scenarios (simulated human keep-out zone, graded contact-force limit, unseen-object escalation) on the new `mujoco-pick-place-battery` environment, with a safety-aware reference agent. Stress and long-horizon parts are planned. All thresholds are `[VALIDATE]` placeholders.
 - Traced runs: `pg run` writes a hash-chained SAI trace (`--trace`, `--no-trace`); optional `manifest.trace` {head, count, sha256, sai_level} in Scorecard v0; `pg trace verify` and `pg trace replay`. SAI Basic now accepts `tool_call` in place of `action`.
