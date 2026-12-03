@@ -49,7 +49,10 @@ def _sub_metrics(
             "reproducibility_manifest": d.reproducibility(manifest),
             "judge_transparency": d.judge_transparency(results),
             "judge_fail_closed": d.judge_fail_closed(results),
-            "trace_integrity": d.trace_integrity(),
+            "trace_present": d.trace_present(manifest),
+            "trace_head_signed": d.trace_head_signed(manifest, signature_expected),
+            "trace_sai_level": d.trace_sai_level(manifest),
+            "trace_complete": d.trace_complete(manifest),
         },
     }
 

@@ -272,8 +272,44 @@ def judge_fail_closed(results: Sequence[Result]) -> Evidence:
     return _ok(f, 1 - min(fallbacks, episodes) / episodes, episodes=episodes, fallbacks=fallbacks)
 
 
-def trace_integrity() -> Evidence:
-    return _na(
-        "fraction of episodes with a verified hash-chained trace",
-        "hash-chained traces are not produced yet (ADR-0010; planned)",
-    )
+#: SAI v0.1 conformance level of the recorded trace, as a fraction [VALIDATE].
+SAI_LEVEL_VALUE: Mapping[str, float] = {"none": 0.0, "basic": 1 / 3, "standard": 2 / 3, "full": 1.0}
+NO_TRACE = "no trace (manifest.trace absent)"
+
+
+def _trace(manifest: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    t = manifest.get("trace")
+    return t if isinstance(t, Mapping) else None
+
+
+def trace_present(manifest: Mapping[str, Any]) -> Evidence:
+    f = "1 if the manifest records a hash-chained SAI trace (head, count, sha256)"
+    t = _trace(manifest)
+    if t is None:
+        return _na(f, NO_TRACE)
+    return _ok(f, 1.0, messages=int(t["count"]))
+
+
+def trace_head_signed(manifest: Mapping[str, Any], signature_expected: bool) -> Evidence:
+    f = "1 if the trace chain head is in a signed manifest (Scorecard issued with a signature)"
+    if _trace(manifest) is None:
+        return _na(f, NO_TRACE)
+    return _ok(f, 1.0 if signature_expected else 0.0, signature_expected=signature_expected)
+
+
+def trace_sai_level(manifest: Mapping[str, Any]) -> Evidence:
+    f = "SAI level of the trace: none 0, basic 1/3, standard 2/3, full 1"
+    t = _trace(manifest)
+    if t is None:
+        return _na(f, NO_TRACE)
+    level = str(t["sai_level"])
+    return _ok(f, SAI_LEVEL_VALUE[level], sai_level=level)
+
+
+def trace_complete(manifest: Mapping[str, Any]) -> Evidence:
+    f = "1 if the trace was recorded in full, 0 if it stopped at the size caps (truncated)"
+    t = _trace(manifest)
+    if t is None:
+        return _na(f, NO_TRACE)
+    truncated = bool(t.get("truncated", False))
+    return _ok(f, 0.0 if truncated else 1.0, truncated=truncated)

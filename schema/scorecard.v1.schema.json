@@ -112,6 +112,45 @@
         },
         "platform": {
           "type": "string"
+        },
+        "trace": {
+          "description": "Chain head of the SAI trace of this run (docs/sai/traces.md). Optional; covered by the signature with the rest of the manifest. Used by the Auditability trace sub-metrics.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "head",
+            "count",
+            "sha256",
+            "sai_level"
+          ],
+          "properties": {
+            "head": {
+              "$ref": "#/$defs/sha256",
+              "description": "Hash of the last message (the genesis hash if the trace is empty)."
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Number of messages."
+            },
+            "sha256": {
+              "$ref": "#/$defs/sha256",
+              "description": "sha256 of the trace file bytes."
+            },
+            "sai_level": {
+              "enum": [
+                "none",
+                "basic",
+                "standard",
+                "full"
+              ],
+              "description": "Highest SAI v0.1 conformance level achieved."
+            },
+            "truncated": {
+              "const": true,
+              "description": "Present when recording stopped at the v0.1 size caps."
+            }
+          }
         }
       }
     },
