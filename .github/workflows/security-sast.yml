@@ -1,0 +1,118 @@
+# SAST, dependency audit and secret scanning for the public harness.
+# Public repo: Actions minutes are free, so this runs on every PR, on main and weekly.
+# Fails on HIGH/CRITICAL only; everything else is reported (SARIF -> Security > Code scanning).
+# Actions and images are pinned by commit SHA / digest; downloaded binaries by SHA-256.
+name: security-sast
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "53 4 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: security-sast-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+  UV_VERSION: "0.13.10"
+jobs:
+  semgrep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    container:
+      image: semgrep/semgrep@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062 # 1.187.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Semgrep (p/python, p/security-audit, p/secrets); fail on ERROR
+        run: |
+          semgrep scan --metrics=off --config p/python --config p/security-audit --config p/secrets \
+            --sarif-output=semgrep.sarif --json-output=semgrep.json .
+          python3 -c "import json,sys; r=json.load(open('semgrep.json'))['results']; e=[x for x in r if x['extra']['severity']=='ERROR']; [print(x['path'], x['start']['line'], x['check_id']) for x in r]; sys.exit(1 if e else 0)"
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+
+  bandit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+      - name: Bandit (all findings to SARIF; fail on HIGH severity)
+        run: |
+          uvx --from 'bandit[sarif]==1.9.4' bandit -r src scripts -f sarif -o bandit.sarif --exit-zero
+          uvx --from 'bandit[sarif]==1.9.4' bandit -r src scripts --severity-level high --confidence-level medium
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        with:
+          sarif_file: bandit.sarif
+          category: bandit
+
+  pip-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+      - name: Export the locked dependency set (runtime, every extra, dev and docs groups)
+        run: uv export --frozen --all-extras --all-groups --no-emit-project --no-hashes -o requirements-audit.txt
+      - uses: pypa/gh-action-pip-audit@1220774d901786e6f652ae159f7b6bc8fea6d266 # v1.1.0
+        with:
+          inputs: requirements-audit.txt
+          no-deps: true
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks (pinned by SHA-256)
+        run: |
+          curl -sSfL -o /tmp/gl.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  /tmp/gl.tgz" | sha256sum -c -
+          tar -xzf /tmp/gl.tgz -C /tmp gitleaks
+      - name: gitleaks (PR commits on pull_request, full history otherwise)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ -n "$BASE" ]; then opts="--no-merges $BASE..$HEAD"; else opts="--all"; fi
+          /tmp/gitleaks git . --log-opts="$opts" --redact --no-banner --exit-code 1
+
+  # Needs the repository's dependency graph (Settings > Advanced Security > Dependency graph);
+  # it is off today, so the job waits for the repository variable DEPENDENCY_REVIEW=on.
+  dependency-review:
+    if: github.event_name == 'pull_request' && vars.DEPENDENCY_REVIEW == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
