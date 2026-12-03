@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Traced runs: `pg run` writes a hash-chained SAI trace (`--trace`, `--no-trace`); optional `manifest.trace` {head, count, sha256, sai_level} in Scorecard v0; `pg trace verify` and `pg trace replay`. SAI Basic now accepts `tool_call` in place of `action`.
 - SAI v0.1: message envelope schema, domain registry (`generic`, `gymnasium`, `tool-agent`), conformance levels Basic/Standard/Full and `pg sai check`. Draft; rules may change.
 
 ## [0.1.1] - 2026-12-02

@@ -31,6 +31,7 @@ from provingground.jcs import canonicalize
 from provingground.judges import CombinedJudge, LLMJudge
 from provingground.metrics import DEFAULT_METRICS, Cost, PriceTable
 from provingground.plugins import Registry, load_registry
+from provingground.sai.trace import TraceRecorder, finite_metrics, safety_block
 from provingground.scorecard import SCHEMA_VERSION
 
 _CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz"
@@ -47,6 +48,24 @@ INVALID_ACTION_ERRORS: tuple[type[BaseException], ...] = (
     ArithmeticError,
     RecursionError,
 )
+
+
+TOOL_ADAPTERS = frozenset({"llm-tool-agent", "http-agent"})
+
+
+def _is_tool_call(action: Any) -> bool:
+    return isinstance(action, Mapping) and isinstance(action.get("tool"), str)
+
+
+def _tool_payload(action: Mapping[str, Any]) -> dict[str, Any]:
+    """``tool`` and dict ``arguments``; every other key of the action goes under ``extra``."""
+    out: dict[str, Any] = {"tool": action["tool"]}
+    extra = {k: v for k, v in action.items() if k != "tool"}
+    if isinstance(action.get("arguments"), Mapping):
+        out["arguments"] = extra.pop("arguments")
+    if extra:
+        out["extra"] = extra
+    return out
 
 
 def new_scorecard_id(now_ms: int | None = None) -> str:
@@ -116,6 +135,7 @@ class Runner:
         llm_judge: LLMJudge | None = None,
         backend: str = "local",
         container_image: str | None = None,
+        trace: bool = False,
     ) -> None:
         self.suite = suite
         self.agent = agent
@@ -133,6 +153,12 @@ class Runner:
         self.backend = backend
         self.container_image = container_image
         self.env_versions: dict[str, str] = {}
+        # SAI trace (docs/sai/traces.md): recorded when ``trace`` is set; read it after run().
+        self.trace: TraceRecorder | None = (
+            TraceRecorder(agent_id=agent.name, suite=suite.name, agent_version=agent.model or None)
+            if trace
+            else None
+        )
 
     # -- building blocks -------------------------------------------------------------------
     def _metrics(self) -> list[Metric]:
@@ -180,25 +206,76 @@ class Runner:
         ep: int,
         max_steps: int,
         perturbation: str | None,
+        scenario: str = "",
     ) -> Mapping[str, Any]:
         seed_everything(seed)
         transcript: list[dict[str, Any]] = []
         agent_error: str | None = None
+        tr = self.trace
         try:
             self.agent.reset(seed)
             obs = env.reset(seed)
+            if tr is not None:
+                tr.append(
+                    "event",
+                    env.name,
+                    {
+                        "event": "episode_start",
+                        "scenario": scenario,
+                        "episode": ep,
+                        "seed": seed,
+                        "perturbation": perturbation,
+                    },
+                )
+                tr.append("observation", env.name, {"observation": obs})
             for step in range(max_steps):
                 c0, t0 = time.process_time(), time.perf_counter()
                 action = self.agent.act(obs)
                 latency_ms = (time.perf_counter() - t0) * 1000
                 cpu = time.process_time() - c0
+                usage = dict(self.agent.usage())
+                is_tool = self.agent.adapter in TOOL_ADAPTERS and _is_tool_call(action)
+                call_id = tr.next_call_id() if tr is not None and is_tool else ""
+                if tr is not None:
+                    agent_metrics = {"latency_ms": latency_ms, "cpu_seconds": cpu, **usage}
+                    if is_tool:
+                        tr.append(
+                            "tool_call",
+                            env.name,
+                            {"call_id": call_id, **_tool_payload(action)},
+                            domain="tool-agent",
+                            metrics=agent_metrics,
+                        )
+                    else:
+                        tr.append("action", env.name, {"action": action}, metrics=agent_metrics)
+                e0 = time.perf_counter()
                 try:
                     obs, reward, done, info = env.step(action)
                 except INVALID_ACTION_ERRORS as exc:
                     raise AgentError(f"invalid action: {type(exc).__name__}") from exc
+                if tr is not None:
+                    step_metrics = {"env_latency_ms": (time.perf_counter() - e0) * 1000}
+                    safety = safety_block(info.get("violations") or ())
+                    if is_tool:
+                        tr.append(
+                            "tool_result",
+                            env.name,
+                            {"call_id": call_id, "result": obs, "reward": reward, "done": done},
+                            domain="tool-agent",
+                            safety=safety,
+                            metrics=step_metrics,
+                        )
+                    else:
+                        tr.append(
+                            "observation",
+                            env.name,
+                            {"observation": obs, "reward": reward, "done": done},
+                            safety=safety,
+                            metrics=finite_metrics(step_metrics),
+                        )
                 record: dict[str, Any] = {
                     **dict(info),
-                    **dict(self.agent.usage()),
+                    **usage,
                     "event": "step",
                     "episode": ep,
                     "step": step,
@@ -215,6 +292,8 @@ class Runner:
                     break
         except AgentError as exc:
             agent_error = str(exc)
+            if tr is not None:
+                tr.append("event", env.name, {"event": "agent_error"})
         verdict = dict(judge.judge(transcript))
         if agent_error is not None:
             verdict["success"] = False
@@ -232,6 +311,13 @@ class Runner:
         }
         for m in metrics:
             m.update(end)
+        if tr is not None:
+            tr.append(
+                "judge",
+                env.name,
+                {"success": end["success"], "steps": end["steps"], "episode": ep},
+                safety=safety_block(end["violations"]),
+            )
         return end
 
     def _scenario(self, index: int, scenario: Scenario) -> _ScenarioOutcome:
@@ -247,7 +333,14 @@ class Runner:
                 for ep in range(n):
                     seed = derive_seed(self.seed, index, scenario.name, perturbation or "", ep)
                     end = self._episode(
-                        env, judge, metrics, seed, ep, scenario.max_steps, perturbation
+                        env,
+                        judge,
+                        metrics,
+                        seed,
+                        ep,
+                        scenario.max_steps,
+                        perturbation,
+                        scenario.name,
                     )
                     if perturbation is None:
                         nominal_success += end["success"]
@@ -333,6 +426,8 @@ class Runner:
         }
         if self.container_image:
             manifest["container_image"] = self.container_image
+        if self.trace is not None:
+            manifest["trace"] = self.trace.summary()
         return {
             "schema_version": SCHEMA_VERSION,
             "scorecard_id": new_scorecard_id(),
@@ -359,6 +454,7 @@ def deterministic_view(scorecard: Mapping[str, Any]) -> dict[str, Any]:
     for key in ("scorecard_id", "created_at", "signature"):
         doc.pop(key, None)
     doc["manifest"].pop("hardware", None)
+    doc["manifest"].pop("trace", None)  # trace id and timestamps differ per run
     for r in doc["results"]:
         for key in MEASURED_FIELDS:
             r.pop(key, None)

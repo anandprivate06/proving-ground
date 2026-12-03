@@ -78,7 +78,7 @@ def test_envelope_rejections() -> None:
 
 
 def test_extension_and_reserved_fields_accepted() -> None:
-    good = {**msgs("basic_valid")[0], "x-note": {"a": 1}, "prev_hash": "abc", "hash": "def"}
+    good = {**msgs("basic_valid")[0], "x-note": {"a": 1}, "prev_hash": "a" * 64, "hash": "b" * 64}
     assert validate_message(good) == []
 
 

@@ -36,6 +36,7 @@ nav:
       - Overview: sai/index.md
       - Conformance levels: sai/conformance.md
       - Domains: sai/domains.md
+      - Traces and hash chains: sai/traces.md
   - Security model: security-model.md
   - Reference:
       - Scorecard schema: reference/scorecard.md

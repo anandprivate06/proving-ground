@@ -8,7 +8,7 @@ change before 1.0. See [ADR-0009](../adr/0009-sai-v01-conformance-levels.md).
 - Schema: [`schemas/sai/v0.1/message.schema.json`](https://github.com/anandprivate06/proving-ground/blob/main/schemas/sai/v0.1/message.schema.json) (JSON Schema 2020-12)
 - Streams are JSON Lines: one message per line.
 - Check a stream: `pg sai check trace.jsonl --level standard` (see [Conformance](conformance.md)).
-- This release adds the schemas and the checker. The runner does not emit SAI yet.
+- `pg run` writes a hash-chained SAI trace next to the Scorecard; see [Traces](traces.md).
 
 ## Envelope fields
 
@@ -27,7 +27,7 @@ change before 1.0. See [ADR-0009](../adr/0009-sai-v01-conformance-levels.md).
 | `payload_schema` | URI string | no | Must equal the registry schema `$id` for the domain; external URIs are rejected and nothing is fetched. |
 | `safety` | object | no | `violations`: list of `{rule, severity (low, medium, high, critical), detail?}`. |
 | `metrics` | object | no | Name to number. |
-| `prev_hash`, `hash` | string | no | **Reserved** for hash-chained traces ([ADR-0010](../adr/0010-hash-chained-traces.md)). Accepted, not required, not checked in v0.1. |
+| `prev_hash`, `hash` | 64 hex chars | no | Hash chain, see [Traces](traces.md). Optional in the envelope; verified by `pg trace verify`. |
 | `x-*` | any | no | Extension keys. Any other unknown key is rejected. |
 
 Example:
