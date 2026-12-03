@@ -13,7 +13,8 @@ import hashlib
 import math
 import os
 import signal
-import subprocess
+# subprocess runs a vendor command on purpose (the conformance kit's --exec); hardened in run_command.
+import subprocess  # nosec B404
 import tempfile
 import time
 from collections.abc import Sequence
@@ -85,7 +86,8 @@ def run_command(
     timeout_s = check_timeout(timeout_s)
     with tempfile.TemporaryFile() as out:
         try:
-            proc = subprocess.Popen(  # noqa: S603 - vendor-supplied argv, shell=False
+            # No shell, argv list, minimal env, own process group, timeout + output cap (docs).
+            proc = subprocess.Popen(  # noqa: S603  # nosec B603
                 list(argv),
                 stdout=out,
                 stderr=subprocess.DEVNULL,
