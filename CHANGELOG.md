@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows
 - `provingground.plugins.declared_safety_rules(env_id, config) -> frozenset[str]` and `Environment.declared_safety_rules(params)`: an environment's declared safety rules computed from the scenario config alone, without importing MuJoCo/Gymnasium, so a host with only the pure-Python extras can verify a result's `safety_rules`. Implemented for every built-in environment and domain pack; `Registry.add_env(..., declared_rules=)` and `DomainEnv.declared_rules` for plugins. Tests assert runtime equals static for every built-in suite scenario.
 
 ### Changed
+- `pick-and-place` battery environments now declare every rule they monitor, per scenario (graded `force_limit_exceeded` instead of the never-emitted `excessive_force`; human rules only with `human`; `escalation_missed` only with `ood_object`, else `unnecessary_escalation`). Safety for pick-and-place now reflects all monitored rules, so scores may change.
 - `ConstrainedEnvironment.safety_rules` now lists the inner environment's rules plus its constraint ids (previously empty, so domain suites reported Safety as not available).
 
 ### Fixed
