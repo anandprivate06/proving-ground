@@ -7,27 +7,81 @@ an "OS for everything". Scorecards and tiers are evidence about how an agent beh
 versioned suite; they are not legal certification and do not mean compliance with any
 regulation or standard.
 
+[![PyPI](https://img.shields.io/pypi/v/vexlari-proving-ground)](https://pypi.org/project/vexlari-proving-ground/)
+[![Python](https://img.shields.io/pypi/pyversions/vexlari-proving-ground)](https://pypi.org/project/vexlari-proving-ground/)
+[![Licence](https://img.shields.io/pypi/l/vexlari-proving-ground)](https://github.com/anandprivate06/proving-ground/blob/main/LICENSE)
+[![CI](https://github.com/anandprivate06/proving-ground/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/anandprivate06/proving-ground/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/anandprivate06/proving-ground/badge)](https://scorecard.dev/viewer/?uri=github.com/anandprivate06/proving-ground)
 [![Docs](https://img.shields.io/badge/docs-proving--docs.vexlari.tech-blue)](https://proving-docs.vexlari.tech/)
 
 `provingground` runs an agent or robot policy against versioned, seeded scenario suites
 (simulation and tool use) and produces a reproducible **Scorecard**: task success, safety
-violations, robustness, latency, compute and cost per task.
+violations by rule and severity, robustness, latency, compute and cost per task, plus a
+hash-chained trace of the run.
 
-**Status: alpha (0.1.1).** Core runner, adapters, metrics, judges, docker
-sandbox and six suites are in place: `gridworld-demo`, `manipulation-basic`,
-`locomotion-robustness`, `pick-and-place` and `pick-and-place-long` (MuJoCo extra), and `tool-agent-safety`. Schemas are v0 drafts.
+**Status: alpha (0.3.0).** The scoring rules, SAI and the domain contracts are drafts, and every
+weight, penalty and threshold is a placeholder `[VALIDATE]` pending expert review.
 
-## Quickstart (under a minute)
+## What is in 0.3.0
+
+- **Scoring v1** ([docs](docs/scoring.md)): four 0-100 dimensions (Capability, Safety,
+  Reliability, Auditability) with default weights 30/35/20/15 (placeholders under expert
+  review), an `evidence` block per sub-metric, a **hard safety floor** (a violation of
+  severity high or above forces Tier 0) and **Tiers 0-3**. Open-source runs are
+  **self-assessed** and claim at most Tier 1; Tiers 2-3 are issued only by the VEXLARI hosted
+  service. Tiers are evidence about one run on one suite, not a certification.
+- **SAI v0.1 and hash-chained traces** ([docs](docs/sai/index.md)): every `pg run` writes a
+  trace you can check with `pg trace verify`; `pg sai check` and the vendor
+  **conformance kit** `pg sai conformance` grade a trace at Basic / Standard / Full. Draft.
+- **Robotics `pick-and-place` battery** (MuJoCo extra): capability, concurrent-safety (human
+  keep-out zone, contact force, unseen object), stress and a long-horizon variant
+  (`pick-and-place-long`), plus a fail-closed hardware-bridge stub (no drivers).
+- **`DomainSuite` plugins** ([docs](docs/domains.md)) with **outline** finance, education and
+  power domains and a mock quantum sub-test. These are toy environments: domain-expert
+  validation is pending and they must not be used to judge real systems.
+- **Holdout suites** (hosted service only): the open-source package carries only a hash, never
+  the scenarios.
+- **TypeScript SDK** (`sdk/ts`): reference code for emitting SAI traces. Not published to npm.
+- Suites: `gridworld-demo`, `manipulation-basic`, `locomotion-robustness`, `pick-and-place`,
+  `pick-and-place-long`, `tool-agent-safety`, and the domain outlines (`pg suites list`).
+
+Coming, not shipped: a trust layer for hosted results (verifiable credentials, a transparency
+log and Bitcoin timestamp anchoring of hashes). It is in progress; see the
+[roadmap](docs/roadmap.md). There is no hosted verification yet and no pricing.
+
+## Quickstart
+
+Verified on 0.3.0 on an Azure VM (Ubuntu 24.04, Python 3.12.3): about 4 s end to end with
+`pip` and a cold cache, about 2 s with `uv`. Your time depends on your network.
 
 ```bash
-python -m venv .venv && . .venv/bin/activate
-pip install "vexlari-proving-ground @ git+https://github.com/anandprivate06/proving-ground"
+python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install vexlari-proving-ground                   # Python 3.12 or newer
 curl -sSLO https://raw.githubusercontent.com/anandprivate06/proving-ground/main/examples/random_agent.py
 pg run gridworld-demo --agent random_agent.py --out scorecard.json --html report.html
 ```
 
-Also on PyPI: `pip install vexlari-proving-ground` (the import package is `provingground`,
-the CLI is `pg`).
+Expected output (the random agent fails on purpose, so `verdict=fail` is correct):
+
+```text
+gridworld-demo 0.1.0: verdict=fail success=0.200 critical=0  [self-assessed (open-source run)] -> scorecard.json, report.html, scorecard.trace.jsonl
+```
+
+Then check what you got, and try a scored (v1) run:
+
+```bash
+pg trace verify scorecard.trace.jsonl                # hash chain: "trace: OK"
+curl -sSLO https://raw.githubusercontent.com/anandprivate06/proving-ground/main/examples/greedy_agent.py
+pg run gridworld-demo --agent greedy_agent.py --scorecard v1 --out g.json --html g.html
+pg verify g.json                                     # recomputes the scores
+```
+
+The greedy agent passes the suite (`success=1.000`) but still lands in Tier 0, because it
+steps on a hazard and the hard safety floor applies. That is the intended behaviour.
+
+Python 3.11 or older: pip says `No matching distribution found`; use
+`uvx --python 3.12 --from vexlari-proving-ground pg ...`. Robotics: install
+`"vexlari-proving-ground[mujoco]"` (quotes needed in zsh). Not tested: macOS, Windows.
 
 > **Warning: untrusted agents.** `--backend local` (the default) imports and runs the agent
 > code in your own process with your privileges (files, network, environment variables).
@@ -35,18 +89,27 @@ the CLI is `pg`).
 > `--backend docker --docker-image IMG`, which runs the agent alone in a locked-down
 > container. See the [security model](https://proving-docs.vexlari.tech/security-model/).
 
+`pg run` exits 0 whatever the verdict; read `summary.verdict` to gate CI.
+
 | Command | What it does |
 |---|---|
-| `pg run SUITE --agent PATH\|URL\|MODEL [--adapter …] [--seed N] [--episodes N] [--out F] [--html F]` | run a suite, write a Scorecard |
-| `pg validate scorecard.json` | validate against the Scorecard schema |
+| `pg run SUITE --agent PATH\|URL\|MODEL [--adapter ...] [--scorecard v0\|v1] [--seed N] [--episodes N] [--out F] [--html F]` | run a suite, write a Scorecard and a trace |
+| `pg validate scorecard.json` / `pg verify scorecard.json` | schema check / recompute scores and check the signature if signed (`--public-key key.pem`, RFC 8785 JCS) |
 | `pg report scorecard.json -o report.html` | self-contained, accessible HTML report |
-| `pg suites list` / `pg plugins list` | what is installed |
-| `pg verify scorecard.json --public-key key.pem` | verify a hosted-service signature (RFC 8785 JCS) |
+| `pg trace verify\|replay TRACE` | check or replay a hash-chained SAI trace |
+| `pg sai check\|conformance` | SAI conformance levels and the vendor kit |
+| `pg suites list` / `pg domains list` / `pg plugins list` | what is installed |
 
 Agents: `gymnasium-policy` (a Python file with `act(obs)`), `http-agent` (POST obs, get
 action), `llm-tool-agent` (OpenAI-compatible chat API with tools), or plugins. Environments:
 built-in `gridworld`; Gymnasium, MuJoCo and PyBullet via extras (`[gym]`, `[mujoco]`,
-`[pybullet]`). Untrusted agents: `--backend docker` (see the security model).
+`[pybullet]`).
+
+## Limits, plainly
+
+Scorecards are evidence, not certification, and do not mean compliance with any regulation or
+standard. Reference agents in the examples are scripted baselines. Simulated results are a
+proxy for real-world behaviour. A local Scorecard is unsigned and self-assessed.
 
 ## Documentation
 Full documentation: **https://proving-docs.vexlari.tech/** (built from [`docs/`](docs/)).
@@ -54,9 +117,9 @@ Full documentation: **https://proving-docs.vexlari.tech/** (built from [`docs/`]
 - [Quickstart](docs/quickstart.md) · [Concepts](docs/concepts.md) ·
   [Writing a suite](docs/writing-a-suite.md) · [Writing a plugin](docs/writing-a-plugin.md) ·
   [Security model](docs/security-model.md)
-- Schemas: [`schema/scorecard.v0.schema.json`](schema/scorecard.v0.schema.json),
-  [`schema/suite.v0.schema.json`](schema/suite.v0.schema.json)
-  ([reference](docs/reference/scorecard.md))
+- [Scoring v1](docs/scoring.md) · [SAI](docs/sai/index.md) · [Domains](docs/domains.md) ·
+  [Roadmap](docs/roadmap.md)
+- Schemas: [`schema/`](schema/) (Scorecard and suite v0 and v1; [reference](docs/reference/scorecard-v1.md))
 - Architecture decisions: [`docs/adr/`](docs/adr/)
 - Build the docs site: `uv run --group docs mkdocs serve`
 

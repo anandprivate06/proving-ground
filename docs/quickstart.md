@@ -4,8 +4,7 @@ Requires Python 3.12 or newer.
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
-pip install "vexlari-proving-ground @ git+https://github.com/anandprivate06/proving-ground"
-# or from PyPI: pip install vexlari-proving-ground
+pip install vexlari-proving-ground
 ```
 
 Get the example agent (or write your own, below) and run the built-in demo suite:
