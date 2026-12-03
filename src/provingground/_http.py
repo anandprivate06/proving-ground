@@ -82,3 +82,28 @@ def post_json(
         return loads_bounded(raw)
     except ValueError as exc:
         raise HTTPCallError(f"response is not valid JSON ({exc})") from None
+
+
+def get_bytes(url: str, *, timeout: float, max_bytes: int, https_only: bool = True) -> bytes:
+    """GET ``url`` and return at most ``max_bytes`` bytes; no redirects, no credentials.
+
+    Used only behind explicit opt-in flags (``--resolve-did``, ``--fetch-status``): the trust
+    verifiers never touch the network by default.
+    """
+    parts = urllib.parse.urlsplit(url)
+    if https_only and parts.scheme != "https":
+        raise HTTPCallError("only https URLs are fetched")
+    check_url(url, authenticated=False)
+    req = urllib.request.Request(url, method="GET")  # noqa: S310 - scheme checked above
+    try:
+        with _OPENER.open(req, timeout=timeout) as resp:
+            raw: bytes = resp.read(max_bytes + 1)
+    except HTTPCallError:
+        raise
+    except urllib.error.HTTPError as exc:
+        raise HTTPCallError(f"HTTP {exc.code} from {url}") from None
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise HTTPCallError(f"request to {url} failed: {type(exc).__name__}") from None
+    if len(raw) > max_bytes:
+        raise HTTPCallError(f"response exceeds {max_bytes} bytes")
+    return raw

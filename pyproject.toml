@@ -27,6 +27,8 @@ gym = ["gymnasium>=1.0"]
 mujoco = ["gymnasium[mujoco]>=1.0"]
 pybullet = ["gymnasium>=1.0", "pybullet>=3.2"]
 verify = ["cryptography>=43"]
+# OpenTimestamps proof parsing (LGPL-3.0-or-later; optional, never imported by default).
+anchor = ["opentimestamps>=0.5,<0.6"]
 # isaac: future extra (Isaac Lab), not implemented; see docs/concepts.md
 
 [project.urls]
@@ -57,6 +59,8 @@ dev = [
     "cryptography>=43",
     "gymnasium>=1.0",
     "pre-commit>=3.7",
+    "hypothesis>=6.170.27",
+    "opentimestamps>=0.5,<0.6",
 ]
 docs = ["mkdocs-material>=9.5"]
 
@@ -69,6 +73,7 @@ packages = ["src/provingground"]
 "schemas/sai" = "provingground/sai/schemas"
 "schema/scorecard.v1.schema.json" = "provingground/schema/scorecard.v1.schema.json"
 "schema/suite.v1.schema.json" = "provingground/schema/suite.v1.schema.json"
+"schema/vc" = "provingground/schema/vc"
 
 [tool.ruff]
 line-length = 100

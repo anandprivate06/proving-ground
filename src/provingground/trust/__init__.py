@@ -80,12 +80,22 @@ def verify_vexlari_claim(scorecard: Mapping[str, Any], keyset: Keyset | None = N
     Fails closed: no signature, an unknown key_id, an algorithm that differs from the pinned
     key's, a missing ``cryptography`` package or a bad signature all raise :class:`TrustError`.
     """
+    return verify_pinned_document(scorecard, keyset, what="a VEXLARI-verified Scorecard")
+
+
+def verify_pinned_document(
+    doc: Mapping[str, Any], keyset: Keyset | None = None, *, what: str = "the document"
+) -> str:
+    """Verify the ``signature`` member of ``doc`` (JCS signing input) against a pinned key.
+
+    Same envelope as Scorecards: ``{"alg", "key_id", "value"}``. Returns the key_id.
+    """
     from provingground.verify import SignatureError, verify_scorecard
 
     keys = pinned_keys() if keyset is None else keyset
-    sig = scorecard.get("signature")
+    sig = doc.get("signature")
     if not isinstance(sig, Mapping):
-        raise TrustError("a VEXLARI-verified Scorecard must be signed")
+        raise TrustError(f"{what} must be signed")
     key_id = sig.get("key_id")
     pinned = keys.get(key_id) if isinstance(key_id, str) else None
     if pinned is None:
@@ -95,7 +105,7 @@ def verify_vexlari_claim(scorecard: Mapping[str, Any], keyset: Keyset | None = N
     if sig.get("alg") != pinned.alg:
         raise TrustError(f"signature alg does not match pinned key {pinned.key_id}")
     try:
-        verify_scorecard(scorecard, pinned.public_key_pem)
+        verify_scorecard(doc, pinned.public_key_pem)
     except (SignatureError, ValueError, TypeError) as exc:
         raise TrustError(f"signature does not verify against pinned key {key_id}: {exc}") from exc
     return pinned.key_id

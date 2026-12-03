@@ -27,22 +27,34 @@ def signing_input(scorecard: Mapping[str, Any]) -> bytes:
 _B64URL = re.compile(r"[A-Za-z0-9_-]+")
 
 
-def _b64url(value: str) -> bytes:
+def b64url_decode(value: str, what: str = "signature value") -> bytes:
     """Strict unpadded base64url: one accepted encoding per byte string.
 
     Rejects characters outside ``[A-Za-z0-9_-]`` (the lenient stdlib decoder skips them),
     ``=`` padding, impossible lengths and non-zero trailing bits.
     """
     if not isinstance(value, str) or not _B64URL.fullmatch(value) or len(value) % 4 == 1:
-        raise SignatureError("signature value is not unpadded base64url")
+        raise SignatureError(f"{what} is not unpadded base64url")
     raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
     if base64.urlsafe_b64encode(raw).rstrip(b"=").decode() != value:
-        raise SignatureError("signature value is not canonical base64url")
+        raise SignatureError(f"{what} is not canonical base64url")
     return raw
 
 
-def verify_scorecard(scorecard: Mapping[str, Any], public_key_pem: bytes) -> str:
-    """Return the ``key_id`` if the signature is valid; raise :class:`SignatureError` otherwise."""
+def b64url_encode(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def _b64url(value: str) -> bytes:
+    return b64url_decode(value)
+
+
+def verify_signature_bytes(alg: object, raw: bytes, data: bytes, public_key_pem: bytes) -> None:
+    """Check a JWS-style signature ``raw`` over ``data``; raise :class:`SignatureError`.
+
+    ES256 values are raw ``r||s`` (64 bytes, RFC 7518 section 3.4); PS256/RS256 are the RSA
+    signature bytes.
+    """
     try:
         hashes = importlib.import_module("cryptography.hazmat.primitives.hashes")
         serialization = importlib.import_module("cryptography.hazmat.primitives.serialization")
@@ -55,12 +67,6 @@ def verify_scorecard(scorecard: Mapping[str, Any], public_key_pem: bytes) -> str
         raise SignatureError(
             "install the verify extra: pip install 'provingground[verify]'"
         ) from exc
-    sig = scorecard.get("signature")
-    if not isinstance(sig, Mapping):
-        raise SignatureError("scorecard has no signature (local runs are unsigned)")
-    alg = sig.get("alg")
-    raw = _b64url(str(sig.get("value", "")))
-    data = signing_input(scorecard)
     key = serialization.load_pem_public_key(public_key_pem)
     try:
         if alg == "ES256":
@@ -87,4 +93,16 @@ def verify_scorecard(scorecard: Mapping[str, Any], public_key_pem: bytes) -> str
             raise SignatureError(f"unsupported alg {alg!r}")
     except exceptions.InvalidSignature as exc:
         raise SignatureError("signature does not match") from exc
+
+
+def verify_scorecard(scorecard: Mapping[str, Any], public_key_pem: bytes) -> str:
+    """Return the ``key_id`` if the signature is valid; raise :class:`SignatureError` otherwise.
+
+    Works for any JSON document signed the same way (for example a signed tree head).
+    """
+    sig = scorecard.get("signature")
+    if not isinstance(sig, Mapping):
+        raise SignatureError("scorecard has no signature (local runs are unsigned)")
+    raw = _b64url(str(sig.get("value", "")))
+    verify_signature_bytes(sig.get("alg"), raw, signing_input(scorecard), public_key_pem)
     return str(sig.get("key_id"))
