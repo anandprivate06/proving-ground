@@ -17,20 +17,44 @@ vectors of the Apache-2.0 [transparency-dev/merkle](https://github.com/transpare
 project, plus property tests (random tree sizes; every generated proof verifies, every
 tampered one fails).
 
-## Entries
-A leaf input is the RFC 8785 canonical JSON of a log entry that carries **hashes only**:
+## The VEXLARI log
+- Name: `vexlari-proving-log-1` (the `log` member of its signed tree heads)
+- Origin: `proving.vexlari.tech/log/1`
+
+## Entries (`vexlari-log-entry/1`)
+A leaf input is the RFC 8785 canonical JSON of a log entry. Entries carry hashes and
+identifiers only; no Scorecard, trace or personal data goes into the log.
+
+| Member | Type | Meaning |
+|---|---|---|
+| `format` | `"vexlari-log-entry/1"` | entry format |
+| `credential_id` | string | the credential's `id` |
+| `scorecard_sha256` | 64 hex | SHA-256 of the Scorecard's RFC 8785 canonical JSON (same as the credential's `scorecard.sha256`) |
+| `agent_hash` | 64 hex | `manifest.agent_hash` |
+| `suite` | object | `name`, `version`, `sha256` (`manifest.suite_hash`) |
+| `tier` | integer 0 to 3 | `scoring.tier_claim` |
+| `assessment` | string | `scoring.assessment` |
+| `issued` | RFC 3339 UTC date-time (`…Z`) | when the credential was issued |
+| `status_list_index` | base-10 string | the credential's `statusListIndex` |
 
 ```json
-{"format": "vexlari-log-entry/1", "credential_sha256": "…"}
+{"format": "vexlari-log-entry/1", "credential_id": "urn:uuid:…", "scorecard_sha256": "…",
+ "agent_hash": "…", "suite": {"name": "…", "version": "…", "sha256": "…"}, "tier": 1,
+ "assessment": "vexlari-verified", "issued": "2026-12-03T00:00:00Z",
+ "status_list_index": "…"}
 ```
 
-`format` is required; the remaining members are set by the hosted service when it starts
-logging (open item). No Scorecard, trace or personal data goes into the log.
+Version 1 changes are **additive only**: verifiers accept unknown members (they are hashed
+with the rest), and no listed member changes meaning. `pg log verify-inclusion --entry`
+checks the members above before hashing.
+
+Per-agent certification history is the set of entries with the same `agent_hash`; the hosted
+service serves it with inclusion proofs.
 
 ## Signed tree head (STH)
 
 ```json
-{"format": "vexlari-sth/1", "log": "<log name>", "tree_size": 42,
+{"format": "vexlari-sth/1", "log": "vexlari-proving-log-1", "tree_size": 42,
  "root_hash": "<64 hex>", "timestamp": "2026-12-03T00:00:00Z",
  "signature": {"alg": "ES256", "key_id": "…", "value": "<base64url>"}}
 ```

@@ -19,7 +19,7 @@ from provingground.jcs import canonicalize
 from provingground.trust import PinnedKey
 from provingground.trust.vc import ISSUER_DID, encode_status_list, scorecard_digest
 
-LIST_URL = "https://proving.vexlari.tech/status/1"
+LIST_URL = "https://proving.vexlari.tech/credentials/status/1"
 
 
 def b64(raw: bytes) -> str:
@@ -181,3 +181,19 @@ def status_list(
 
 def sha(data: bytes) -> bytes:
     return hashlib.sha256(data).digest()
+
+
+def log_entry(i: int = 0, **overrides: Any) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "format": "vexlari-log-entry/1",
+        "credential_id": f"urn:uuid:00000000-0000-4000-8000-{i:012d}",
+        "scorecard_sha256": f"{i:064x}",
+        "agent_hash": "a" * 64,
+        "suite": {"name": "gridworld-demo", "version": "1.0.0", "sha256": "b" * 64},
+        "tier": 1,
+        "assessment": "vexlari-verified",
+        "issued": "2026-12-03T00:00:00Z",
+        "status_list_index": str(i),
+    }
+    entry.update(overrides)
+    return entry

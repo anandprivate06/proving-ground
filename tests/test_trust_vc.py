@@ -266,7 +266,7 @@ def test_status_suspended_and_message_purpose() -> None:
     sl = ES.jws(status_list((7,), purpose=["revocation", "suspension"]))
     with pytest.raises(CredentialRevoked, match="suspended"):
         verify(token, status_list_tokens=[sl])
-    url2 = "https://proving.vexlari.tech/status/messages"
+    url2 = "https://proving.vexlari.tech/credentials/status/3"
     entries[1].update(statusPurpose="message", statusSize=2, statusListCredential=url2)
     token = ES.jws(credential(credentialStatus=entries))
     lists = [
@@ -278,7 +278,7 @@ def test_status_suspended_and_message_purpose() -> None:
 
 
 def test_status_list_other_url_is_not_checked() -> None:
-    sl = ES.jws(status_list(url="https://proving.vexlari.tech/status/2"))
+    sl = ES.jws(status_list(url="https://proving.vexlari.tech/credentials/status/2"))
     result = verify(ES.jws(credential()), status_list_tokens=[sl])
     assert result.status[0].status is None
 

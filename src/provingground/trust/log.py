@@ -24,9 +24,10 @@ A signed tree head (STH) commits to the whole log at one size. Format ``vexlari-
 The signature uses the Scorecard envelope: it covers the RFC 8785 canonical JSON of the
 document without ``signature`` and is checked against the pinned VEXLARI keyset.
 
-Log entries (leaf inputs) carry hashes only, never Scorecards, traces or personal data
-(format ``vexlari-log-entry/1``, see docs/trust/transparency-log.md); the leaf input is the
-RFC 8785 canonical JSON of the entry.
+Log entries (leaf inputs) carry hashes and identifiers only, never Scorecards, traces or
+personal data (format ``vexlari-log-entry/1``, see docs/trust/transparency-log.md); the leaf
+input is the RFC 8785 canonical JSON of the entry. v1 changes are additive only: unknown
+members are allowed and hashed with the rest.
 """
 
 from __future__ import annotations
@@ -43,6 +44,9 @@ from provingground.trust._codec import parse_datetime_stamp, parse_hex32
 
 STH_FORMAT = "vexlari-sth/1"
 ENTRY_FORMAT = "vexlari-log-entry/1"
+# The VEXLARI log: its name (the STH ``log`` member) and origin.
+LOG_NAME = "vexlari-proving-log-1"
+LOG_ORIGIN = "proving.vexlari.tech/log/1"
 LEAF_PREFIX = b"\x00"
 NODE_PREFIX = b"\x01"
 MAX_TREE_SIZE = 2**63 - 1
@@ -65,10 +69,40 @@ def node_hash(left: bytes, right: bytes) -> bytes:
     return hashlib.sha256(NODE_PREFIX + left + right).digest()
 
 
-def entry_leaf_hash(entry: Mapping[str, Any]) -> bytes:
-    """Leaf hash of a ``vexlari-log-entry/1`` entry (RFC 8785 canonical JSON as leaf input)."""
+def check_entry(entry: Mapping[str, Any]) -> None:
+    """Check the required members of a ``vexlari-log-entry/1`` entry (extra members allowed)."""
     if not isinstance(entry, Mapping) or entry.get("format") != ENTRY_FORMAT:
         raise LogError(f"log entry must declare format {ENTRY_FORMAT!r}")
+    try:
+        for name in ("scorecard_sha256", "agent_hash"):
+            parse_hex32(entry.get(name), name)
+        suite = entry.get("suite")
+        if not isinstance(suite, Mapping):
+            raise ValueError("suite must be an object with name, version and sha256")
+        parse_hex32(suite.get("sha256"), "suite.sha256")
+        for name in ("name", "version"):
+            if not isinstance(suite.get(name), str) or not suite[name]:
+                raise ValueError(f"suite.{name} must be a non-empty string")
+        for name in ("credential_id", "assessment"):
+            if not isinstance(entry.get(name), str) or not entry[name]:
+                raise ValueError(f"{name} must be a non-empty string")
+        tier = entry.get("tier")
+        if isinstance(tier, bool) or not isinstance(tier, int) or not 0 <= tier <= 3:
+            raise ValueError("tier must be an integer from 0 to 3")
+        issued = entry.get("issued")
+        if not isinstance(issued, str) or not issued.endswith("Z"):
+            raise ValueError("issued must be an RFC 3339 UTC date-time ending in Z")
+        parse_datetime_stamp(issued, "issued")
+        index = entry.get("status_list_index")
+        if not isinstance(index, str) or not index.isascii() or not index.isdigit():
+            raise ValueError("status_list_index must be a base-10 integer string")
+    except ValueError as exc:
+        raise LogError(f"log entry: {exc}") from None
+
+
+def entry_leaf_hash(entry: Mapping[str, Any]) -> bytes:
+    """Leaf hash of a ``vexlari-log-entry/1`` entry (RFC 8785 canonical JSON as leaf input)."""
+    check_entry(entry)
     return leaf_hash(canonicalize(dict(entry)))
 
 

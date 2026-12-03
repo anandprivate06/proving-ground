@@ -14,7 +14,8 @@ It is not a cryptocurrency feature; no tokens are involved.
 ## Install
 Proof parsing uses the reference `opentimestamps` Python library (LGPL-3.0-or-later; depends
 on `python-bitcoinlib`, LGPL-3.0-or-later, and `pycryptodomex`). It is an optional extra and is
-imported only by `pg anchor`:
+imported only by `pg anchor`; the Apache-2.0 core does not depend on it. See
+[`THIRD_PARTY_NOTICES.md`](https://github.com/anandprivate06/proving-ground/blob/main/THIRD_PARTY_NOTICES.md).
 
 ```
 pip install 'vexlari-proving-ground[anchor]'

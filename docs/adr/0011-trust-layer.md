@@ -17,10 +17,13 @@ Founder decision of 2026-12-03 settles the earlier **[VALIDATE]** points:
    `schema/vc/scorecard-credential.v1.schema.json`
    ([credentials](../trust/credentials.md)).
 2. Revocation uses a W3C Bitstring Status List v1.0 (`BitstringStatusListEntry`, status list
-   credential signed by the same issuer).
+   credential signed by the same issuer) at `https://proving.vexlari.tech/credentials/status/<n>`,
+   starting with list 1.
 3. Issued results are recorded in an append-only transparency log: RFC 6962 hashing, RFC 9162
    proof verification, signed tree heads `vexlari-sth/1` signed by a pinned key
-   ([transparency log](../trust/transparency-log.md)). Per-agent certification history is
+   ([transparency log](../trust/transparency-log.md)). The VEXLARI log is
+   `vexlari-proving-log-1` (origin `proving.vexlari.tech/log/1`); entries use
+   `vexlari-log-entry/1` (hashes and identifiers only; additive changes only). Per-agent certification history is
    served from the log by the hosted service.
 4. The STH root hash is anchored in Bitcoin with OpenTimestamps in **daily** batches. Only
    hashes go on-chain; no agent data, traces or personal data are ever published
@@ -36,12 +39,14 @@ Founder decision of 2026-12-03 settles the earlier **[VALIDATE]** points:
 - Data Integrity proofs (`ecdsa-rdfc-2019`, `ecdsa-jcs-2019`): no PS256 suite, and RDF
   canonicalisation adds a JSON-LD processing dependency. VC-JOSE reuses the existing code.
 - Implementing OpenTimestamps parsing ourselves: the maintained reference library exists; it
-  is LGPL-3.0-or-later, so it is an optional extra (`[anchor]`) and never imported by default.
+  is LGPL-3.0-or-later, so it is an optional extra (`[anchor]`) and never imported by default
+  (attribution in `THIRD_PARTY_NOTICES.md`).
 
 ## Consequences
 - Provides independent evidence of existence at a time, not of correctness.
 - A split view of the log is detected only by comparing tree heads; daily anchoring makes one
   root per day public.
-- The extra JSON-LD terms of the profile use the VC 2.0 issuer-dependent vocabulary until a
-  context is published.
+- The extra JSON-LD terms of the profile use the VC 2.0 issuer-dependent vocabulary until the
+  context planned at `https://proving.vexlari.tech/credentials/v1` is published, before
+  credentials are issued publicly.
 - Not a cryptocurrency feature; no tokens are involved.

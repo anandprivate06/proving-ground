@@ -59,7 +59,7 @@ Payload (illustrative values; `…` marks elided hashes):
     "type": "BitstringStatusListEntry",
     "statusPurpose": "revocation",
     "statusListIndex": "…",
-    "statusListCredential": "https://…"
+    "statusListCredential": "https://proving.vexlari.tech/credentials/status/1"
   }
 }
 ```
@@ -75,8 +75,9 @@ must equal `issuer`; `iat`, `exp` and `jti` are allowed; `nbf` (NOT RECOMMENDED 
 is rejected by the profile.
 
 The profile uses only the VC 2.0 base context. Its extra terms (`scorecard`, `agentHash`, …)
-therefore fall under the base context's issuer-dependent vocabulary; a published JSON-LD
-context for them is an open item.
+therefore fall under the base context's issuer-dependent vocabulary. A JSON-LD context for
+them is planned at `https://proving.vexlari.tech/credentials/v1` and will be published before
+credentials are issued publicly; adding it to `@context` is an additive change.
 
 ## Verification steps (`pg cred verify`)
 1. Decode the compact JWS strictly (size cap, canonical base64url, no duplicate JSON members,
@@ -98,7 +99,9 @@ context for them is an open item.
 Each credential carries at least one `BitstringStatusListEntry` with
 `statusPurpose: revocation` ([Bitstring Status List v1.0](https://www.w3.org/TR/vc-bitstring-status-list/)):
 `statusListIndex` is a base-10 string, `statusListCredential` an https URL, optional
-`statusSize` (default 1).
+`statusSize` (default 1). VEXLARI status lists live at
+`https://proving.vexlari.tech/credentials/status/<n>`, starting with list 1 (later lists are
+`/2`, `/3`, …).
 
 The status list credential is itself a `vc+jwt` from the same issuer, with type
 `BitstringStatusListCredential` and `credentialSubject.type: BitstringStatusList`. The

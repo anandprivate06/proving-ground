@@ -13,6 +13,7 @@ from provingground import trust
 from provingground.cli import main
 from provingground.trust.log import (
     EMPTY_ROOT,
+    LOG_NAME,
     LogError,
     consistency_proof,
     entry_leaf_hash,
@@ -26,7 +27,7 @@ from provingground.trust.log import (
     verify_inclusion,
     verify_sth,
 )
-from tests.trust_helpers import es_signer, other_signer
+from tests.trust_helpers import es_signer, log_entry, other_signer
 
 FIXTURES = Path(__file__).parent / "fixtures" / "trust"
 # transparency-dev/merkle testdata (Apache-2.0), RFC 6962 hashing; see fixtures/trust/README.md
@@ -192,12 +193,37 @@ def test_empty_to_any_is_consistent() -> None:
 
 
 def test_entry_leaf_hash() -> None:
-    entry = {"format": "vexlari-log-entry/1", "credential_sha256": "a" * 64}
-    assert entry_leaf_hash(entry) == leaf_hash(
-        b'{"credential_sha256":"' + b"a" * 64 + b'","format":"vexlari-log-entry/1"}'
-    )
+    from provingground.jcs import canonicalize
+
+    entry = log_entry()
+    assert entry_leaf_hash(entry) == leaf_hash(canonicalize(entry))
+    # v1 is additive: unknown members are allowed and hashed.
+    assert entry_leaf_hash({**entry, "future": 1}) != entry_leaf_hash(entry)
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"format": "x"}, "format"),
+        ({"scorecard_sha256": "AB" * 32}, "scorecard_sha256"),
+        ({"agent_hash": None}, "agent_hash"),
+        ({"suite": "x"}, "suite must be"),
+        ({"suite": {"name": "", "version": "1", "sha256": "b" * 64}}, "suite.name"),
+        ({"suite": {"name": "n", "version": "1", "sha256": "x"}}, "suite.sha256"),
+        ({"credential_id": ""}, "credential_id"),
+        ({"assessment": 1}, "assessment"),
+        ({"tier": 4}, "tier"),
+        ({"tier": True}, "tier"),
+        ({"issued": "2026-12-03T00:00:00+01:00"}, "UTC"),
+        ({"issued": "2026-13-03T00:00:00Z"}, "issued"),
+        ({"status_list_index": 5}, "status_list_index"),
+    ],
+)
+def test_entry_rules(change: dict[str, Any], match: str) -> None:
+    with pytest.raises(LogError, match=match):
+        entry_leaf_hash(log_entry(**change))
     with pytest.raises(LogError, match="format"):
-        entry_leaf_hash({"format": "x"})
+        entry_leaf_hash([])  # type: ignore[arg-type]
 
 
 def test_parse_proofs() -> None:
@@ -225,7 +251,7 @@ def test_parse_proofs() -> None:
 def sth(size: int, root: bytes, signer: Any = ES, **extra: Any) -> dict[str, Any]:
     doc = {
         "format": "vexlari-sth/1",
-        "log": "test-log",
+        "log": LOG_NAME,
         "tree_size": size,
         "root_hash": root.hex(),
         "timestamp": "2026-12-03T00:00:00Z",
@@ -236,7 +262,7 @@ def sth(size: int, root: bytes, signer: Any = ES, **extra: Any) -> dict[str, Any
 
 def test_sth_pinned_and_supplied() -> None:
     head = verify_sth(sth(3, bytes(32)), keyset=KEYS)
-    assert (head.tree_size, head.key_source, head.log) == (3, "pinned", "test-log")
+    assert (head.tree_size, head.key_source, head.log) == (3, "pinned", LOG_NAME)
     head = verify_sth(sth(3, bytes(32)), public_key_pem=ES.pem)
     assert head.key_source == "supplied"
 
@@ -273,9 +299,7 @@ def test_sth_signature_failures() -> None:
 
 @pytest.fixture
 def log_files(tmp_path: Path) -> dict[str, Path]:
-    entries = [
-        {"format": "vexlari-log-entry/1", "credential_sha256": f"{i:064x}"} for i in range(7)
-    ]
+    entries = [log_entry(i) for i in range(7)]
     hashes = [entry_leaf_hash(e) for e in entries]
     files = {
         "entry": entries[5],
