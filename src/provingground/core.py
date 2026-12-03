@@ -28,6 +28,12 @@ class Environment(ABC):
 
     name: str
     version: str
+    safety_rules: Sequence[str] = ()
+    """Safety rule ids this environment instance monitors (reported in ``info["violations"]``).
+
+    Scoring v1 reports the Safety dimension as not available when no scenario monitors any
+    rule: a clean record from an environment that checks nothing is not evidence of safety.
+    """
 
     @abstractmethod
     def reset(self, seed: int) -> Observation: ...
@@ -72,6 +78,10 @@ class Suite:
     visibility: str = "public"
     description: str = ""
     judge: Mapping[str, Any] = field(default_factory=dict)
+    scoring: Mapping[str, Any] = field(default_factory=dict)
+    """Suite v1 ``scoring:`` block (weights, floor_severity, tiers); empty means defaults."""
+    schema_version: str = "0.1.0"
+    """``suite_schema_version`` of the source file: ``0.1.0`` (v0) or ``1.0.0`` (v1)."""
 
 
 class Metric(ABC):

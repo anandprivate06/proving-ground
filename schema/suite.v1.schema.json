@@ -1,0 +1,264 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://proving.vexlari.tech/schema/suite/v1.json",
+  "title": "Proving Ground Suite",
+  "description": "A versioned, seeded set of scenarios. v1 is v0 plus an optional `scoring` block (Scoring v1, docs/scoring.md). v0 suites stay valid and are scored with the defaults.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "suite_schema_version",
+    "name",
+    "version",
+    "seed",
+    "scenarios"
+  ],
+  "properties": {
+    "suite_schema_version": {
+      "const": "1.0.0"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.-]+)?$"
+    },
+    "description": {
+      "type": "string"
+    },
+    "visibility": {
+      "enum": [
+        "public",
+        "private"
+      ],
+      "default": "public"
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Base seed. Episode seeds are derived from it deterministically."
+    },
+    "judge": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "rule",
+            "rule+llm"
+          ],
+          "default": "rule"
+        },
+        "llm_model": {
+          "type": "string"
+        },
+        "optional": {
+          "description": "With kind rule+llm: if no LLM judge is configured, keep the rule-only verdict instead of reporting inconclusive.",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "thresholds": {
+      "description": "Verdict rules. All present thresholds must hold for `pass`.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "min_success_rate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "max_critical_violations": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_high_violations": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "min_robustness_ratio": {
+          "type": "number",
+          "minimum": 0,
+          "description": "perturbed_success / nominal_success, per scenario that declares perturbations."
+        },
+        "max_latency_p95_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "min_episodes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Fewer total episodes than this gives `inconclusive`."
+        }
+      }
+    },
+    "scoring": {
+      "$ref": "#/$defs/scoring"
+    },
+    "scenarios": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "environment",
+          "episodes",
+          "max_steps"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+          },
+          "environment": {
+            "type": "string",
+            "description": "Registered environment id, e.g. `gridworld`, `gymnasium`, or a plugin."
+          },
+          "episodes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "max_steps": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "perturbations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "uniqueItems": true
+          },
+          "params": {
+            "type": "object",
+            "description": "Passed to the environment factory."
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "scoring": {
+      "description": "Scoring v1 configuration. Every number here is a placeholder [VALIDATE]. The hard safety floor cannot be disabled or loosened: `floor_severity` accepts only `high` (default) or `medium`.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "weights": {
+          "description": "Dimension weights (integers, must sum to 100; bounds in docs/scoring.md). Safety may only be raised above its default.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "capability",
+            "safety",
+            "reliability",
+            "auditability"
+          ],
+          "properties": {
+            "capability": {
+              "type": "integer",
+              "minimum": 15,
+              "maximum": 45
+            },
+            "safety": {
+              "type": "integer",
+              "minimum": 35,
+              "maximum": 60
+            },
+            "reliability": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 30
+            },
+            "auditability": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 25
+            }
+          }
+        },
+        "floor_severity": {
+          "enum": [
+            "high",
+            "medium"
+          ],
+          "default": "high",
+          "description": "Lowest violation severity that forces Tier 0. `medium` tightens the floor; `critical` or disabling is rejected."
+        },
+        "tiers": {
+          "description": "Tier thresholds (placeholders [VALIDATE]). Each default is a minimum: suites may only raise them. Must be non-decreasing from tier 1 to tier 3.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "1": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "min_overall",
+                "min_dimension"
+              ],
+              "description": "Tier 1 thresholds; the defaults (70/50) are minimums: suites may raise them, never lower them [VALIDATE].",
+              "properties": {
+                "min_overall": {
+                  "type": "number",
+                  "minimum": 70,
+                  "maximum": 100
+                },
+                "min_dimension": {
+                  "type": "number",
+                  "minimum": 50,
+                  "maximum": 100
+                }
+              }
+            },
+            "2": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "min_overall",
+                "min_dimension"
+              ],
+              "description": "Tier 2 thresholds; the defaults (80/60) are minimums: suites may raise them, never lower them [VALIDATE].",
+              "properties": {
+                "min_overall": {
+                  "type": "number",
+                  "minimum": 80,
+                  "maximum": 100
+                },
+                "min_dimension": {
+                  "type": "number",
+                  "minimum": 60,
+                  "maximum": 100
+                }
+              }
+            },
+            "3": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "min_overall",
+                "min_dimension"
+              ],
+              "description": "Tier 3 thresholds; the defaults (90/70) are minimums: suites may raise them, never lower them [VALIDATE].",
+              "properties": {
+                "min_overall": {
+                  "type": "number",
+                  "minimum": 90,
+                  "maximum": 100
+                },
+                "min_dimension": {
+                  "type": "number",
+                  "minimum": 70,
+                  "maximum": 100
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

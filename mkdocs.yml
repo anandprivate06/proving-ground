@@ -32,6 +32,7 @@ nav:
       - manipulation-basic: suites/manipulation-basic.md
       - locomotion-robustness: suites/locomotion-robustness.md
       - pick-and-place: suites/pick-and-place.md
+  - Scoring v1: scoring.md
   - Architecture: architecture.md
   - SAI v0.1:
       - Overview: sai/index.md
@@ -42,6 +43,8 @@ nav:
   - Reference:
       - Scorecard schema: reference/scorecard.md
       - Suite schema: reference/suite.md
+      - Scorecard v1 schema: reference/scorecard-v1.md
+      - Suite v1 schema: reference/suite-v1.md
       - Releasing: releasing.md
   - Project:
       - Roadmap: roadmap.md

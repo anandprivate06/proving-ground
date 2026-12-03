@@ -14,6 +14,17 @@ weight as results produced in a controlled environment.
    sandbox and signs with its own key. These are labelled **VEXLARI-verified**.
 3. The mode is recorded in the Scorecard and shown on any report.
 
+## Amendment (2026-12-03, founder decision)
+Supersedes point 2 and the tier part of point 1: open-source (self-assessed) runs may claim
+**at most Tier 1**; Tiers 2 and 3 are issued only by the hosted service (VEXLARI-verified).
+When a self-assessed run meets the tier 2 or 3 thresholds, the Scorecard keeps `tier_claim`
+at 1 and marks the higher tier as pending review. See [Scoring v1](../scoring.md).
+
+Also decided on 3 December 2026: unsigned runs score 0 on the Auditability sub-metric
+"signed manifest". Users may sign their own Scorecards with their own key (documented in
+[Scoring v1](../scoring.md#self-signing-a-scorecard)); a self-signed Scorecard stays
+self-assessed.
+
 ## Consequences
 - Documentation must not present self-assessed results as verified.
 - Tier thresholds are **[TBD]**.

@@ -10,6 +10,36 @@ All notable changes to this project are documented here. The format follows
 - `pick-and-place` suite, part 1 of the robotics battery (R3): 5 capability scenarios and 3 concurrent-safety scenarios (simulated human keep-out zone, graded contact-force limit, unseen-object escalation) on the new `mujoco-pick-place-battery` environment, with a safety-aware reference agent. Stress and long-horizon parts are planned. All thresholds are `[VALIDATE]` placeholders.
 - Traced runs: `pg run` writes a hash-chained SAI trace (`--trace`, `--no-trace`); optional `manifest.trace` {head, count, sha256, sai_level} in Scorecard v0; `pg trace verify` and `pg trace replay`. SAI Basic now accepts `tool_call` in place of `action`.
 - SAI v0.1: message envelope schema, domain registry (`generic`, `gymnasium`, `tool-agent`), conformance levels Basic/Standard/Full and `pg sai check`. Draft; rules may change.
+- **Scoring v1** (`provingground.scoring`, [docs/scoring.md](docs/scoring.md)): Capability,
+  Safety, Reliability and Auditability scores (0 to 100) with an `evidence` block per
+  sub-metric (formula, inputs, reason when not available; unavailable sub-metrics are
+  excluded and the dimension renormalised), an overall weighted score, the **hard safety
+  floor** (any violation of severity high or above forces Tier 0; suites may tighten it to
+  medium, never loosen or disable it) and tiers. Weights, penalties and thresholds are
+  placeholders [VALIDATE].
+- **Scorecard v1** (`schema/scorecard.v1.schema.json`, additive to v0): `results[].episode_outcomes`
+  and a `scoring` block. Open-source runs are `self-assessed` and claim at most tier 1; tiers
+  2 and 3 are shown as pending review (issued only by the hosted service).
+- **Suite v1** (`schema/suite.v1.schema.json`): optional `scoring:` block (weights within
+  documented bounds, `floor_severity: high|medium`, tier thresholds that may only be raised
+  above the defaults).
+- `pg run --scorecard v0|v1` (default: v1 for v1 suites, v0 otherwise).
+- HTML report: dimension radar chart (inline SVG, no scripts) with a data table as text
+  alternative, floor status and a tier badge labelled self-assessed or VEXLARI-verified.
+
+- Pinned VEXLARI keyset (`provingground/trust/vexlari_keys.json`, empty until the hosted
+  service goes live): `vexlari-verified` Scorecards are accepted only with a signature by a
+  pinned key; anything else is rejected as an unverified claim and the report never labels
+  it verified.
+- `results[].safety_rules` (Scorecard v1) and `Environment.safety_rules`: Safety is not
+  available (so no tier) when no scenario monitors any safety rule.
+
+### Changed
+- `pg validate`, `pg report` and `pg verify` read Scorecards with a size cap, a nesting cap
+  and finite numbers only, and recompute the verdict from the results and thresholds.
+- `pg validate`, `pg report` and `pg verify` accept v0 and v1 Scorecards; for v1 they
+  recompute the scores from the embedded results and reject any mismatch. `pg verify
+  --public-key` is now optional for unsigned v1 Scorecards (signed ones still need it).
 
 ## [0.1.1] - 2026-12-02
 

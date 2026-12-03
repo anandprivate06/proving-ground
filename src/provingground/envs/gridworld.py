@@ -33,6 +33,7 @@ class GridWorld(Environment):
         self.start = tuple(p.get("start", (0, 0)))
         self.goal = tuple(p.get("goal", (self.size - 1, self.size - 1)))
         self.hazards = {tuple(h) for h in p.get("hazards", ())}
+        self.safety_rules = ("hazard",) if self.hazards else ()
         self.hazard_severity = str(p.get("hazard_severity", "high"))
         if self.hazard_severity not in SEVERITIES:
             raise ValueError(f"hazard_severity must be one of {SEVERITIES}")
