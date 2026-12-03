@@ -40,7 +40,13 @@ from datetime import datetime
 from typing import Any
 
 from provingground.jcs import canonicalize
-from provingground.trust import ALGS, Keyset, TrustError, verify_pinned_document
+from provingground.trust import (
+    ALGS,
+    PURPOSE_STH,
+    Keyset,
+    TrustError,
+    verify_pinned_document,
+)
 from provingground.trust._codec import parse_datetime_stamp, parse_hex32
 
 STH_FORMAT = "vexlari-sth/1"
@@ -329,7 +335,9 @@ def verify_sth(
         if (log, origin) != (LOG_NAME, LOG_ORIGIN):
             raise LogError(f"a VEXLARI STH must be for log {LOG_NAME!r} with origin {LOG_ORIGIN!r}")
         try:
-            key_id = verify_pinned_document(doc, keyset, what="a signed tree head")
+            key_id = verify_pinned_document(
+                doc, keyset, what="a signed tree head", purpose=PURPOSE_STH
+            )
         except TrustError as exc:
             raise LogError(str(exc)) from None
         source = "pinned"

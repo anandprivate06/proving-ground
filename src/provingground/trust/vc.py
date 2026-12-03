@@ -32,7 +32,14 @@ import jsonschema
 
 from provingground.jcs import canonicalize
 from provingground.schemas import load_json_schema
-from provingground.trust import ALGS, Keyset, PinnedKey, pinned_keys
+from provingground.trust import (
+    ALGS,
+    PURPOSE_CREDENTIAL,
+    Keyset,
+    PinnedKey,
+    pinned_key,
+    pinned_keys,
+)
 from provingground.trust._codec import parse_datetime_stamp, strict_json, utcnow
 
 ISSUER_DID = "did:web:proving.vexlari.tech"
@@ -171,7 +178,7 @@ def _pinned_key(kid: object, keyset: Keyset) -> IssuerKey:
     if not isinstance(kid, str) or not kid.startswith(ISSUER_DID + "#"):
         raise CredentialError(f"JWS kid must be a DID URL of {ISSUER_DID} (…#<key_id>)")
     key_id = kid[len(ISSUER_DID) + 1 :]
-    pinned: PinnedKey | None = keyset.get(key_id)
+    pinned: PinnedKey | None = pinned_key(keyset, key_id, PURPOSE_CREDENTIAL)
     if pinned is None:
         raise CredentialError(
             f"kid {kid!r} is not a pinned VEXLARI key ({len(keyset)} pinned in this release)"

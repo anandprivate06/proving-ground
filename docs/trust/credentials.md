@@ -7,8 +7,8 @@ tier". It references the Scorecard by hash; it never embeds results, traces or p
 - Schema: [`schema/vc/scorecard-credential.v1.schema.json`](../reference/scorecard-credential-v1.md)
 - Issuer: `did:web:proving.vexlari.tech`
 - Envelope: compact JWS, media type `application/vc+jwt`
-- Keys: the pinned VEXLARI keyset (ES256 or PS256), the same keys that sign
-  `vexlari-verified` Scorecards
+- Keys: pinned VEXLARI keys (ES256 or PS256) whose `purposes` include `credential`
+  ([keyset format](../scoring.md#pinned-keyset)); a log (`sth`) key is never accepted
 - Code: `provingground.trust.vc`
 
 ## Why VC-JOSE (`vc+jwt`)
@@ -82,7 +82,8 @@ credentials are issued publicly; adding it to `@context` is an additive change.
 ## Verification steps (`pg cred verify`)
 1. Decode the compact JWS strictly (size cap, canonical base64url, no duplicate JSON members,
    nesting cap, finite numbers).
-2. Resolve the key: by default the pinned keyset (`kid` fragment = `key_id`), **no network**.
+2. Resolve the key: by default the pinned keyset (`kid` fragment = `key_id`, and the key's
+   `purposes` must include `credential`; otherwise it is treated as unknown), **no network**.
    With `--resolve-did`, fetch `https://proving.vexlari.tech/.well-known/did.json` (the
    did:web rule: domain + `/.well-known/did.json`), at most 64 KiB, 5 s, no redirects; the
    verification method must be a `JsonWebKey` with `publicKeyJwk`, controlled by the issuer

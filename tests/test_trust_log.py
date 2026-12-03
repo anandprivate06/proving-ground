@@ -59,7 +59,7 @@ ROOTS = [
     "5dc9da79a70659a9ad559cb701ded9a2ab9d823aad2f4960cfe370eff4604328",
 ]
 ES = es_signer()
-KEYS = {ES.key_id: ES.pinned}
+KEYS = {ES.key_id: ES.pinned_for("sth")}
 
 
 def _b(value: str | None) -> bytes:

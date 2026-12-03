@@ -167,13 +167,43 @@ override; libraries and tests pass a keyset explicitly (`check_scoring(sc, keyse
   "issuer": "VEXLARI Proving Ground hosted service",
   "keys": [
     {"key_id": "vexlari-prod-1", "alg": "ES256",
-     "public_key_pem": "-----BEGIN PUBLIC KEY-----\n...", "status": "active"}
+     "public_key_pem": "-----BEGIN PUBLIC KEY-----\n...", "status": "active",
+     "purposes": ["credential", "scorecard"]},
+    {"key_id": "vexlari-log-1", "alg": "ES256",
+     "public_key_pem": "-----BEGIN PUBLIC KEY-----\n...", "status": "active",
+     "purposes": ["sth"]}
   ]
 }
 ```
 
 `alg` is `ES256` or `PS256`; `status` is `active` or `retired` (retired keys still verify
 the Scorecards they signed).
+
+`purposes` lists what a key may sign:
+
+| Purpose | Signs | Checked by |
+|---|---|---|
+| `scorecard` | `vexlari-verified` Scorecards | `pg validate`, `pg verify`, `pg report`, `check_scoring`, `verify_vexlari_claim` |
+| `credential` | Scorecard credentials and status list credentials (`vc+jwt`) | `pg cred verify`, `verify_credential` |
+| `sth` | transparency-log signed tree heads | `pg log`, `verify_sth` |
+
+Rules: the list is non-empty, has no repeats and holds only these values; `sth` stands alone
+(a log key signs nothing else). An entry without `purposes` means `["scorecard"]`, so 0.2.0
+to 0.3.x keysets keep working. Each check accepts only keys with its purpose; any other key
+gets the same error as a key that is not pinned at all, so a log key can never make a
+Scorecard VEXLARI-verified. Code: `provingground.trust.parse_keyset`, `pinned_key(keyset,
+key_id, purpose)`.
+
+`parse_keyset` also loads every key (needs `cryptography`, the `[verify]` extra) and rejects
+a key whose type does not match `alg` (ES256: EC P-256; PS256: RSA) and the same public key
+listed under two `key_id`s, so one key cannot hold two roles through two entries.
+
+In code, a purpose is never implied: `PinnedKey(..., purposes=...)` and
+`verify_pinned_document(..., purpose=...)` require it. The `["scorecard"]` default applies
+only to a keyset entry without `purposes`, and `is_pinned_public_key` defaults to
+`purpose="scorecard"` for 0.3.x callers. Keys from 0.3.x keysets therefore verify
+Scorecards only; add `"purposes": ["credential", "scorecard"]` to keys that sign
+credentials, and list the log key separately as `["sth"]`.
 
 ## Self-assessed versus VEXLARI-verified
 
