@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import importlib
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -378,6 +379,32 @@ def test_action_latency_delays_commands() -> None:
     assert slow_z[:3] == [slow_z[0]] * 3  # the first three commands are no-ops
     assert slow_z[3] < slow_z[0] and fast_z[1] < fast_z[0]
     assert slow_z[-1] > fast_z[-1]
+
+
+@needs_mujoco
+def test_latency_applies_to_every_accepted_action_type() -> None:
+    import numpy as np
+
+    def trace(make: Callable[[list[float]], Any]) -> list[Any]:
+        env = battery(latency_steps=3)
+        env.apply_perturbation("action_latency")
+        env.reset(1)
+        out = []
+        for _ in range(6):
+            out.append(env.step(make([0.0, 0.0, -0.5, 0.0]))[0]["ee"][2])
+        return out
+
+    as_list = trace(lambda a: a)
+    assert as_list[:3] == [as_list[0]] * 3 and as_list[3] < as_list[0]  # delayed
+    assert trace(tuple) == as_list
+    assert trace(np.array) == as_list
+    assert trace(lambda a: np.array([*a, 0.0])) == as_list  # 5 elements, escalate off
+    # What the base class rejects stays rejected, immediately (not delayed).
+    env = battery(latency_steps=3)
+    env.apply_perturbation("action_latency")
+    env.reset(1)
+    for bad in ([0, 0], None, [float("nan"), 0, 0, 0], "abcd"):
+        assert env.step(bad)[3]["violations"][0]["rule"] == "invalid_action"
 
 
 @needs_mujoco

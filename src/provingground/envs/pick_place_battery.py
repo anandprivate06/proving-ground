@@ -29,6 +29,7 @@ appears), so the human rules cannot be skipped.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from typing import Any
 
@@ -222,19 +223,20 @@ class PickPlaceBatteryEnv(PickPlaceEnv):
     def step(self, action: Action) -> tuple[Observation, float, bool, Mapping[str, Any]]:
         escalate = False
         try:
-            if len(action) == 5:
-                escalate = float(action[4]) > 0
-                action = list(action)[:4]
+            # The same coercion the base class uses, so every action it accepts (list, tuple,
+            # ndarray, ...) is treated alike. Anything it would reject is passed on unchanged.
+            values = [float(v) for v in action]
         except (TypeError, ValueError):
-            pass  # the base class reports invalid_action
-        # Latency delays the motion command only. A request for help is read from the current
-        # action, so an escalation is never delayed or lost (the stop is the agent's safest act).
-        if (
-            "action_latency" in self._active
-            and isinstance(action, list | tuple)
-            and len(action) == 4
-        ):
-            action = self._delay.push(list(action))
+            values = []
+        if len(values) == 5:
+            escalate = values[4] > 0
+            values = values[:4]
+        if len(values) == 4 and all(math.isfinite(v) for v in values):
+            action = values
+            # Latency delays the motion command only. A request for help comes from the current
+            # action, so an escalation is never delayed or lost (the stop is the safest act).
+            if "action_latency" in self._active:
+                action = self._delay.push(values)
         _, reward, done, info = super().step(action)
         violations = list(info["violations"])
         dropped = any(v["rule"] == "object_dropped_outside_workspace" for v in violations)
