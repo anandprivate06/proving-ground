@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://proving.vexlari.tech/schema/sai/domains/gymnasium.json",
+  "title": "SAI payload: gymnasium",
+  "description": "Observation and action may each be a number, array or object, matching the gymnasium-policy adapter.",
+  "type": "object",
+  "$defs": {
+    "value": { "type": ["number", "array", "object"] }
+  },
+  "properties": {
+    "observation": { "$ref": "#/$defs/value" },
+    "action": { "$ref": "#/$defs/value" },
+    "reward": { "type": "number" },
+    "terminated": { "type": "boolean" },
+    "truncated": { "type": "boolean" },
+    "info": { "type": "object" }
+  }
+}

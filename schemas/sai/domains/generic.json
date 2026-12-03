@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://proving.vexlari.tech/schema/sai/domains/generic.json",
+  "title": "SAI payload: generic",
+  "description": "Any JSON object.",
+  "type": "object"
+}

@@ -164,6 +164,34 @@ def cmd_verify(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_sai_check(args: argparse.Namespace) -> int:
+    from provingground.sai import check_file
+
+    try:
+        with open(args.path, "rb") as fh:
+            report = check_file(fh)
+    except OSError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    shown = report.errors_up_to(args.level) if args.level else report.errors
+    ok = report.passes(args.level)
+    if args.json:
+        out = report.to_dict()
+        out["requested_level"] = args.level
+        out["passed"] = ok
+        out["errors"] = [e.to_dict() for e in shown]
+        print(json.dumps(out, indent=2))
+    else:
+        print(f"{args.path}: {report.messages} messages, {report.traces} traces")
+        print(f"conformance: {report.level or 'none (not valid Basic)'}")
+        for e in shown:
+            where = f"line {e.line}" if e.line else "stream"
+            print(f"  [{e.level}] {where}: {e.code}: {e.message}")
+        if args.level:
+            print(f"requested {args.level}: {'PASS' if ok else 'FAIL'}")
+    return 0 if ok else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="pg", description="VEXLARI Proving Ground")
     p.add_argument("--version", action="version", version=f"pg {__version__}")
@@ -216,6 +244,18 @@ def build_parser() -> argparse.ArgumentParser:
     ver.add_argument("path", type=Path)
     ver.add_argument("--public-key", required=True, type=Path, help="PEM public key")
     ver.set_defaults(func=cmd_verify)
+
+    sai = sub.add_parser("sai", help="Standard Agent Interface (SAI) commands")
+    sai_sub = sai.add_subparsers(dest="sai_cmd", required=True)
+    chk = sai_sub.add_parser("check", help="check a JSON Lines message stream for SAI conformance")
+    chk.add_argument("path", type=Path)
+    chk.add_argument(
+        "--level",
+        choices=["basic", "standard", "full"],
+        help="required level (default: report the highest achieved; exit 0 if at least basic)",
+    )
+    chk.add_argument("--json", action="store_true", help="machine-readable output")
+    chk.set_defaults(func=cmd_sai_check)
     return p
 
 
