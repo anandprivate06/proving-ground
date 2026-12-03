@@ -154,5 +154,13 @@ def test_domain_packs_match_runtime(pack: str) -> None:
     domain = importlib.import_module(f"provingground.domainpacks.{pack}").domain
     reg = Registry()
     reg.add_domain(domain)
-    for name in domain.envs:
-        assert frozenset(reg.make_env(name, {}).safety_rules) == reg.declared_safety_rules(name, {})
+    scenarios = [
+        (sc.environment, dict(sc.params))
+        for raw in domain.suites.values()
+        for sc in load_suite_bytes(raw).suite.scenarios
+    ]
+    assert scenarios and any(params for _, params in scenarios)
+    scenarios += [(name, {}) for name in domain.envs]
+    for name, params in scenarios:
+        declared = reg.declared_safety_rules(name, params)
+        assert frozenset(reg.make_env(name, params).safety_rules) == declared
