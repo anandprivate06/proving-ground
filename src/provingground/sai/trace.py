@@ -21,6 +21,7 @@ import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from json.encoder import encode_basestring
 from typing import Any, BinaryIO
 
 from provingground._json import check_depth
@@ -123,8 +124,32 @@ def safety_block(violations: Iterable[Any]) -> dict[str, Any] | None:
     return {"violations": out} if out else None
 
 
-def _size(msg: Mapping[str, Any]) -> int:
-    return len(canonicalize({**msg, "hash": "0" * 64})) + 1
+_HASH_FIELD = len(b',"hash":"' + b"0" * 64 + b'"')
+
+
+def _encode_members(msg: Mapping[str, Any]) -> dict[str, bytes]:
+    """Canonical bytes of ``"key":value`` for each top-level member (the payload dominates)."""
+    return {k: _member(k, v) for k, v in msg.items()}
+
+
+def _member(key: str, value: Any) -> bytes:
+    if type(value) is str:  # cheap path for the envelope's string members
+        text = encode_basestring(value)
+    elif value is None:
+        text = "null"
+    else:
+        text = canonicalize(value).decode()
+    return f"{encode_basestring(key)}:{text}".encode()
+
+
+def _join(members: Mapping[str, bytes]) -> bytes:
+    # Top-level keys are all ASCII, so sorting by code point is the JCS (UTF-16) order.
+    return b"{" + b",".join(members[k] for k in sorted(members)) + b"}"
+
+
+def _size(body: bytes) -> int:
+    """Bytes of the message line once its 64-hex ``hash`` member and newline are added."""
+    return len(body) + _HASH_FIELD + 1
 
 
 def _now() -> datetime:
@@ -145,6 +170,7 @@ class TraceRecorder:
     _bytes: int = 0
     _last_ts: datetime | None = None
     _calls: int = 0
+    _lines: list[bytes] = field(default_factory=list, repr=False)
 
     @property
     def head(self) -> str:
@@ -193,27 +219,36 @@ class TraceRecorder:
             fm = finite_metrics(metrics or {})
             if fm:
                 msg["metrics"] = fm
-            size = _size(msg)
+            members = _encode_members(msg)
+            body = _join(members)
+            size = _size(body)
             if size > MAX_LINE_BYTES:
                 msg["payload"] = {"truncated": True, "original_bytes": size}
-                size = _size(msg)
+                members = _encode_members(msg)
+                body = _join(members)
+                size = _size(body)
         except ENCODE_ERRORS as exc:  # recording must never crash the run
             msg = {k: v for k, v in msg.items() if k not in ("safety", "metrics")}
             msg["payload"] = {"unencodable": True, "reason": type(exc).__name__}
-            size = _size(msg)
+            members = _encode_members(msg)
+            body = _join(members)
+            size = _size(body)
         if len(self.messages) >= MAX_MESSAGES or self._bytes + size > MAX_FILE_BYTES:
             self.truncated = True
             return
-        msg["hash"] = message_hash(msg)
+        digest = hashlib.sha256(body).hexdigest()
+        msg["hash"] = digest
+        members["hash"] = b'"hash":"' + digest.encode() + b'"'
         self._bytes += size
         self.messages.append(msg)
+        self._lines.append(_join(members) + b"\n")
 
     def next_call_id(self) -> str:
         self._calls += 1
         return f"call-{self._calls}"
 
     def to_bytes(self) -> bytes:
-        return b"".join(canonicalize(m) + b"\n" for m in self.messages)
+        return b"".join(self._lines)
 
     def summary(self) -> dict[str, Any]:
         """The manifest ``trace`` object."""

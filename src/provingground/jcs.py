@@ -14,8 +14,8 @@ Rules implemented (RFC 8785 section 3.2):
 
 from __future__ import annotations
 
-import json
 import math
+from json.encoder import encode_basestring
 from typing import Any
 
 __all__ = ["canonicalize", "format_number"]
@@ -34,6 +34,11 @@ def format_number(value: float | int) -> str:
         raise ValueError("NaN and Infinity are not valid JSON numbers")
     if value == 0:
         return "0"  # also normalises -0
+    plain = repr(value)
+    if "e" not in plain:
+        # repr() and ECMAScript agree on plain decimals (which cover 1e-4 <= |x| < 1e16);
+        # only the trailing ".0" of whole numbers differs.
+        return plain[:-2] if plain.endswith(".0") else plain
     sign = "-" if value < 0 else ""
     mantissa, _, exp_text = repr(abs(value)).partition("e")
     exp = int(exp_text) if exp_text else 0
@@ -67,7 +72,7 @@ def _encode(value: Any, parts: list[str]) -> None:
     elif isinstance(value, int | float):
         parts.append(format_number(value))
     elif isinstance(value, str):
-        parts.append(json.dumps(value, ensure_ascii=False))
+        parts.append(encode_basestring(value))
     elif isinstance(value, list | tuple):
         parts.append("[")
         for i, item in enumerate(value):
@@ -79,11 +84,13 @@ def _encode(value: Any, parts: list[str]) -> None:
         parts.append("{")
         if not all(isinstance(k, str) for k in value):
             raise TypeError("JSON object keys must be strings")
-        keys = sorted(value, key=lambda k: k.encode("utf-16-be"))
+        keys = sorted(value)
+        if not all(k.isascii() for k in keys):  # code-point order differs from UTF-16 order
+            keys = sorted(value, key=lambda k: k.encode("utf-16-be"))
         for i, key in enumerate(keys):
             if i:
                 parts.append(",")
-            parts.append(json.dumps(key, ensure_ascii=False))
+            parts.append(encode_basestring(key))
             parts.append(":")
             _encode(value[key], parts)
         parts.append("}")
