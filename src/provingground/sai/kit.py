@@ -13,7 +13,6 @@ import hashlib
 import math
 import os
 import signal
-# subprocess runs a vendor command on purpose (the conformance kit's --exec); hardened in run_command.
 import subprocess  # nosec B404
 import tempfile
 import time
