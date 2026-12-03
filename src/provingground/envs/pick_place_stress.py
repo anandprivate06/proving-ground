@@ -43,7 +43,8 @@ def rotation_for(seed: int, pool: Sequence[str] = ROTATION_POOL, size: int = 2) 
     """
     if not 1 <= size <= len(set(pool)):
         raise ValueError("rotation_size must be between 1 and the pool size")
-    rng = random.Random(f"pg-rotation:{seed}")
+    # Seeded PRNG on purpose: the rotation must be reproducible from the seed (not security).
+    rng = random.Random(f"pg-rotation:{seed}")  # nosec B311
     return tuple(sorted(rng.sample(sorted(set(pool)), size)))
 
 
@@ -94,13 +95,13 @@ class Degrader:
 
     def __init__(self, config: StressConfig) -> None:
         self.config = config
-        self._rng = random.Random(0)
+        self._rng = random.Random(0)  # nosec B311 - reproducible simulation noise, not security
         self._episodes = 0
         self.active: frozenset[str] = frozenset()
 
     def start_episode(self, seed: int, active: Collection[str]) -> None:
         """Call once per reset. ``self._episodes`` counts resets (the drift clock)."""
-        self._rng = random.Random(f"pg-noise:{seed}")
+        self._rng = random.Random(f"pg-noise:{seed}")  # nosec B311 - seeded, reproducible noise
         self.active = frozenset(active)
         self._episodes += 1
 
