@@ -72,6 +72,10 @@ class Suite:
     visibility: str = "public"
     description: str = ""
     judge: Mapping[str, Any] = field(default_factory=dict)
+    scoring: Mapping[str, Any] = field(default_factory=dict)
+    """Suite v1 ``scoring:`` block (weights, floor_severity, tiers); empty means defaults."""
+    schema_version: str = "0.1.0"
+    """``suite_schema_version`` of the source file: ``0.1.0`` (v0) or ``1.0.0`` (v1)."""
 
 
 class Metric(ABC):

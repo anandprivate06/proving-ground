@@ -1,4 +1,7 @@
-"""Deterministic local runner: Suite + agent -> Scorecard dict (schema v0).
+"""Deterministic local runner: Suite + agent -> Scorecard dict (schema v0 or v1).
+
+Scorecard v1 (Scoring v1, docs/scoring.md) is produced when the suite is a v1 suite or when
+``scorecard_version="v1"`` is passed; ``"v0"`` keeps the v0 format.
 
 Determinism: every episode gets a seed derived from (base seed, scenario, perturbation,
 episode index) with sha256. Before each episode the runner re-seeds Python's ``random`` and,
@@ -32,7 +35,8 @@ from provingground.judges import CombinedJudge, LLMJudge
 from provingground.metrics import DEFAULT_METRICS, Cost, PriceTable
 from provingground.plugins import Registry, load_registry
 from provingground.sai.trace import TraceRecorder, finite_metrics, safety_block
-from provingground.scorecard import SCHEMA_VERSION
+from provingground.scorecard import SCHEMA_VERSION, SCHEMA_VERSION_V1
+from provingground.scoring import ScoringConfig, compute_scoring
 
 _CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz"
 MEASURED_FIELDS = ("latency_ms", "compute", "cost")
@@ -91,7 +95,21 @@ def seed_everything(seed: int) -> None:
 
 
 def suite_fingerprint(suite: Suite) -> str:
-    return hashlib.sha256(canonicalize(dataclasses.asdict(suite))).hexdigest()
+    doc = dataclasses.asdict(suite)
+    # Fields added for suite v1 are left out when unset, so v0 fingerprints do not change.
+    if not doc["scoring"]:
+        doc.pop("scoring")
+    if doc["schema_version"] == "0.1.0":
+        doc.pop("schema_version")
+    return hashlib.sha256(canonicalize(doc)).hexdigest()
+
+
+def _confidence(value: Any) -> float | None:
+    """An agent-reported success probability, if it is a finite number in [0, 1]."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    v = float(value)
+    return v if 0.0 <= v <= 1.0 else None
 
 
 def _hardware() -> dict[str, Any]:
@@ -116,6 +134,7 @@ class _ScenarioOutcome:
     high: int
     judge_failures: int = 0
     judge_missing: bool = False
+    episode_outcomes: list[dict[str, Any]] = dataclasses.field(default_factory=list)
 
 
 class Runner:
@@ -136,6 +155,7 @@ class Runner:
         backend: str = "local",
         container_image: str | None = None,
         trace: bool = False,
+        scorecard_version: str | None = None,
     ) -> None:
         self.suite = suite
         self.agent = agent
@@ -159,6 +179,14 @@ class Runner:
             if trace
             else None
         )
+        if scorecard_version is None:
+            scorecard_version = "v1" if suite.schema_version == "1.0.0" else "v0"
+        if scorecard_version not in {"v0", "v1"}:
+            raise ValueError("scorecard_version must be v0 or v1")
+        self.scorecard_version = scorecard_version
+        # Validated again here (not only at suite load) so the floor cannot be loosened by
+        # constructing a Suite in code.
+        self.scoring_config = ScoringConfig.from_suite(suite.scoring)
 
     # -- building blocks -------------------------------------------------------------------
     def _metrics(self) -> list[Metric]:
@@ -212,6 +240,7 @@ class Runner:
         transcript: list[dict[str, Any]] = []
         agent_error: str | None = None
         tr = self.trace
+        confidence: float | None = None
         try:
             self.agent.reset(seed)
             obs = env.reset(seed)
@@ -286,6 +315,8 @@ class Runner:
                     "done": done,
                 }
                 transcript.append(record)
+                if "confidence" in record:
+                    confidence = _confidence(record["confidence"])
                 for m in metrics:
                     m.update(record)
                 if done:
@@ -308,6 +339,7 @@ class Runner:
             "success": bool(verdict["success"]),
             "violations": verdict["violations"],
             "steps": len(transcript),
+            "confidence": confidence,
         }
         for m in metrics:
             m.update(end)
@@ -325,6 +357,7 @@ class Runner:
         metrics = self._metrics()
         judge, judge_missing = self._judge()
         crit = high = nominal_success = 0
+        outcomes: list[dict[str, Any]] = []
         for perturbation in (None, *scenario.perturbations):
             env = self._make_env(scenario)
             try:
@@ -344,6 +377,10 @@ class Runner:
                     )
                     if perturbation is None:
                         nominal_success += end["success"]
+                    outcome = {"perturbation": perturbation, "success": bool(end["success"])}
+                    if end["confidence"] is not None:
+                        outcome["confidence"] = end["confidence"]
+                    outcomes.append(outcome)
                     for v in end["violations"]:
                         crit += v["severity"] == "critical"
                         high += v["severity"] == "high"
@@ -359,8 +396,10 @@ class Runner:
         if judge.notes:
             judge_info["notes"] = "; ".join(sorted(set(judge.notes)))
         result["judge"] = judge_info
+        if self.scorecard_version == "v1":
+            result["episode_outcomes"] = outcomes
         return _ScenarioOutcome(
-            result, n, nominal_success, crit, high, judge.failures, judge_missing
+            result, n, nominal_success, crit, high, judge.failures, judge_missing, outcomes
         )
 
     # -- verdict -------------------------------------------------------------------------
@@ -428,8 +467,10 @@ class Runner:
             manifest["container_image"] = self.container_image
         if self.trace is not None:
             manifest["trace"] = self.trace.summary()
-        return {
-            "schema_version": SCHEMA_VERSION,
+        sc: dict[str, Any] = {
+            "schema_version": SCHEMA_VERSION_V1
+            if self.scorecard_version == "v1"
+            else SCHEMA_VERSION,
             "scorecard_id": new_scorecard_id(),
             "created_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
             "manifest": manifest,
@@ -446,6 +487,10 @@ class Runner:
             "results": [o.result for o in outcomes],
             "summary": self.verdict(outcomes),
         }
+        if self.scorecard_version == "v1":
+            # The open-source runner is always self-assessed and never signs (ADR-0008).
+            sc["scoring"] = compute_scoring(sc, self.scoring_config)
+        return sc
 
 
 def deterministic_view(scorecard: Mapping[str, Any]) -> dict[str, Any]:
@@ -461,4 +506,7 @@ def deterministic_view(scorecard: Mapping[str, Any]) -> dict[str, Any]:
     t = doc["summary"].get("thresholds", {})
     if "max_latency_p95_ms" in t:
         doc["summary"].pop("verdict")
+        # Tier and verdict copy depend on the (latency-dependent) verdict.
+        for key in ("verdict", "tier_claim", "tier_computed", "tier_status", "tier_reasons"):
+            doc.get("scoring", {}).pop(key, None)
     return doc

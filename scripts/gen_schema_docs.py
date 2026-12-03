@@ -1,4 +1,4 @@
-"""Generate docs/reference/scorecard.md and docs/reference/suite.md from the JSON Schemas.
+"""Generate docs/reference/{scorecard,suite}[-v1].md from the JSON Schemas.
 
 Usage: python scripts/gen_schema_docs.py [--check]
 """
@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {
     "scorecard.v0.schema.json": ("reference/scorecard.md", "Scorecard schema reference"),
     "suite.v0.schema.json": ("reference/suite.md", "Suite schema reference"),
+    "scorecard.v1.schema.json": ("reference/scorecard-v1.md", "Scorecard v1 schema reference"),
+    "suite.v1.schema.json": ("reference/suite-v1.md", "Suite v1 schema reference"),
 }
 
 

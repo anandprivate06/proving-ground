@@ -1,4 +1,5 @@
-"""Suite loading (YAML -> Suite/Scenario) validated against schema/suite.v0.schema.json.
+"""Suite loading (YAML -> Suite/Scenario) validated against schema/suite.v0.schema.json or,
+for ``suite_schema_version: "1.0.0"``, schema/suite.v1.schema.json (v0 plus ``scoring:``).
 
 Suites are untrusted input: files are capped at :data:`MAX_SUITE_BYTES`, YAML anchors and
 aliases are rejected (they allow exponential expansion from a tiny file) and nesting is capped
@@ -19,8 +20,14 @@ import yaml
 
 from provingground.core import Scenario, Suite
 from provingground.schemas import load_json_schema
+from provingground.scoring.config import ScoringConfig, ScoringConfigError
 
 SUITE_SCHEMA_VERSION = "0.1.0"
+SUITE_SCHEMA_VERSION_V1 = "1.0.0"
+SUITE_SCHEMA_FILES = {
+    SUITE_SCHEMA_VERSION: "suite.v0.schema.json",
+    SUITE_SCHEMA_VERSION_V1: "suite.v1.schema.json",
+}
 MAX_SUITE_BYTES = 1_000_000
 MAX_YAML_DEPTH = 32
 
@@ -77,17 +84,29 @@ def safe_load_yaml(raw: bytes | str, *, max_bytes: int = MAX_SUITE_BYTES) -> Any
         loader.dispose()
 
 
-def load_suite_schema() -> dict[str, Any]:
-    return load_json_schema("suite.v0.schema.json")
+def load_suite_schema(version: str = SUITE_SCHEMA_VERSION) -> dict[str, Any]:
+    return load_json_schema(SUITE_SCHEMA_FILES[version])
 
 
 def parse_suite(data: Mapping[str, Any]) -> Suite:
-    """Validate a suite document and convert it to a :class:`Suite`."""
+    """Validate a suite document and convert it to a :class:`Suite`.
+
+    A v1 ``scoring:`` block is checked twice: by the schema, and by :class:`ScoringConfig`
+    (weights sum to 100, thresholds non-decreasing). Both reject any attempt to disable or
+    loosen the hard safety floor.
+    """
+    version = data.get("suite_schema_version")
+    schema = load_suite_schema(version if version in SUITE_SCHEMA_FILES else SUITE_SCHEMA_VERSION)
     try:
-        jsonschema.Draft202012Validator(load_suite_schema()).validate(data)
+        jsonschema.Draft202012Validator(schema).validate(data)
     except jsonschema.ValidationError as exc:
         where = "/".join(str(p) for p in exc.absolute_path) or "<root>"
         raise SuiteError(f"invalid suite at {where}: {exc.message}") from exc
+    scoring = dict(data.get("scoring", {}))
+    try:
+        ScoringConfig.from_suite(scoring)
+    except ScoringConfigError as exc:
+        raise SuiteError(f"invalid suite scoring: {exc}") from exc
     scenarios = tuple(
         Scenario(
             name=s["name"],
@@ -111,6 +130,8 @@ def parse_suite(data: Mapping[str, Any]) -> Suite:
         visibility=data.get("visibility", "public"),
         description=data.get("description", ""),
         judge=dict(data.get("judge", {})),
+        scoring=scoring,
+        schema_version=str(version),
     )
 
 

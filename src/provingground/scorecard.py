@@ -1,4 +1,4 @@
-"""Scorecard schema access and validation."""
+"""Scorecard schema access and validation (v0 and v1, selected by ``schema_version``)."""
 
 from __future__ import annotations
 
@@ -10,14 +10,31 @@ import jsonschema
 from provingground.schemas import load_json_schema
 
 SCHEMA_VERSION = "0.1.0"
+SCHEMA_VERSION_V1 = "1.0.0"
+SCHEMA_FILES = {
+    SCHEMA_VERSION: "scorecard.v0.schema.json",
+    SCHEMA_VERSION_V1: "scorecard.v1.schema.json",
+}
 
 
-def load_schema() -> dict[str, Any]:
-    return load_json_schema("scorecard.v0.schema.json")
+def load_schema(version: str = SCHEMA_VERSION) -> dict[str, Any]:
+    if version not in SCHEMA_FILES:
+        raise ValueError(f"unknown Scorecard schema_version {version!r}")
+    return load_json_schema(SCHEMA_FILES[version])
+
+
+def schema_label(scorecard: Mapping[str, Any]) -> str:
+    return "v1" if scorecard.get("schema_version") == SCHEMA_VERSION_V1 else "v0"
 
 
 def validate(scorecard: Mapping[str, Any]) -> None:
-    """Raise jsonschema.ValidationError if the scorecard does not match schema v0."""
-    jsonschema.Draft202012Validator(
-        load_schema(), format_checker=jsonschema.FormatChecker()
-    ).validate(scorecard)
+    """Raise jsonschema.ValidationError if the scorecard does not match its declared schema.
+
+    The schema is chosen by ``schema_version`` (ADR-0007); anything that is not a known v1
+    version is validated against v0, whose ``const`` then rejects it.
+    """
+    version = scorecard.get("schema_version")
+    schema = load_schema(version if version in SCHEMA_FILES else SCHEMA_VERSION)
+    jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker()).validate(
+        scorecard
+    )

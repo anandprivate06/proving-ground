@@ -61,6 +61,8 @@ packages = ["src/provingground"]
 "schema/scorecard.v0.schema.json" = "provingground/schema/scorecard.v0.schema.json"
 "schema/suite.v0.schema.json" = "provingground/schema/suite.v0.schema.json"
 "schemas/sai" = "provingground/sai/schemas"
+"schema/scorecard.v1.schema.json" = "provingground/schema/scorecard.v1.schema.json"
+"schema/suite.v1.schema.json" = "provingground/schema/suite.v1.schema.json"
 
 [tool.ruff]
 line-length = 100

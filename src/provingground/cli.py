@@ -20,7 +20,8 @@ from provingground.metrics import PriceTable
 from provingground.plugins import PluginError, Registry, load_registry
 from provingground.report import render_html
 from provingground.runner import Runner
-from provingground.scorecard import validate
+from provingground.scorecard import schema_label, validate
+from provingground.scoring import check_scoring
 from provingground.suite import (
     SuiteError,
     builtin_suites,
@@ -105,6 +106,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 extra_metrics=args.metric or (),
                 price_table=prices,
                 llm_judge=llm_judge,
+                scorecard_version=args.scorecard,
             )
         )
     else:
@@ -122,13 +124,14 @@ def cmd_run(args: argparse.Namespace) -> int:
                 price_table=prices,
                 llm_judge=llm_judge,
                 trace=trace_path is not None,
+                scorecard_version=args.scorecard,
             )
             sc = runner.run()
         finally:
             agent.close()
         if runner is not None and runner.trace is not None and trace_path is not None:
             trace_path.write_bytes(runner.trace.to_bytes())
-    validate(sc)
+    _check(sc)
     text = json.dumps(sc, indent=2) + "\n"
     _write(text, args.out)
     if args.html:
@@ -138,22 +141,52 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(
             f"{sc['suite']['name']} {sc['suite']['version']}: verdict={s['verdict']} "
             f"success={s['overall_success_rate']:.3f} critical={s['critical_violations']} "
-            f"-> {args.out}"
+            + _scoring_line(sc)
+            + f" -> {args.out}"
             + (f", {args.html}" if args.html else "")
             + (f", {trace_path}" if trace_path else "")
         )
     return 0
 
 
+def _scoring_line(sc: dict[str, Any]) -> str:
+    s = sc.get("scoring")
+    if not s:
+        return ""
+    overall = "n/a" if s["overall"] is None else f"{s['overall']:.1f}"
+    pending = ", higher tier pending review" if s["tier_status"] == "pending_review" else ""
+    return (
+        f" score={overall} floor={s['floor']['status']} tier={s['tier_claim']} "
+        f"({s['assessment']}{pending})"
+    )
+
+
+def _check(sc: dict[str, Any]) -> str:
+    """Schema-validate a v0 or v1 Scorecard; for v1 also recompute and compare its scores."""
+    validate(sc)
+    label = schema_label(sc)
+    if label == "v1":
+        check_scoring(sc)
+    return label
+
+
+def _load(path: Path) -> dict[str, Any]:
+    doc = json.loads(path.read_text())
+    if not isinstance(doc, dict):
+        raise ValueError("a Scorecard must be a JSON object")
+    return doc
+
+
 def cmd_validate(args: argparse.Namespace) -> int:
-    validate(json.loads(Path(args.path).read_text()))
-    print(f"{args.path}: valid Scorecard v0")
+    label = _check(_load(args.path))
+    extra = " (scores recomputed and match)" if label == "v1" else ""
+    print(f"{args.path}: valid Scorecard {label}{extra}")
     return 0
 
 
 def cmd_report(args: argparse.Namespace) -> int:
-    sc = json.loads(Path(args.path).read_text())
-    validate(sc)
+    sc = _load(args.path)
+    _check(sc)
     Path(args.output).write_text(render_html(sc), encoding="utf-8")
     print(f"wrote {args.output}")
     return 0
@@ -184,10 +217,24 @@ def cmd_plugins(args: argparse.Namespace) -> int:
 def cmd_verify(args: argparse.Namespace) -> int:
     from provingground.verify import verify_scorecard
 
-    sc = json.loads(Path(args.path).read_text())
-    validate(sc)
+    sc = _load(args.path)
+    label = _check(sc)
+    recomputed = " scores recomputed and match;" if label == "v1" else ""
+    if args.public_key is None:
+        if "signature" in sc:
+            print(
+                "error: signed Scorecard: pass --public-key to check the signature", file=sys.stderr
+            )
+            return 1
+        if label == "v0":
+            print(
+                "error: unsigned v0 Scorecard: nothing to verify (see pg validate)", file=sys.stderr
+            )
+            return 1
+        print(f"{args.path}: Scorecard v1;{recomputed} unsigned ({sc['scoring']['assessment']})")
+        return 0
     key_id = verify_scorecard(sc, Path(args.public_key).read_bytes())
-    print(f"{args.path}: signature valid (key_id={key_id})")
+    print(f"{args.path}: Scorecard {label};{recomputed} signature valid (key_id={key_id})")
     return 0
 
 
@@ -360,9 +407,14 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--backend", choices=["local", "docker"], default="local")
     r.add_argument("--docker-image", help="image with provingground installed (docker backend)")
     r.add_argument("--docker-timeout", type=float, default=900.0)
+    r.add_argument(
+        "--scorecard",
+        choices=["v0", "v1"],
+        help="Scorecard format (default: v1 for v1 suites, otherwise v0)",
+    )
     r.set_defaults(func=cmd_run)
 
-    v = sub.add_parser("validate", help="validate a Scorecard JSON file against schema v0")
+    v = sub.add_parser("validate", help="validate a Scorecard (v0 or v1; v1 scores are recomputed)")
     v.add_argument("path", type=Path)
     v.set_defaults(func=cmd_validate)
 
@@ -381,9 +433,14 @@ def build_parser() -> argparse.ArgumentParser:
         "list", help="list registered adapters, envs, metrics, judges, suites"
     ).set_defaults(func=cmd_plugins)
 
-    ver = sub.add_parser("verify", help="verify a signed Scorecard (signing is cloud-only)")
+    ver = sub.add_parser(
+        "verify",
+        help="verify a Scorecard: schema, v1 score recomputation, and the signature if signed",
+    )
     ver.add_argument("path", type=Path)
-    ver.add_argument("--public-key", required=True, type=Path, help="PEM public key")
+    ver.add_argument(
+        "--public-key", type=Path, help="PEM public key (needed for signed Scorecards)"
+    )
     ver.set_defaults(func=cmd_verify)
 
     tr = sub.add_parser("trace", help="hash-chained SAI trace commands")
