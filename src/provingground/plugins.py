@@ -15,6 +15,10 @@ Third-party packages extend Proving Ground through the entry point group
         registry.add_metric("my-metric", MyMetric)       # factory() -> Metric
         registry.add_judge("my-judge", MyJudge)          # factory() -> Judge
         registry.add_suite("my-suite", yaml_bytes)       # raw suite YAML
+
+Whole domains (SAI payload schema, constraint sets, envs, suites) use the separate group
+``provingground.domains``; each entry point resolves to a ``DomainSuite`` or a zero-argument
+callable returning one (see :mod:`provingground.domains` and ``docs/domains.md``).
 """
 
 from __future__ import annotations
@@ -29,6 +33,8 @@ from provingground.adapters.gymnasium_policy import GymnasiumPolicyAgent
 from provingground.adapters.http_agent import HTTPAgent
 from provingground.adapters.llm_tool_agent import LLMToolAgent
 from provingground.core import Environment, Judge, Metric
+from provingground.domains import ENTRY_POINT_GROUP as DOMAIN_ENTRY_POINT_GROUP
+from provingground.domains import DomainSuite, bind_env
 from provingground.envs import gym as gym_envs
 from provingground.envs.gridworld import GridWorld
 from provingground.envs.locomotion import LocomotionEnv
@@ -36,6 +42,8 @@ from provingground.envs.manipulation import PickPlaceEnv
 from provingground.envs.pick_place_battery import PickPlaceBatteryEnv
 from provingground.envs.tool_sandbox import ToolSandbox
 from provingground.judges import RuleJudge
+from provingground.sai import schemas as sai_schemas
+from provingground.suite import SuiteError, load_suite_bytes
 
 ENTRY_POINT_GROUP = "provingground.plugins"
 
@@ -56,6 +64,7 @@ class Registry:
     metrics: dict[str, MetricFactory] = field(default_factory=dict)
     judges: dict[str, JudgeFactory] = field(default_factory=dict)
     suites: dict[str, bytes] = field(default_factory=dict)
+    domains: dict[str, DomainSuite] = field(default_factory=dict)
     origins: dict[str, str] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
     _current: str = "builtin"
@@ -82,6 +91,59 @@ class Registry:
 
     def add_suite(self, name: str, raw_yaml: bytes) -> None:
         self._add("suite", self.suites, name, raw_yaml)
+
+    def add_domain(self, domain: DomainSuite) -> None:
+        """Register a whole domain. All-or-nothing: on any conflict nothing is registered."""
+        if not isinstance(domain, DomainSuite):
+            raise PluginError(f"expected a DomainSuite, got {type(domain).__name__}")
+        if domain.id in self.domains:
+            raise PluginError(
+                f"domain {domain.id!r} is already registered by "
+                f"{self.origins[f'domain:{domain.id}']}"
+            )
+        for other in self.domains:
+            if domain.id.startswith(f"{other}-") or other.startswith(f"{domain.id}-"):
+                raise PluginError(
+                    f"domain {domain.id!r} overlaps the reserved '<id>-*' space of {other!r}"
+                )
+        for kind, table, names in (
+            ("env", self.envs, domain.envs),
+            ("suite", self.suites, domain.suites),
+        ):
+            for name in names:
+                if name in table:
+                    raise PluginError(
+                        f"{kind} {name!r} is already registered by {self.origins[f'{kind}:{name}']}"
+                    )
+        for name, raw in domain.suites.items():
+            try:
+                load_suite_bytes(raw)
+            except SuiteError as exc:
+                raise PluginError(
+                    f"domain {domain.id!r}: suite {name!r} is invalid: {exc}"
+                ) from exc
+        done: list[str] = []
+        try:
+            for ps in domain.payload_schemas:
+                fresh = ps.domain not in sai_schemas.known_domains()
+                sai_schemas.register_domain(
+                    ps.domain,
+                    dict(ps.schema),
+                    description=ps.description or domain.description,
+                    kind_requires={k: list(v) for k, v in ps.kind_requires.items()},
+                )
+                if fresh:
+                    done.append(ps.domain)
+        except ValueError as exc:
+            for d in done:
+                sai_schemas.unregister_domain(d)
+            raise PluginError(f"domain {domain.id!r}: {exc}") from exc
+        self.domains[domain.id] = domain
+        self.origins[f"domain:{domain.id}"] = self._current
+        for name, env in domain.envs.items():
+            self.add_env(name, bind_env(domain, env))
+        for name, raw in domain.suites.items():
+            self.add_suite(name, raw)
 
     def make_env(self, name: str, params: Mapping[str, Any]) -> Environment:
         if name not in self.envs:
@@ -129,6 +191,15 @@ def load_registry(*, entry_points: bool = True) -> Registry:
         reg._current = f"plugin:{ep.name}"
         try:
             ep.load()(reg)
+        except Exception as exc:
+            reg.errors.append(f"{ep.name}: {type(exc).__name__}: {exc}")
+    for ep in sorted(
+        importlib.metadata.entry_points(group=DOMAIN_ENTRY_POINT_GROUP), key=lambda e: e.name
+    ):
+        reg._current = f"domain:{ep.name}"
+        try:
+            obj = ep.load()
+            reg.add_domain(obj if isinstance(obj, DomainSuite) else obj())
         except Exception as exc:
             reg.errors.append(f"{ep.name}: {type(exc).__name__}: {exc}")
     reg._current = "builtin"

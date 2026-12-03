@@ -29,6 +29,16 @@ def register(registry):
 to load is reported (exit code 1) without breaking other plugins; registering a name that
 already exists is an error.
 
+## Bundling a whole domain
+
+To ship a field-specific bundle (SAI payload schema, constraint sets, environments, suites)
+use the `provingground.domains` entry point group and a `DomainSuite` instead; see
+[Domains](domains.md). `pg domains list` shows what is installed.
+
+**Trust model:** plugins and domains are code. Entry-point loading imports and runs third-party
+code in-process with full privileges; install only trusted packages. Constraint checks are not
+a sandbox (see [Domains](domains.md#trust-model-domains-are-code)).
+
 ## Extension points
 
 | Extension | Base class | Contract |
@@ -38,6 +48,7 @@ already exists is an error.
 | Metric | `provingground.core.Metric` | `update(record)` per step and per `episode_end`; `result()` returns keys that are valid in a Scorecard `results[]` entry. Plugin metrics are opt-in with `pg run --metric NAME`. |
 | Judge | `provingground.core.Judge` | `judge(transcript) -> {"success": bool, "violations": [...]}`. For LLM judges subclass `provingground.judges.LLMJudge` and implement `ask()`; output is schema-checked and can only tighten. |
 | Suite | YAML bytes | Must validate against the suite schema. |
+| Domain | `provingground.domains.DomainSuite` | A bundle of payload schema, constraint sets, envs and suites. See [Domains](domains.md). |
 | Backend | `provingground.core.Backend` / `provingground.backends.remote.RemoteBackend` | `run(agent, suite, **options)` returns a valid Scorecard. |
 
 The Scorecard schema has `additionalProperties: false`: a metric cannot add new top-level

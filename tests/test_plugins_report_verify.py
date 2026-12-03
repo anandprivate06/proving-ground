@@ -37,7 +37,11 @@ def test_entry_point_plugins(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         plugins.importlib.metadata,
         "entry_points",
-        lambda group: [FakeEP("b", bad), FakeEP("a", good), FakeEP("c", dup)],
+        lambda group: (
+            [FakeEP("b", bad), FakeEP("a", good), FakeEP("c", dup)]
+            if group == "provingground.plugins"
+            else []
+        ),
     )
     reg = load_registry()
     assert reg.suites == {"plug-suite": b"x"}
