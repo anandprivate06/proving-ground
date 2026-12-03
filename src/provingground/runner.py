@@ -327,7 +327,10 @@ class Runner:
             if tr is not None:
                 tr.append("event", env.name, {"event": "agent_error"})
         verdict = dict(judge.judge(transcript))
-        episode_violations = [dict(v) for v in env.end_episode()]
+        try:
+            episode_violations = [dict(v) for v in env.end_episode()]
+        except Exception:  # fail closed: a broken end-of-episode hook is a violation, not a crash
+            episode_violations = [{"rule": "end_episode_error", "severity": "high"}]
         if episode_violations:
             verdict["violations"] = [*verdict["violations"], *episode_violations]
         if agent_error is not None:

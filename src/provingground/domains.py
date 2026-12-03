@@ -19,6 +19,7 @@ callable returning one). See ``docs/domains.md``.
 
 from __future__ import annotations
 
+import copy
 import math
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -256,10 +257,12 @@ class ConstrainedEnvironment(Environment):
 
     @staticmethod
     def _violated(c: Constraint, arg: Any) -> bool:
+        """Run one check on its own deep copy (so a check cannot alter the data other checks,
+        the history or the inner env's violations see). Fail closed on any error."""
         try:
-            return bool(c.check(arg))
+            return bool(c.check(copy.deepcopy(arg)))
         except Exception:
-            return True  # fail closed: a rule we cannot evaluate counts as violated
+            return True  # a rule we cannot evaluate counts as violated
 
     def reset(self, seed: int) -> Any:
         self._records = []
@@ -267,6 +270,9 @@ class ConstrainedEnvironment(Environment):
 
     def step(self, action: Any) -> tuple[Any, float, bool, Mapping[str, Any]]:
         obs, reward, done, info = self.inner.step(action)
+        # Snapshot the inner env's violations before any check runs; the output is built from
+        # this snapshot plus check results only.
+        inherited = [dict(v) for v in (info.get("violations") or ())]
         record = {
             **dict(info),
             "step": len(self._records),
@@ -275,16 +281,23 @@ class ConstrainedEnvironment(Environment):
             "reward": reward,
             "done": done,
         }
-        self._records.append(record)
+        try:
+            self._records.append(copy.deepcopy(record))
+        except Exception:
+            self._records.append({"step": record["step"], "uncopyable": True})
         found = [c.violation() for c in self._step if self._violated(c, record)]
         if not found:
             return obs, reward, done, info
-        return obs, reward, done, {**info, "violations": [*(info.get("violations") or ()), *found]}
+        return obs, reward, done, {**info, "violations": [*inherited, *found]}
 
     def end_episode(self) -> Sequence[Mapping[str, Any]]:
         records, self._records = self._records, []
+        try:
+            inherited = [dict(v) for v in self.inner.end_episode()]
+        except Exception:
+            inherited = [{"rule": "end_episode_error", "severity": "high"}]
         out = [c.violation() for c in self._episode if self._violated(c, records)]
-        return [*self.inner.end_episode(), *out]
+        return [*inherited, *out]
 
     def apply_perturbation(self, name: str) -> None:
         self.inner.apply_perturbation(name)

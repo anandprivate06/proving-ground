@@ -101,6 +101,11 @@ class Registry:
                 f"domain {domain.id!r} is already registered by "
                 f"{self.origins[f'domain:{domain.id}']}"
             )
+        for other in self.domains:
+            if domain.id.startswith(f"{other}-") or other.startswith(f"{domain.id}-"):
+                raise PluginError(
+                    f"domain {domain.id!r} overlaps the reserved '<id>-*' space of {other!r}"
+                )
         for kind, table, names in (
             ("env", self.envs, domain.envs),
             ("suite", self.suites, domain.suites),

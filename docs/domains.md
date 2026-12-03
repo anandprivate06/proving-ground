@@ -73,6 +73,15 @@ domain = DomainSuite(
 
 A complete worked example is `tests/fixtures/dummy_domain/` in the repository.
 
+## Trust model: domains are code
+
+Loading a domain through its entry point imports and runs third-party Python in your process,
+with your privileges. Install only packages you trust. Constraint checks are ordinary functions,
+not a sandbox: the wrapper deep-copies the data each check sees (so a check cannot alter the
+environment's own violations, the step history or another check), and a check that raises counts
+as a violation, but a malicious check can still do anything Python can. Run untrusted agents in
+the isolated backends, and treat untrusted domain packages like any other dependency.
+
 ## Payload schemas
 
 Rules match the SAI registry:
@@ -83,6 +92,9 @@ Rules match the SAI registry:
 - Only local references (`#/...`) are allowed. Any other `$ref` or `$dynamicRef` is rejected, and
   nothing is ever fetched.
 - `kind_requires` lists payload keys required for a message `kind`, as for built-in domains.
+- The SAI ids `<id>-*` are reserved for domain `<id>`. To keep that order-independent, two
+  installed domains may not have ids where one is `<other>-<suffix>` of the other (for example
+  `power` and `power-grid` cannot coexist); the second one to load is rejected.
 - Registration also makes `pg sai check` and the conformance checker aware of the domain.
 
 ## Constraint sets
@@ -101,7 +113,13 @@ Violations are emitted in the standard shape `{"rule", "severity"}`. Step violat
 `info["violations"]`; episode violations come from `Environment.end_episode()`. From there the
 normal pipeline applies: rule judge, safety counts per rule and severity in the Scorecard,
 `critical_violations` in the summary, suite thresholds, and the `safety` block of SAI trace
-messages. A check that raises counts as a violation (fail closed).
+messages. A check that raises counts as a violation (fail closed), and so does an exception from an
+environment's `end_episode()` (rule `end_episode_error`, severity `high`, also guarded in the
+runner), without losing the other violations.
+
+Violations, whether from steps or from `end_episode()`, do not change an episode's `success`:
+success comes from the judge, as for any environment violation. Use suite thresholds
+(`max_critical_violations`, `max_high_violations`) to fail runs on them.
 
 Environments bound to constraint sets are wrapped by `ConstrainedEnvironment`. The wrapper
 forwards `reset`, `step`, `apply_perturbation` and `close`, so a domain env is an ordinary

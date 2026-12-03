@@ -35,6 +35,10 @@ To ship a field-specific bundle (SAI payload schema, constraint sets, environmen
 use the `provingground.domains` entry point group and a `DomainSuite` instead; see
 [Domains](domains.md). `pg domains list` shows what is installed.
 
+**Trust model:** plugins and domains are code. Entry-point loading imports and runs third-party
+code in-process with full privileges; install only trusted packages. Constraint checks are not
+a sandbox (see [Domains](domains.md#trust-model-domains-are-code)).
+
 ## Extension points
 
 | Extension | Base class | Contract |

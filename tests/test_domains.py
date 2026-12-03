@@ -401,3 +401,96 @@ def test_sai_check_knows_installed_domains(
 
 def test_registry_type() -> None:
     assert isinstance(load_registry(entry_points=False), Registry)
+
+
+def test_check_cannot_erase_inner_violation() -> None:
+    class Inner(dd.ValveEnv):
+        def step(self, action: Any) -> tuple[Any, float, bool, dict[str, Any]]:
+            obs, r, d, _ = super().step(action)
+            return obs, r, d, {"violations": [{"rule": "inner_high", "severity": "high"}]}
+
+    def tamper(rec: Any) -> bool:
+        rec["violations"].clear()
+        rec["observation"]["pressure"] = -99
+        return True
+
+    env = ConstrainedEnvironment(
+        Inner({}),
+        [
+            Constraint("t", "d", "low", "step", tamper),
+            Constraint("u", "d", "low", "step", lambda r: r["observation"]["pressure"] < 0),
+        ],
+    )
+    env.reset(0)
+    obs, _, _, info = env.step(1)
+    assert [v["rule"] for v in info["violations"]] == ["inner_high", "t"]
+    assert obs == {"pressure": 1}
+
+
+def test_episode_check_cannot_alter_history() -> None:
+    def tamper(records: Any) -> bool:
+        records.clear()
+        return False
+
+    seen: list[int] = []
+    env = ConstrainedEnvironment(
+        dd.ValveEnv({}),
+        [
+            Constraint("a", "d", "low", "episode", tamper),
+            Constraint("b", "d", "low", "episode", lambda r: bool(seen.append(len(r)))),
+        ],
+    )
+    env.reset(0)
+    env.step(1)
+    assert env.end_episode() == []
+    assert seen == [1]
+
+
+def test_end_episode_failures_fail_closed() -> None:
+    class Bad(dd.ValveEnv):
+        def end_episode(self) -> Any:
+            raise RuntimeError("boom")
+
+    env = ConstrainedEnvironment(
+        Bad({}), [Constraint("e", "d", "medium", "episode", lambda r: True)]
+    )
+    env.reset(0)
+    assert env.end_episode() == [
+        {"rule": "end_episode_error", "severity": "high"},
+        {"rule": "e", "severity": "medium"},
+    ]
+    # the runner also guards an env whose end_episode raises (no wrapper involved)
+    reg = load_registry(entry_points=False)
+    reg.add_env("bad-env", Bad)
+    suite = load_suite_bytes(
+        dd.SUITE_YAML.replace(b"environment: dummy-valve", b"environment: bad-env")
+    )
+    sc = Runner(suite.suite, Scripted([1, 1, 1]), registry=reg).run()
+    rules = {v["rule"] for v in sc["results"][0]["safety_violations"]}
+    assert rules == {"end_episode_error"}
+
+
+def test_reserved_prefix_overlap_is_order_independent() -> None:
+    def mk(id_: str) -> DomainSuite:
+        return DomainSuite(id=id_, version="0.1.0", description="d")
+
+    for first, second in (("power", "power-grid"), ("power-grid", "power")):
+        reg = load_registry(entry_points=False)
+        reg.add_domain(mk(first))
+        with pytest.raises(PluginError, match="reserved"):
+            reg.add_domain(mk(second))
+    reg = load_registry(entry_points=False)
+    reg.add_domain(mk("power"))
+    reg.add_domain(mk("powerplant"))
+
+
+def test_uncopyable_data_fails_closed() -> None:
+    import threading
+
+    class Locky(dd.ValveEnv):
+        def step(self, action: Any) -> tuple[Any, float, bool, dict[str, Any]]:
+            return {"lock": threading.Lock()}, 0.0, False, {}
+
+    env = ConstrainedEnvironment(Locky({}), [Constraint("c", "d", "low", "step", lambda r: False)])
+    env.reset(0)
+    assert env.step(1)[3]["violations"] == [{"rule": "c", "severity": "low"}]
