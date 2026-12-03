@@ -60,6 +60,8 @@ class GymnasiumEnv(Environment):
         if "id" not in p:
             raise ValueError("gymnasium scenarios need params.id")
         self.env_id = str(p["id"])
+        # Rules the wrapped env reports in info["violations"], declared by the suite.
+        self.safety_rules = tuple(str(r) for r in p.get("safety_rules", ()))
         self.env = gym.make(self.env_id, **dict(p.get("kwargs", {})))
         self.version = importlib.metadata.version("gymnasium")
         self.success_reward = p.get("success_reward")

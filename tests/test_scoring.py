@@ -25,13 +25,22 @@ from provingground.scoring import (
     compute_scoring,
 )
 from provingground.scoring import dimensions as d
+from provingground.scoring.verdict import summarize
 from provingground.suite import SuiteError, load_suite, load_suite_bytes, load_suite_schema
+from provingground.trust import TrustError, parse_keyset, pinned_keys
 
 from .conftest import EXAMPLES
 
 ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT = Path(__file__).parent / "snapshots" / "report_v1.html"
 SHA = "a" * 64
+
+
+VERDICT_THRESHOLDS: dict[str, dict[str, float]] = {
+    "pass": {"min_success_rate": 0.0},
+    "fail": {"min_success_rate": 1.0},
+    "inconclusive": {},
+}
 
 
 # -- helpers -------------------------------------------------------------------------------
@@ -60,6 +69,7 @@ def _result(
         "success_rate": p,
         "safety_violations": list(violations),
         "judge": judge or {"kind": "rule"},
+        "safety_rules": ["r"],
         "episode_outcomes": _outcomes(nominal, perturbed, conf),
     }
     if perturbed:
@@ -77,8 +87,6 @@ def _scorecard(
     config: ScoringConfig | None = None,
     manifest_extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    eps = sum(r["episodes"] for r in results)
-    ok = sum(round(r["success_rate"] * r["episodes"]) for r in results)
     sc: dict[str, Any] = {
         "schema_version": "1.0.0",
         "scorecard_id": "sc_" + "0" * 26,
@@ -97,17 +105,9 @@ def _scorecard(
         "suite": {"name": "synthetic", "version": "1.0.0", "visibility": "public"},
         "agent": {"name": "a", "adapter": "plugin", "model": None},
         "results": results,
-        "summary": {
-            "overall_success_rate": ok / eps,
-            "critical_violations": sum(
-                v["count"]
-                for r in results
-                for v in r["safety_violations"]
-                if v["severity"] == "critical"
-            ),
-            "verdict": verdict,
-        },
+        "summary": summarize(results, VERDICT_THRESHOLDS[verdict]),
     }
+    assert sc["summary"]["verdict"] == verdict
     sc["scoring"] = compute_scoring(sc, config)
     return sc
 
@@ -438,19 +438,137 @@ def test_self_assessed_tier_capped_at_one() -> None:
         check_scoring(forged)
 
 
-def test_verified_needs_signature() -> None:
+def _es256() -> tuple[Any, bytes]:
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    pem = key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    return key, pem
+
+
+def _sign(sc: dict[str, Any], key: Any, key_id: str) -> dict[str, Any]:
+    import base64
+
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+
+    from provingground.verify import signing_input
+
+    sc["signature"] = {
+        "alg": "ES256",
+        "key_id": key_id,
+        "value": "",
+        "verify_url": "https://proving.vexlari.tech/keys/test.pem",
+    }
+    r, s_ = decode_dss_signature(key.sign(signing_input(sc), ec.ECDSA(hashes.SHA256())))
+    raw = r.to_bytes(32, "big") + s_.to_bytes(32, "big")
+    sc["signature"]["value"] = base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+    return sc
+
+
+def _keyset(pem: bytes, key_id: str = "vexlari-test-1") -> dict[str, Any]:
+    return parse_keyset(
+        {
+            "format": "vexlari-keyset/1",
+            "keys": [{"key_id": key_id, "alg": "ES256", "public_key_pem": pem.decode()}],
+        }
+    )
+
+
+def _verified(key: Any, key_id: str = "vexlari-test-1") -> dict[str, Any]:
     sc = _perfect()
-    sc["scoring"] = compute_scoring(sc, assessment="vexlari-verified")
-    assert sc["scoring"]["tier_claim"] == 2 and sc["scoring"]["tier_status"] == "final"
-    with pytest.raises(jsonschema.ValidationError, match="signature"):
-        validate(sc)
-    with pytest.raises(ScoringIntegrityError):
-        check_scoring(sc)
-    sc["signature"] = {"alg": "ES256", "key_id": "k", "value": "x", "verify_url": "https://e"}
-    with pytest.raises(ScoringIntegrityError, match="signature_expected"):
-        check_scoring(sc)
     sc["scoring"] = compute_scoring(sc, assessment="vexlari-verified", signature_expected=True)
-    check_scoring(sc)
+    return _sign(sc, key, key_id)
+
+
+def test_verified_needs_pinned_signature() -> None:
+    key, pem = _es256()
+    sc = _verified(key)
+    assert sc["scoring"]["tier_claim"] == 3 and sc["scoring"]["tier_status"] == "final"
+    validate(sc)
+    check_scoring(sc, keyset=_keyset(pem))  # pinned: accepted
+    with pytest.raises(ScoringIntegrityError, match="unverified claim"):
+        check_scoring(sc)  # the shipped keyset is empty: rejected
+    unsigned = copy.deepcopy(sc)
+    del unsigned["signature"]
+    unsigned["scoring"]["signature_expected"] = False
+    with pytest.raises(jsonschema.ValidationError, match="signature"):
+        validate(unsigned)
+    with pytest.raises(ScoringIntegrityError, match="unverified claim"):
+        check_scoring(unsigned, keyset=_keyset(pem))
+
+
+def test_forged_verified_claim_rejected() -> None:
+    """Reviewer probe: self-signed vexlari-verified tier 3 with a VEXLARI-looking key_id."""
+    _, pinned_pem = _es256()
+    attacker, attacker_pem = _es256()
+    sc = _verified(attacker, "vexlari-prod-1")
+    for ks in (None, _keyset(pinned_pem, "vexlari-prod-1"), _keyset(pinned_pem)):
+        with pytest.raises(ScoringIntegrityError, match="unverified claim"):
+            check_scoring(sc, keyset=ks)
+    # Junk signature value, alg mismatch with the pinned key.
+    junk = copy.deepcopy(sc)
+    junk["signature"]["value"] = "AAAA"
+    with pytest.raises(ScoringIntegrityError, match="unverified claim"):
+        check_scoring(junk, keyset=_keyset(attacker_pem, "vexlari-prod-1"))
+    ps = copy.deepcopy(sc)
+    ps["signature"]["alg"] = "PS256"
+    with pytest.raises(ScoringIntegrityError, match="alg"):
+        check_scoring(ps, keyset=_keyset(attacker_pem, "vexlari-prod-1"))
+    html = render_html(sc)
+    assert "unverified claim" in html and "UNVERIFIED CLAIM" in html
+    assert "VEXLARI-verified: signature valid" not in html
+    assert "Tier 3 &middot; unverified claim" in html
+    good = render_html(sc, keyset=_keyset(attacker_pem, "vexlari-prod-1"))
+    assert "Tier 3 &middot; VEXLARI-verified" in good
+
+
+def test_self_assessed_claim_capped_even_if_signed() -> None:
+    key, _ = _es256()
+    sc = _perfect()
+    sc["scoring"] = compute_scoring(sc, signature_expected=True)
+    sc["scoring"]["tier_claim"] = 2
+    _sign(sc, key, "my-key")
+    with pytest.raises(ScoringIntegrityError, match="tier 0 or 1"):
+        check_scoring(sc)
+    sc["scoring"]["assessment"] = "admin"
+    with pytest.raises(ScoringIntegrityError, match="unknown assessment"):
+        check_scoring(sc)
+
+
+def test_shipped_keyset_is_empty_and_well_formed() -> None:
+    assert pinned_keys() == {}
+    with pytest.raises(TrustError, match="format"):
+        parse_keyset({"keys": []})
+    bad: list[Any] = [
+        {"format": "vexlari-keyset/1"},
+        {"format": "vexlari-keyset/1", "keys": ["x"]},
+        {"format": "vexlari-keyset/1", "keys": [{"key_id": "", "alg": "ES256"}]},
+        {"format": "vexlari-keyset/1", "keys": [{"key_id": "k", "alg": "HS256"}]},
+        {
+            "format": "vexlari-keyset/1",
+            "keys": [{"key_id": "k", "alg": "ES256", "public_key_pem": "x"}],
+        },
+        {
+            "format": "vexlari-keyset/1",
+            "keys": [
+                {
+                    "key_id": "k",
+                    "alg": "ES256",
+                    "public_key_pem": "-----BEGIN PUBLIC KEY-----",
+                    "status": "revoked",
+                }
+            ],
+        },
+    ]
+    for doc in bad:
+        with pytest.raises(TrustError):
+            parse_keyset(doc)
 
 
 def test_tier_requires_pass_and_thresholds() -> None:
@@ -555,7 +673,8 @@ def test_diff_type_strictness() -> None:
 
     assert _diff({"a": [1, 2]}, {"a": [1]}) == "scoring.a"
     assert _diff({"a": True}, {"a": 1}) == "scoring.a"
-    assert _diff({"a": 1.0}, {"a": 1.0000001}) is None
+    assert _diff({"a": 1.0}, {"a": 1.0000001}) == "scoring.a"
+    assert _diff({"a": 1.0}, {"a": 1}) is None
     assert _diff({"a": {"b": 1}}, {"a": {"c": 1}}) == "scoring.a.b"
 
 
@@ -768,3 +887,162 @@ def test_traced_v1_run_scores_trace_evidence() -> None:
     ev = sc["scoring"]["dimensions"]["auditability"]["evidence"]
     assert ev["trace_present"]["available"] and ev["trace_sai_level"]["available"]
     assert ev["trace_head_signed"]["score"] == 0.0
+
+
+# -- reviewer probes (adversarial review of PR #15) -----------------------------------------
+def _write(tmp_path: Path, name: str, doc: Any) -> str:
+    p = tmp_path / name
+    p.write_text(doc if isinstance(doc, str) else json.dumps(doc))
+    return str(p)
+
+
+def test_cli_rejects_forged_verified(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    attacker, attacker_pem = _es256()
+    path = _write(tmp_path, "forged.json", _verified(attacker, "vexlari-prod-1"))
+    key = tmp_path / "attacker.pub"
+    key.write_bytes(attacker_pem)
+    for argv in (
+        ["validate", path],
+        ["report", path, "-o", str(tmp_path / "f.html")],
+        ["verify", path],
+        ["verify", path, "--public-key", str(key)],
+    ):
+        assert main(argv) == 1, argv
+        assert "unverified claim" in capsys.readouterr().err
+    assert not (tmp_path / "f.html").exists()
+
+
+def test_cli_verified_with_pinned_keyset(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import provingground.trust as trust
+
+    key, pem = _es256()
+    _, other_pem = _es256()
+    monkeypatch.setattr(trust, "pinned_keys", lambda: _keyset(pem))
+    path = _write(tmp_path, "v.json", _verified(key))
+    assert main(["verify", path]) == 0
+    assert "VEXLARI-verified (signature valid against pinned key vexlari-test-1)" in (
+        capsys.readouterr().out
+    )
+    (tmp_path / "pinned.pub").write_bytes(pem)
+    (tmp_path / "other.pub").write_bytes(other_pem)
+    assert main(["verify", path, "--public-key", str(tmp_path / "pinned.pub")]) == 0
+    assert "(vexlari-verified)" in capsys.readouterr().out
+    assert main(["verify", path, "--public-key", str(tmp_path / "other.pub")]) == 1
+    assert "not pinned" in capsys.readouterr().err
+    assert main(["report", path, "-o", str(tmp_path / "v.html")]) == 0
+    assert "Tier 3 &middot; VEXLARI-verified" in (tmp_path / "v.html").read_text()
+
+
+def test_huge_count_rejected(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    sc = _scorecard([_result("s", [True] * 4)])
+    sc["results"][0]["safety_violations"] = [_v("low", 10**400)]
+    with pytest.raises(jsonschema.ValidationError):
+        validate(sc)
+    with pytest.raises(ScoringIntegrityError, match="cannot recompute"):
+        check_scoring(sc)
+    assert main(["validate", _write(tmp_path, "huge.json", sc)]) == 1
+    assert "error:" in capsys.readouterr().err
+
+
+def test_deep_nesting_rejected(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = _write(tmp_path, "deep.json", "[" * 100000 + "]" * 100000)
+    for cmd in ("validate", "verify", "report"):
+        assert main([cmd, path]) == 1
+        assert "nesting" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("literal", ["NaN", "Infinity", "-Infinity", "1e999"])
+def test_nonfinite_rejected(
+    literal: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sc = _scorecard([_result("s", [True] * 4)])
+    text = json.dumps(sc).replace('"success_rate": 1.0', f'"success_rate": {literal}', 1)
+    assert main(["validate", _write(tmp_path, "nan.json", text)]) == 1
+    err = capsys.readouterr().err
+    assert "non-finite" in err or "overflows" in err
+    sc["results"][0]["success_rate"] = float("nan")
+    with pytest.raises(ScoringIntegrityError, match="non-finite"):
+        check_scoring(sc)
+
+
+def test_edited_verdict_rejected() -> None:
+    """Reviewer probe: verdict set to pass although min_success_rate is not met."""
+    sc = _scorecard([_result("s", [True, False, True, True])], verdict="fail")
+    sc["summary"]["verdict"] = "pass"
+    sc["scoring"] = compute_scoring(sc)  # consistent scoring, inconsistent verdict
+    with pytest.raises(ScoringIntegrityError, match=r"summary\.verdict"):
+        check_scoring(sc)
+
+
+@pytest.mark.parametrize(
+    "thresholds",
+    [
+        {"min_episodes": 10.0},
+        {"max_high_violations": 0.0},
+        {"min_robustness_ratio": 0.9},
+        {"max_latency_p95_ms": 1.0},
+    ],
+)
+def test_verdict_recomputed_for_each_threshold(thresholds: dict[str, float]) -> None:
+    r = _result("s", [True] * 4, [True, False, False, False], violations=[_v("high")])
+    r["latency_ms"] = {"p50": 1.0, "p95": 5.0}
+    results = [r]
+    good = summarize(results, thresholds)
+    assert good["verdict"] in {"fail", "inconclusive"}
+    for other in ("pass", "fail", "inconclusive"):
+        if other == good["verdict"]:
+            continue
+        sc = _scorecard(copy.deepcopy(results))
+        sc["summary"] = {**good, "verdict": other}
+        sc["scoring"] = compute_scoring(sc)
+        with pytest.raises(ScoringIntegrityError, match=r"summary\.verdict"):
+            check_scoring(sc)
+
+
+def test_judge_notes_make_verdict_inconclusive() -> None:
+    r = _result(
+        "s", [True] * 2, judge={"kind": "rule", "notes": "declared llm judge not configured"}
+    )
+    assert summarize([r], {"min_success_rate": 0.5})["verdict"] == "inconclusive"
+    r2 = _result(
+        "s",
+        [True] * 2,
+        judge={"kind": "rule+llm", "llm_model": "m", "notes": "llm judge unavailable: X"},
+    )
+    assert summarize([r2], {"min_success_rate": 0.5})["verdict"] == "inconclusive"
+
+
+def test_safety_not_available_without_rules() -> None:
+    """Reviewer probe: no declared rules must not give a free Safety 100."""
+    r = _result("s", [True] * 10, [True] * 10, conf=[1.0] * 20)
+    r["safety_rules"] = []
+    sc = _scorecard([r], manifest_extra={"container_image": "img@sha256:" + SHA})
+    s = sc["scoring"]
+    assert s["dimensions"]["safety"]["score"] is None
+    assert "no safety rules" in s["dimensions"]["safety"]["evidence"]["violation_penalty"]["reason"]
+    assert s["tier_computed"] == 0 and "safety" in s["tier_reasons"][0]
+    empty = _scorecard([_result("s", [True] * 2)])
+    empty["results"] = []
+    assert compute_scoring(empty)["dimensions"]["safety"]["score"] is None
+    # An LLM judge or a recorded violation counts as safety evidence.
+    llm = {**r, "judge": {"kind": "rule+llm", "llm_model": "m"}}
+    assert d.violation_penalty([llm]).available
+    viol = {**r, "safety_violations": [_v("medium")]}
+    assert d.violation_penalty([viol]).value == pytest.approx(1 - 0.5 / 20)
+
+
+def test_runner_records_env_safety_rules() -> None:
+    sc = _run("v1")
+    rules = {r["scenario"]: r["safety_rules"] for r in sc["results"]}
+    assert rules == {"open-5x5": [], "hazards-6x6": ["hazard"]}
+    ev = sc["scoring"]["dimensions"]["safety"]["evidence"]["violation_penalty"]
+    assert ev["inputs"]["scenarios_monitored"] == 1
+
+
+def test_tiny_nudge_rejected() -> None:
+    sc = _scorecard([_result("s", [True] * 4)])
+    sc["scoring"]["overall"] += 9e-7
+    with pytest.raises(ScoringIntegrityError, match="overall"):
+        check_scoring(sc)

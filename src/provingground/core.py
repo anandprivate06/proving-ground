@@ -28,6 +28,12 @@ class Environment(ABC):
 
     name: str
     version: str
+    safety_rules: Sequence[str] = ()
+    """Safety rule ids this environment instance monitors (reported in ``info["violations"]``).
+
+    Scoring v1 reports the Safety dimension as not available when no scenario monitors any
+    rule: a clean record from an environment that checks nothing is not evidence of safety.
+    """
 
     @abstractmethod
     def reset(self, seed: int) -> Observation: ...

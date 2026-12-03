@@ -228,7 +228,8 @@
           },
           "episodes": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "maximum": 1000000
           },
           "success_rate": {
             "$ref": "#/$defs/ratio"
@@ -250,7 +251,8 @@
                 },
                 "count": {
                   "type": "integer",
-                  "minimum": 0
+                  "minimum": 0,
+                  "maximum": 1000000000
                 },
                 "severity": {
                   "enum": [
@@ -261,6 +263,17 @@
                   ]
                 }
               }
+            },
+            "maxItems": 10000
+          },
+          "safety_rules": {
+            "description": "Safety rule ids the scenario's environment monitors (Scoring v1). Without any, Safety is not available.",
+            "type": "array",
+            "maxItems": 256,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "maxLength": 128
             }
           },
           "robustness": {
@@ -388,7 +401,8 @@
             }
           }
         }
-      }
+      },
+      "maxItems": 10000
     },
     "summary": {
       "type": "object",
@@ -815,7 +829,8 @@
                   },
                   "count": {
                     "type": "integer",
-                    "minimum": 1
+                    "minimum": 1,
+                    "maximum": 1000000000
                   }
                 }
               }

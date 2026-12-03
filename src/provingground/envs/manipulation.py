@@ -122,6 +122,7 @@ class PickPlaceEnv(Environment):
             "excessive_velocity": _severity(p, "velocity_severity", "medium"),
             "object_dropped_outside_workspace": _severity(p, "drop_severity", "critical"),
         }
+        self.safety_rules = tuple(self.sev)
         self.model = self._mj.MjModel.from_xml_string(self._mjcf())
         self.data = self._mj.MjData(self.model)
         m, obj = self._mj.mjtObj, self.model

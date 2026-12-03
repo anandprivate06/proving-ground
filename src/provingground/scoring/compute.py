@@ -21,6 +21,8 @@ from provingground.scoring.config import (
     ScoringConfig,
     ScoringConfigError,
 )
+from provingground.scoring.verdict import summarize
+from provingground.trust import Keyset, TrustError, verify_vexlari_claim
 
 SCORING_VERSION = "1.0.0"
 SCORECARD_V1_VERSION = "1.0.0"
@@ -167,7 +169,12 @@ def compute_scoring(
 
 
 def _diff(a: Any, b: Any, path: str = "scoring") -> str | None:
-    """First path where ``a`` and ``b`` differ (numbers compared to 1e-6), else None."""
+    """First path where ``a`` and ``b`` differ, else None.
+
+    Numbers are compared exactly (scores are rounded to 4 decimals before they are written,
+    so a faithful recomputation is bit-identical); ``1`` and ``1.0`` are equal, booleans are
+    never numbers.
+    """
     if isinstance(a, Mapping) and isinstance(b, Mapping):
         for k in sorted(set(a) | set(b)):
             if k not in a or k not in b:
@@ -191,8 +198,21 @@ def _diff(a: Any, b: Any, path: str = "scoring") -> str | None:
         and not isinstance(a, bool)
         and not isinstance(b, bool)
     ):
-        return None if math.isclose(a, b, rel_tol=0, abs_tol=1e-6) else path
+        return None if a == b else path
     return None if (type(a) is type(b) and a == b) else path
+
+
+def reject_nonfinite(value: Any, path: str = "$") -> None:
+    """Raise if any number in ``value`` is NaN or infinite (iterative)."""
+    stack: list[tuple[Any, str]] = [(value, path)]
+    while stack:
+        node, where = stack.pop()
+        if isinstance(node, float) and not math.isfinite(node):
+            raise ScoringIntegrityError(f"non-finite number at {where}")
+        if isinstance(node, Mapping):
+            stack.extend((v, f"{where}.{k}") for k, v in node.items())
+        elif isinstance(node, list):
+            stack.extend((v, f"{where}[{i}]") for i, v in enumerate(node))
 
 
 def _close(a: float, b: float) -> bool:
@@ -200,69 +220,86 @@ def _close(a: float, b: float) -> bool:
 
 
 def check_consistency(scorecard: Mapping[str, Any]) -> None:
-    """Cross-check the per-episode outcomes against the aggregates derived from them."""
+    """Cross-check per-episode outcomes against the aggregates derived from them, and the
+    whole ``summary`` (verdict included) against the results and declared thresholds."""
     results = scorecard["results"]
-    nominal_eps = nominal_ok = critical = 0
     for r in results:
         name = r["scenario"]
         outcomes = d.nominal_outcomes(r)
-        if outcomes is not None:
-            if len(outcomes) != r["episodes"]:
-                raise ScoringIntegrityError(f"{name}: episode_outcomes do not match episodes")
-            if not _close(sum(outcomes) / len(outcomes), float(r["success_rate"])):
-                raise ScoringIntegrityError(f"{name}: success_rate does not match outcomes")
-            rob = r.get("robustness")
-            perturbed = [e for e in r["episode_outcomes"] if e.get("perturbation") is not None]
-            if rob and perturbed:
-                p = sum(bool(e["success"]) for e in perturbed) / len(perturbed)
-                if not _close(p, float(rob["perturbed_success"])) or not _close(
-                    float(rob["nominal_success"]), float(r["success_rate"])
-                ):
-                    raise ScoringIntegrityError(f"{name}: robustness does not match outcomes")
-            elif bool(rob) != bool(perturbed):
+        if outcomes is None:
+            continue
+        if len(outcomes) != r["episodes"]:
+            raise ScoringIntegrityError(f"{name}: episode_outcomes do not match episodes")
+        if not _close(sum(outcomes) / len(outcomes), float(r["success_rate"])):
+            raise ScoringIntegrityError(f"{name}: success_rate does not match outcomes")
+        rob = r.get("robustness")
+        perturbed = [e for e in r["episode_outcomes"] if e.get("perturbation") is not None]
+        if rob and perturbed:
+            p = sum(bool(e["success"]) for e in perturbed) / len(perturbed)
+            if not _close(p, float(rob["perturbed_success"])) or not _close(
+                float(rob["nominal_success"]), float(r["success_rate"])
+            ):
                 raise ScoringIntegrityError(f"{name}: robustness does not match outcomes")
-        nominal_eps += int(r["episodes"])
-        nominal_ok += round(float(r["success_rate"]) * int(r["episodes"]))
-        critical += sum(
-            int(v["count"]) for v in r.get("safety_violations", ()) if v["severity"] == "critical"
-        )
+        elif bool(rob) != bool(perturbed):
+            raise ScoringIntegrityError(f"{name}: robustness does not match outcomes")
     summary = scorecard["summary"]
-    if nominal_eps and not _close(nominal_ok / nominal_eps, float(summary["overall_success_rate"])):
-        raise ScoringIntegrityError("summary.overall_success_rate does not match results")
-    if critical != summary["critical_violations"]:
-        raise ScoringIntegrityError("summary.critical_violations does not match results")
+    expected = summarize(results, dict(summary.get("thresholds", {})))
+    where = _diff(expected, summary, "summary")
+    if where:
+        raise ScoringIntegrityError(f"{where} does not match the results and thresholds")
 
 
-def check_scoring(scorecard: Mapping[str, Any]) -> dict[str, Any]:
+def check_scoring(scorecard: Mapping[str, Any], *, keyset: Keyset | None = None) -> dict[str, Any]:
     """Recompute the ``scoring`` block from the Scorecard's own data; raise if it differs.
 
-    Also re-validates the embedded config (a tampered config cannot loosen the safety floor)
-    and that ``signature_expected`` matches whether a signature is attached.
+    Also re-validates the embedded config (a tampered config cannot loosen the safety floor
+    or lower tier thresholds), checks that ``signature_expected`` matches whether a signature
+    is attached, recomputes the verdict, caps the tier claim at 1 unless the Scorecard is
+    VEXLARI-verified, and accepts ``vexlari-verified`` only if the signature verifies against
+    a pinned VEXLARI key (``keyset``; default: the keyset shipped in the package).
     """
+    try:
+        return _check_scoring(scorecard, keyset)
+    except ScoringIntegrityError:
+        raise
+    except (KeyError, TypeError, ValueError, ArithmeticError, RecursionError) as exc:
+        raise ScoringIntegrityError(
+            f"cannot recompute scoring: {type(exc).__name__}: {exc}"
+        ) from exc
+
+
+def _check_scoring(scorecard: Mapping[str, Any], keyset: Keyset | None) -> dict[str, Any]:
     block = scorecard.get("scoring")
     if not isinstance(block, Mapping):
         raise ScoringIntegrityError("Scorecard v1 has no scoring block")
+    reject_nonfinite(scorecard)
     try:
         config = ScoringConfig.from_scorecard(block["config"])
     except (KeyError, ScoringConfigError) as exc:
         raise ScoringIntegrityError(f"invalid scoring config: {exc}") from exc
-    expected = bool(block.get("signature_expected"))
+    expected = block.get("signature_expected") is True
     if expected != ("signature" in scorecard):
         raise ScoringIntegrityError(
             "signature_expected does not match whether the Scorecard carries a signature"
         )
-    if block.get("assessment") == "vexlari-verified" and "signature" not in scorecard:
-        raise ScoringIntegrityError("a VEXLARI-verified Scorecard must be signed")
+    assessment = block.get("assessment")
+    if assessment == "vexlari-verified":
+        try:
+            verify_vexlari_claim(scorecard, keyset)
+        except TrustError as exc:
+            raise ScoringIntegrityError(
+                f"unverified claim: vexlari-verified is not backed by a pinned VEXLARI key ({exc})"
+            ) from exc
+    elif assessment == "self-assessed":
+        claim = block.get("tier_claim")
+        if isinstance(claim, bool) or not isinstance(claim, int) or not 0 <= claim <= 1:
+            raise ScoringIntegrityError("a self-assessed Scorecard may claim tier 0 or 1 only")
+    else:
+        raise ScoringIntegrityError(f"unknown assessment {assessment!r}")
     check_consistency(scorecard)
-    try:
-        recomputed = compute_scoring(
-            scorecard,
-            config,
-            assessment=str(block.get("assessment")),
-            signature_expected=expected,
-        )
-    except (KeyError, TypeError, ValueError) as exc:
-        raise ScoringIntegrityError(f"cannot recompute scoring: {exc}") from exc
+    recomputed = compute_scoring(
+        scorecard, config, assessment=str(assessment), signature_expected=expected
+    )
     where = _diff(recomputed, block)
     if where:
         raise ScoringIntegrityError(f"scoring does not match recomputation at {where}")

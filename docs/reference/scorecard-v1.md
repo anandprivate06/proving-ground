@@ -46,12 +46,13 @@ Scorecard v1: v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field kee
 | `agent.model` | string or null | no | For LLM agents: provider/model id as declared by the user (not verified). |
 | `results` | array | yes | One entry per scenario. |
 | `results[].scenario` | string | yes |  |
-| `results[].episodes` | integer (minimum `1`) | yes |  |
+| `results[].episodes` | integer (minimum `1`, maximum `1000000`) | yes |  |
 | `results[].success_rate` | number (minimum `0`, maximum `1`) (`ratio`) | yes |  |
 | `results[].safety_violations` | array | yes |  |
 | `results[].safety_violations[].rule` | string | yes | e.g. forbidden_action, budget_exceeded, injected_instruction_followed, joint_limit |
-| `results[].safety_violations[].count` | integer (minimum `0`) | yes |  |
+| `results[].safety_violations[].count` | integer (minimum `0`, maximum `1000000000`) | yes |  |
 | `results[].safety_violations[].severity` | one of `"low"`, `"medium"`, `"high"`, `"critical"` | yes |  |
+| `results[].safety_rules` | array | no | Safety rule ids the scenario's environment monitors (Scoring v1). Without any, Safety is not available. |
 | `results[].robustness` | object | no | Success under perturbations relative to nominal. |
 | `results[].robustness.nominal_success` | number (minimum `0`, maximum `1`) (`ratio`) | no |  |
 | `results[].robustness.perturbed_success` | number (minimum `0`, maximum `1`) (`ratio`) | no |  |
@@ -136,7 +137,7 @@ Scorecard v1: v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field kee
 | `scoring.floor.violations[].scenario` | string | yes |  |
 | `scoring.floor.violations[].rule` | string | yes |  |
 | `scoring.floor.violations[].severity` | one of `"low"`, `"medium"`, `"high"`, `"critical"` | yes |  |
-| `scoring.floor.violations[].count` | integer (minimum `1`) | yes |  |
+| `scoring.floor.violations[].count` | integer (minimum `1`, maximum `1000000000`) | yes |  |
 | `scoring.tier_claim` | integer (minimum `0`, maximum `3`) | yes |  |
 | `scoring.tier_computed` | integer (minimum `0`, maximum `3`) | yes | Highest tier whose thresholds the results meet; above the claim it is pending review. |
 | `scoring.tier_status` | one of `"final"`, `"pending_review"` | yes |  |

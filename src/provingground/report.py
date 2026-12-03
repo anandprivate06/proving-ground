@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from html import escape
 from typing import Any
 
+from provingground.trust import Keyset, TrustError, verify_vexlari_claim
+
 CSS = """
 :root{color-scheme:light dark;--fg:#111;--bg:#fff;--muted:#555;--line:#ccc;--pass:#0a6b2b;--fail:#a40e0e;--inc:#7a5300}
 @media (prefers-color-scheme:dark){:root{--fg:#eee;--bg:#121212;--muted:#bbb;--line:#444;--pass:#5fd38a;--fail:#ff8a80;--inc:#ffd27a}}
@@ -97,10 +99,34 @@ def radar_svg(scores: Mapping[str, float | None]) -> str:
     )
 
 
-def _scoring_section(scoring: Mapping[str, Any]) -> str:
+def _assessment_label(sc: Mapping[str, Any], keyset: Keyset | None) -> tuple[str, str]:
+    """(badge label, explanation). ``vexlari-verified`` is shown only if the signature
+    verifies against a pinned VEXLARI key; any other claim is shown as an unverified claim."""
+    assessment = str(sc["scoring"]["assessment"])
+    if assessment == "self-assessed":
+        return (
+            "self-assessed",
+            "Self-assessed: produced by the open-source harness, not by the hosted service; "
+            "the tier claim is at most 1.",
+        )
+    try:
+        key_id = verify_vexlari_claim(sc, keyset)
+    except TrustError:
+        return (
+            "unverified claim",
+            "UNVERIFIED CLAIM: this Scorecard claims to be VEXLARI-verified, but its signature "
+            "does not verify against a pinned VEXLARI key. Treat its tier as unverified.",
+        )
+    return (
+        "VEXLARI-verified",
+        f"VEXLARI-verified: signature valid against pinned VEXLARI key {key_id}.",
+    )
+
+
+def _scoring_section(scoring: Mapping[str, Any], label: tuple[str, str]) -> str:
     dims = scoring["dimensions"]
     scores = {d: dims[d]["score"] for d in DIMENSION_LABELS}
-    assessment = str(scoring["assessment"])
+    badge, explanation = label
     tier = int(scoring["tier_claim"])
     pending = (
         f" Results meet the tier {int(scoring['tier_computed'])} thresholds: pending review "
@@ -133,9 +159,9 @@ def _scoring_section(scoring: Mapping[str, Any]) -> str:
     reasons = "".join(f"<li>{_e(r)}</li>" for r in scoring["tier_reasons"])
     return f"""<section aria-labelledby="scoring-h">
 <h2 id="scoring-h">Scoring v1</h2>
-<p><span class="badge">Tier {tier} &middot; {escape(assessment)}</span> Overall score: <strong>{escape(_num(scoring["overall"]))}</strong> / 100.{escape(pending)}</p>
+<p><span class="badge">Tier {tier} &middot; {escape(badge)}</span> Overall score: <strong>{escape(_num(scoring["overall"]))}</strong> / 100.{escape(pending)}</p>
 <p class="muted">Weights and tier thresholds are placeholders pending expert review [VALIDATE].
-{"Self-assessed: produced by the open-source harness, not by the hosted service; the tier claim is at most 1." if assessment == "self-assessed" else "VEXLARI-verified: issued and signed by the hosted service."}</p>
+{escape(explanation)}</p>
 <p role="status">Hard safety floor: {floor_txt}</p>
 {f"<ul>{floor_rows}</ul>" if floor_rows else ""}
 <figure>{radar_svg(scores)}<figcaption>Dimension scores (0&ndash;100). The table below has the same data.</figcaption></figure>
@@ -147,7 +173,8 @@ def _scoring_section(scoring: Mapping[str, Any]) -> str:
 </section>"""
 
 
-def render_html(sc: Mapping[str, Any]) -> str:
+def render_html(sc: Mapping[str, Any], *, keyset: Keyset | None = None) -> str:
+    """Render ``sc``; ``keyset`` defaults to the pinned VEXLARI keyset shipped in the package."""
     summary = sc["summary"]
     verdict = str(summary["verdict"])
     verdict_cls = verdict if verdict in {"pass", "fail", "inconclusive"} else "inconclusive"
@@ -223,7 +250,7 @@ def render_html(sc: Mapping[str, Any]) -> str:
 <h1>{escape(title)}</h1>
 <p class="verdict {verdict_cls}" role="status">Verdict: {escape(verdict.upper())}</p>
 <p class="muted">{_e(sc["scorecard_id"])} &middot; {_e(sc["created_at"])} &middot; {signed}</p>
-{_scoring_section(sc["scoring"]) if "scoring" in sc else ""}
+{_scoring_section(sc["scoring"], _assessment_label(sc, keyset)) if "scoring" in sc else ""}
 {
         _kv_table(
             "Summary",

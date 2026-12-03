@@ -29,6 +29,7 @@ from provingground.suite import (
     load_suite_bytes,
     safe_load_yaml,
 )
+from provingground.trust import is_pinned_public_key
 
 
 def _guess_adapter(agent: str) -> str:
@@ -170,8 +171,17 @@ def _check(sc: dict[str, Any]) -> str:
     return label
 
 
+MAX_SCORECARD_BYTES = 64 * 2**20
+SCORECARD_MAX_DEPTH = 32
+
+
 def _load(path: Path) -> dict[str, Any]:
-    doc = json.loads(path.read_text())
+    """Read an untrusted Scorecard: size-capped, nesting-capped, finite numbers only."""
+    with path.open("rb") as fh:
+        raw = fh.read(MAX_SCORECARD_BYTES + 1)
+    doc = loads_bounded(
+        raw, max_bytes=MAX_SCORECARD_BYTES, max_depth=SCORECARD_MAX_DEPTH, finite_only=True
+    )
     if not isinstance(doc, dict):
         raise ValueError("a Scorecard must be a JSON object")
     return doc
@@ -221,6 +231,13 @@ def cmd_verify(args: argparse.Namespace) -> int:
     label = _check(sc)
     recomputed = " scores recomputed and match;" if label == "v1" else ""
     if args.public_key is None:
+        if label == "v1" and sc["scoring"]["assessment"] == "vexlari-verified":
+            key_id = sc["signature"]["key_id"]
+            print(
+                f"{args.path}: Scorecard v1;{recomputed} VEXLARI-verified "
+                f"(signature valid against pinned key {key_id})"
+            )
+            return 0
         if "signature" in sc:
             print(
                 "error: signed Scorecard: pass --public-key to check the signature", file=sys.stderr
@@ -233,8 +250,21 @@ def cmd_verify(args: argparse.Namespace) -> int:
             return 1
         print(f"{args.path}: Scorecard v1;{recomputed} unsigned ({sc['scoring']['assessment']})")
         return 0
-    key_id = verify_scorecard(sc, Path(args.public_key).read_bytes())
-    print(f"{args.path}: Scorecard {label};{recomputed} signature valid (key_id={key_id})")
+    pem = Path(args.public_key).read_bytes()
+    if label == "v1" and sc["scoring"]["assessment"] == "vexlari-verified":
+        # Already verified against the pinned keyset by _check; a supplied key must be the
+        # pinned one, never a substitute.
+        if not is_pinned_public_key(pem):
+            print(
+                "error: vexlari-verified Scorecards verify only against the pinned VEXLARI "
+                "keyset; the supplied key is not pinned (it can confirm self-assessed "
+                "signatures only)",
+                file=sys.stderr,
+            )
+            return 1
+    key_id = verify_scorecard(sc, pem)
+    mode = f" ({sc['scoring']['assessment']})" if label == "v1" else ""
+    print(f"{args.path}: Scorecard {label};{recomputed} signature valid (key_id={key_id}){mode}")
     return 0
 
 
@@ -499,15 +529,22 @@ def main(argv: list[str] | None = None) -> int:
         ValueError,
         OSError,
         yaml.YAMLError,
+        ArithmeticError,
+        RecursionError,
     ) as exc:
         if isinstance(exc, jsonschema.ValidationError):
-            print(f"error: invalid Scorecard: {exc.message}", file=sys.stderr)
+            print(f"error: invalid Scorecard: {_short(exc.message)}", file=sys.stderr)
         else:
-            print(f"error: {exc}", file=sys.stderr)
+            print(f"error: {_short(str(exc))}", file=sys.stderr)
         return 1
     except jsonschema.ValidationError as exc:
-        print(f"error: invalid Scorecard: {exc.message}", file=sys.stderr)
+        print(f"error: invalid Scorecard: {_short(exc.message)}", file=sys.stderr)
         return 1
+
+
+def _short(message: str, limit: int = 500) -> str:
+    """Cap error messages: they may quote untrusted values (huge numbers, long strings)."""
+    return message if len(message) <= limit else message[:limit] + "... (truncated)"
 
 
 if __name__ == "__main__":

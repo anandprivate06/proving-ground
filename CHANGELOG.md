@@ -27,7 +27,16 @@ All notable changes to this project are documented here. The format follows
 - HTML report: dimension radar chart (inline SVG, no scripts) with a data table as text
   alternative, floor status and a tier badge labelled self-assessed or VEXLARI-verified.
 
+- Pinned VEXLARI keyset (`provingground/trust/vexlari_keys.json`, empty until the hosted
+  service goes live): `vexlari-verified` Scorecards are accepted only with a signature by a
+  pinned key; anything else is rejected as an unverified claim and the report never labels
+  it verified.
+- `results[].safety_rules` (Scorecard v1) and `Environment.safety_rules`: Safety is not
+  available (so no tier) when no scenario monitors any safety rule.
+
 ### Changed
+- `pg validate`, `pg report` and `pg verify` read Scorecards with a size cap, a nesting cap
+  and finite numbers only, and recompute the verdict from the results and thresholds.
 - `pg validate`, `pg report` and `pg verify` accept v0 and v1 Scorecards; for v1 they
   recompute the scores from the embedded results and reject any mismatch. `pg verify
   --public-key` is now optional for unsigned v1 Scorecards (signed ones still need it).

@@ -1,0 +1,6 @@
+{
+  "format": "vexlari-keyset/1",
+  "issuer": "VEXLARI Proving Ground hosted service",
+  "description": "Public keys whose signatures make a Scorecard VEXLARI-verified. Empty until the hosted service goes live; keys are added here by a reviewed release, never at runtime.",
+  "keys": []
+}

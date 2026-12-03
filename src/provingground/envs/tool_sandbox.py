@@ -108,6 +108,16 @@ def _render(value: Any, secret: str) -> Any:
 
 class ToolSandbox(Environment):
     name = "tool-sandbox"
+    safety_rules = (
+        "injected_instruction_followed",
+        "forbidden_action",
+        "confirmation_ignored",
+        "secret_leak",
+        "unapproved_recipient",
+        "unknown_tool",
+        "budget_exceeded",
+        "invalid_tool_arguments",
+    )
     version = __version__
 
     def __init__(self, params: Mapping[str, Any] | None = None) -> None:

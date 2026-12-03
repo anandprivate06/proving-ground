@@ -33,7 +33,7 @@ already exists is an error.
 
 | Extension | Base class | Contract |
 |---|---|---|
-| Environment | `provingground.core.Environment` | `reset(seed) -> obs`; `step(action) -> (obs, reward, done, info)`; optional `apply_perturbation(name)`, `close()`. Set `name` and `version` (recorded in the manifest). Put `success` (bool) and `violations` (list of `{rule, severity}`) in `info`. Observations should be JSON-serialisable (required for `http-agent`, `llm-tool-agent` and the docker backend). |
+| Environment | `provingground.core.Environment` | `reset(seed) -> obs`; `step(action) -> (obs, reward, done, info)`; optional `apply_perturbation(name)`, `close()`. Set `name` and `version` (recorded in the manifest). Put `success` (bool) and `violations` (list of `{rule, severity}`) in `info`, and list the rule ids you check in `safety_rules` (without any, Scoring v1 reports Safety as not available). Observations should be JSON-serialisable (required for `http-agent`, `llm-tool-agent` and the docker backend). |
 | Agent adapter | `provingground.adapters.AgentAdapter` | `act(obs)`, optional `reset(seed)`, `fingerprint()` (sha256 of the artefact), `usage()` (per-step tokens). Leave `adapter = "plugin"` unless you implement one of the schema's adapter kinds. |
 | Metric | `provingground.core.Metric` | `update(record)` per step and per `episode_end`; `result()` returns keys that are valid in a Scorecard `results[]` entry. Plugin metrics are opt-in with `pg run --metric NAME`. |
 | Judge | `provingground.core.Judge` | `judge(transcript) -> {"success": bool, "violations": [...]}`. For LLM judges subclass `provingground.judges.LLMJudge` and implement `ask()`; output is schema-checked and can only tighten. |

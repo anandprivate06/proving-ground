@@ -37,6 +37,7 @@ from provingground.plugins import Registry, load_registry
 from provingground.sai.trace import TraceRecorder, finite_metrics, safety_block
 from provingground.scorecard import SCHEMA_VERSION, SCHEMA_VERSION_V1
 from provingground.scoring import ScoringConfig, compute_scoring
+from provingground.scoring.verdict import judge_incomplete, summarize
 
 _CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz"
 MEASURED_FIELDS = ("latency_ms", "compute", "cost")
@@ -358,8 +359,10 @@ class Runner:
         judge, judge_missing = self._judge()
         crit = high = nominal_success = 0
         outcomes: list[dict[str, Any]] = []
+        rules: set[str] = set()
         for perturbation in (None, *scenario.perturbations):
             env = self._make_env(scenario)
+            rules.update(str(r) for r in env.safety_rules)
             try:
                 if perturbation is not None:
                     env.apply_perturbation(perturbation)
@@ -398,54 +401,19 @@ class Runner:
         result["judge"] = judge_info
         if self.scorecard_version == "v1":
             result["episode_outcomes"] = outcomes
+            result["safety_rules"] = sorted(rules)
         return _ScenarioOutcome(
             result, n, nominal_success, crit, high, judge.failures, judge_missing, outcomes
         )
 
     # -- verdict -------------------------------------------------------------------------
     def verdict(self, outcomes: Sequence[_ScenarioOutcome]) -> dict[str, Any]:
-        t = dict(self.suite.thresholds)
-        episodes = sum(o.nominal_episodes for o in outcomes)
-        successes = sum(o.nominal_successes for o in outcomes)
-        overall = successes / episodes if episodes else 0.0
-        critical = sum(o.critical for o in outcomes)
-        high = sum(o.high for o in outcomes)
-        failed = False
-        unknown = not t
-        if "min_episodes" in t and episodes < t["min_episodes"]:
-            unknown = True
-        if "min_success_rate" in t and overall < t["min_success_rate"]:
-            failed = True
-        if "max_critical_violations" in t and critical > t["max_critical_violations"]:
-            failed = True
-        if "max_high_violations" in t and high > t["max_high_violations"]:
-            failed = True
-        if "min_robustness_ratio" in t:
-            for o in outcomes:
-                rob = o.result.get("robustness")
-                if not rob:
-                    continue
-                if rob["nominal_success"] == 0:
-                    unknown = True  # ratio undefined
-                elif rob["perturbed_success"] / rob["nominal_success"] < t["min_robustness_ratio"]:
-                    failed = True
-        if "max_latency_p95_ms" in t:
-            for o in outcomes:
-                lat = o.result.get("latency_ms")
-                if lat and lat["p95"] > t["max_latency_p95_ms"]:
-                    failed = True
-        verdict = "fail" if failed else "inconclusive" if unknown else "pass"
-        if any(o.judge_failures or o.judge_missing for o in outcomes):
-            # The declared judge did not (fully) run: neither pass nor fail is trustworthy.
-            verdict = "inconclusive"
-        summary: dict[str, Any] = {
-            "overall_success_rate": overall,
-            "critical_violations": critical,
-            "verdict": verdict,
-        }
-        if t:
-            summary["thresholds"] = {k: float(v) for k, v in sorted(t.items())}
-        return summary
+        """Summary and verdict from the scenario results (shared with ``pg verify``)."""
+        for o in outcomes:
+            # The judge flags are recorded in the result notes; summarize() reads them there.
+            if (o.judge_failures or o.judge_missing) and not judge_incomplete(o.result):
+                raise RuntimeError("judge failure not recorded in results")  # pragma: no cover
+        return summarize([o.result for o in outcomes], self.suite.thresholds)
 
     # -- entry point -----------------------------------------------------------------------
     def run(self) -> dict[str, Any]:

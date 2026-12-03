@@ -16,6 +16,7 @@ suite YAML --> Suite --> Runner --> Agent (adapter) <--> Environment
 | Judges | `judges.py` | rule judge by default; opt-in LLM judge that can only tighten a verdict and fails closed |
 | Backends | `backends/` | `local` (in-process) and `docker` (agent isolated from the runner); a quantum stub |
 | Scoring v1 | `scoring/` | four dimensions, hard safety floor, tiers (self-assessed max 1), evidence; recomputed by `pg verify` ([scoring](scoring.md)) |
+| Pinned keys | `trust/` | the VEXLARI verification keyset shipped in the package (empty until production); backs `vexlari-verified` |
 | Signing check | `verify.py` | verifies a Scorecard signature (ES256, PS256) |
 | Canonical JSON | `jcs.py` | RFC 8785 canonicalisation, the signing input |
 | Plugins | `plugins.py` (`Registry`) | adapters, environments, metrics, judges and suites via entry points |
