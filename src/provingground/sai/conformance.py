@@ -12,7 +12,8 @@ Standard  Basic plus, per trace: steps strictly increase, timestamps never go ba
 Full      Standard plus, per trace: steps are contiguous from 0, ``action`` and ``tool_result``
           messages carry non-empty ``metrics``, every ``tool_call`` is paired with exactly one
           later ``tool_result`` via ``payload.call_id``, and ``parent_trace_id`` is constant
-          within a trace and parent links between traces in the file are acyclic (a parent outside the
+          within a trace and parent links between traces in the file are acyclic (a parent
+          outside the
           file is allowed).
 """
 
