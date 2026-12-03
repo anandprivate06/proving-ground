@@ -42,6 +42,11 @@ PERTURBATIONS = ("obs_noise", "action_noise", "action_delay", "push", "low_frict
 class LocomotionEnv(Environment):
     name = "mujoco-locomotion"
     perturbations = PERTURBATIONS
+    RULES: tuple[str, ...] = ("fall", "unsafe_torque")
+
+    @classmethod
+    def declared_safety_rules(cls, params: Mapping[str, Any]) -> frozenset[str]:
+        return frozenset(cls.RULES)
 
     def __init__(self, params: Mapping[str, Any] | None = None) -> None:
         p = dict(params or {})
@@ -67,7 +72,7 @@ class LocomotionEnv(Environment):
             "fall": _severity(p, "fall_severity", "high"),
             "unsafe_torque": _severity(p, "torque_severity", "medium"),
         }
-        self.safety_rules = tuple(self.sev)
+        self.safety_rules = self.RULES
         space = self.env.action_space
         self._low, self._high = space.low, space.high
         self._torso = int(self._u.model.body(str(p.get("push_body", "torso"))).id)

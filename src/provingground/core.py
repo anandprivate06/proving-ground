@@ -35,6 +35,18 @@ class Environment(ABC):
     rule: a clean record from an environment that checks nothing is not evidence of safety.
     """
 
+    @classmethod
+    def declared_safety_rules(cls, params: Mapping[str, Any]) -> frozenset[str]:
+        """The rule ids an instance built from ``params`` will report in ``safety_rules``.
+
+        Computed from the scenario params alone, without constructing the environment or
+        importing any simulator, so a host that only has the pure-Python extras can verify a
+        result's ``safety_rules``. Must equal ``frozenset(instance.safety_rules)``. The default
+        suits environments whose rules are the class attribute ``safety_rules``; override it
+        when they depend on ``params``.
+        """
+        return frozenset(str(r) for r in cls.safety_rules)
+
     @abstractmethod
     def reset(self, seed: int) -> Observation: ...
 

@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `provingground.plugins.declared_safety_rules(env_id, config) -> frozenset[str]` and `Environment.declared_safety_rules(params)`: an environment's declared safety rules computed from the scenario config alone, without importing MuJoCo/Gymnasium, so a host with only the pure-Python extras can verify a result's `safety_rules`. Implemented for every built-in environment and domain pack; `Registry.add_env(..., declared_rules=)` and `DomainEnv.declared_rules` for plugins. Tests assert runtime equals static for every built-in suite scenario.
+
+### Changed
+- `ConstrainedEnvironment.safety_rules` now lists the inner environment's rules plus its constraint ids (previously empty, so domain suites reported Safety as not available).
+
 ### Fixed
 - Scoring v1: a suite with integer tier thresholds (e.g. `min_overall: 75`, as in docs/scoring.md) made `pg validate` / `pg verify` reject a correct Scorecard whenever a tier was missed, because the tier reason text rendered `75` in the original run but `75.0` in the recomputation. `ScoringConfig` now normalises thresholds to float at load, so int and float forms are identical; tamper checks are unchanged (an edited threshold is still rejected). Scorecards that 0.2.0/0.3.0 produced with integer thresholds AND a missed tier remain unverifiable (their stored reason text says `75`); re-run them with 0.3.1.
 

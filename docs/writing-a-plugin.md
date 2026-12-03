@@ -29,6 +29,35 @@ def register(registry):
 to load is reported (exit code 1) without breaking other plugins; registering a name that
 already exists is an error.
 
+## Declaring safety rules statically
+
+Scoring v1 records `results[].safety_rules` from the environment. A host that verifies a
+result (the hosted service) must know what the suite's environment declares **without
+importing your simulator**. So every environment also declares its rules from the scenario
+params alone:
+
+```python
+class WarehouseEnv(Environment):
+    safety_rules = ("collision", "speed_limit")  # default: the class attribute is the declaration
+
+    @classmethod
+    def declared_safety_rules(cls, params):  # override when rules depend on the scenario
+        rules = {"collision"}
+        if params.get("humans"):
+            rules.add("human_zone_entered")
+        return frozenset(rules)
+```
+
+Rules: the declaration must equal `frozenset(instance.safety_rules)` for every scenario
+(test it with a parametrised test), must not import heavy modules (keep simulator imports
+inside `__init__`), and is computed purely from `params`. For a factory that is not an
+`Environment` subclass pass it explicitly: `registry.add_env("x", factory, declared_rules=fn)`.
+A domain env uses `DomainEnv(factory, sets, declared_rules=fn)`; its constraint ids are added
+automatically, and `ConstrainedEnvironment.safety_rules` is the inner rules plus those ids.
+An environment with no declaration fails closed (`PluginError`).
+
+Callers use `provingground.plugins.declared_safety_rules(env_id, params) -> frozenset[str]`.
+
 ## Bundling a whole domain
 
 To ship a field-specific bundle (SAI payload schema, constraint sets, environments, suites)
