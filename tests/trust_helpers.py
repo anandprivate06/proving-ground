@@ -168,6 +168,7 @@ def status_list(
         "type": ["VerifiableCredential", "BitstringStatusListCredential"],
         "issuer": ISSUER_DID,
         "validFrom": "2026-12-01T00:00:00Z",
+        "validUntil": "2026-12-10T00:00:00Z",
         "credentialSubject": {
             "id": url + "#list",
             "type": "BitstringStatusList",

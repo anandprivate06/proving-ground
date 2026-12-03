@@ -14,6 +14,7 @@ from provingground.cli import main
 from provingground.trust.log import (
     EMPTY_ROOT,
     LOG_NAME,
+    LOG_ORIGIN,
     LogError,
     consistency_proof,
     entry_leaf_hash,
@@ -177,7 +178,9 @@ def test_inclusion_input_checks(args: tuple[Any, ...], match: str) -> None:
         ((2, 1, bytes(32), bytes(32), []), "must not exceed"),
         ((1, 1, bytes(32), bytes(32), [bytes(32)]), "must be empty"),
         ((1, 1, bytes(32), b"\x01" * 32, []), "different root"),
-        ((0, 5, bytes(32), bytes(32), [bytes(32)]), "empty tree must be empty"),
+        ((0, 5, EMPTY_ROOT, bytes(32), [bytes(32)]), "empty tree must be empty"),
+        ((0, 5, b"\x42" * 32, b"\x43" * 32, []), "empty-tree root"),
+        ((0, 0, b"\x42" * 32, b"\x42" * 32, []), "empty-tree root"),
         ((1, 2, bytes(32), bytes(32), []), "is empty"),
         ((1, 2, b"x", bytes(32), [bytes(32)]), "32 bytes"),
         ((3, 4, bytes(32), bytes(32), [bytes(32)] * 6), "too long"),
@@ -252,6 +255,7 @@ def sth(size: int, root: bytes, signer: Any = ES, **extra: Any) -> dict[str, Any
     doc = {
         "format": "vexlari-sth/1",
         "log": LOG_NAME,
+        "origin": LOG_ORIGIN,
         "tree_size": size,
         "root_hash": root.hex(),
         "timestamp": "2026-12-03T00:00:00Z",
@@ -273,6 +277,7 @@ def test_sth_pinned_and_supplied() -> None:
         ({"format": "x"}, "format"),
         ({"extra": 1}, "unknown STH members"),
         ({"log": ""}, "log must be"),
+        ({"origin": None}, "origin must be"),
         ({"tree_size": -1}, "integer"),
         ({"root_hash": "AB" * 32}, "hex"),
         ({"timestamp": "2026-12-03"}, "timezone"),
@@ -281,6 +286,22 @@ def test_sth_pinned_and_supplied() -> None:
 def test_sth_shape(doc: dict[str, Any], match: str) -> None:
     with pytest.raises(LogError, match=match):
         verify_sth({**sth(1, bytes(32)), **doc}, keyset=KEYS)
+
+
+def test_sth_empty_root_alg_and_vexlari_name() -> None:
+    with pytest.raises(LogError, match="empty-tree root"):
+        verify_sth(sth(0, bytes(32)), keyset=KEYS)
+    assert verify_sth(sth(0, EMPTY_ROOT), keyset=KEYS).tree_size == 0
+    with pytest.raises(LogError, match="VEXLARI STH must be for log"):
+        verify_sth(sth(1, bytes(32), log="other"), keyset=KEYS)
+    with pytest.raises(LogError, match="VEXLARI STH must be for log"):
+        verify_sth(sth(1, bytes(32), origin="example.org/log"), keyset=KEYS)
+    # Own logs (supplied key) may use any name.
+    assert verify_sth(sth(1, bytes(32), log="mine"), public_key_pem=ES.pem).log == "mine"
+    doc = sth(1, bytes(32))
+    doc["signature"] = {**doc["signature"], "alg": "RS256"}
+    with pytest.raises(LogError, match="alg must be one of"):
+        verify_sth(doc, public_key_pem=ES.pem)
 
 
 def test_sth_signature_failures() -> None:

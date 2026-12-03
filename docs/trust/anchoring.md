@@ -24,8 +24,8 @@ pip install 'vexlari-proving-ground[anchor]'
 ## Verify
 
 ```
-pg anchor verify day.ots --sth sth.json --block-header <160 hex | file>
 pg anchor verify day.ots --digest <64 hex>
+pg anchor verify day.ots --sth sth.json --header <160 hex | file> --expected-block-hash <64 hex>
 ```
 
 The proof must timestamp exactly the digest with SHA-256 as its file hash operation. Results:
@@ -33,19 +33,27 @@ The proof must timestamp exactly the digest with SHA-256 as its file hash operat
 | Status | Meaning | Exit |
 |---|---|---|
 | `pending` | only calendar attestations; not yet in Bitcoin. Upgrade the proof later (`ots upgrade`). | 3 |
-| `unverified` | the proof claims a Bitcoin block, but no header was supplied, so **nothing about Bitcoin was checked**. Never reported as anchored. | 3 |
-| `verified` | the commitment equals the Merkle root of the supplied 80-byte header, and the header's proof of work meets its own difficulty target. | 0 |
+| `unverified` | the proof claims a Bitcoin block, but either no header was supplied or the header was **not authenticated** by a trusted block hash. Nothing about Bitcoin is established. Never reported as anchored. | 3 |
+| `verified` | the commitment equals the Merkle root of the supplied 80-byte header, the header's double-SHA-256 hash equals the block hash you passed with `--expected-block-hash`, and its proof of work is within the Bitcoin mainnet range and met. | 0 |
 
-The tool never fetches anything. Get the header for the attested height from a source you
-trust, for example your own Bitcoin node:
+### Why a trusted block hash is required
+A header's own proof of work does not authenticate it: anyone can build a header that commits
+to the proof and meets a low difficulty target, cheaply. The verifier therefore rejects
+targets easier than the mainnet limit (`nBits` 0x1d00ffff) and reports `verified` only when
+the header hashes to a block hash **you** obtained from a source you trust. The trust in the
+result is exactly the trust in that hash.
+
+The block **height** shown comes from the attestation inside the proof; the header neither
+contains nor proves it. Look up the hash for that height yourself, for example on your own
+Bitcoin node:
 
 ```
-bitcoin-cli getblockheader "$(bitcoin-cli getblockhash <height>)" false
+H=$(bitcoin-cli getblockhash <height>)
+pg anchor verify day.ots --digest <hex> --header "$(bitcoin-cli getblockheader $H false)" --expected-block-hash $H
 ```
 
-That the header is on the Bitcoin best chain at that height rests on **where you got it**
-(your node, or an explorer you choose to trust); the tool checks the header's internal
-consistency and the commitment, not chain membership. The `ots verify` command of the
-OpenTimestamps client can do the same lookup against a local node.
+The tool never fetches anything and does not check that the block is on the Bitcoin best chain;
+that rests on where you got the hash (your node, or an explorer you choose to trust). The
+`ots verify` command of the OpenTimestamps client can do the lookup against a local node.
 
 Caps: proof files at most 64 KiB.

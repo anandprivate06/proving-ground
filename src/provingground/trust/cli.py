@@ -1,8 +1,9 @@
 """``pg cred``, ``pg log`` and ``pg anchor``: offline-first trust-layer verification commands.
 
 Every input file is read with a size cap; nothing touches the network unless a flag says so
-(``--resolve-did``, ``--fetch-status``). Exit codes: 0 verified, 1 failed or error,
-3 (``pg anchor verify`` only) not yet verifiable: pending or no block header supplied.
+(``--resolve-did``, ``--fetch-status``). Exit codes: 0 verified, 1 failed or error, 3 not
+fully verified: for ``pg cred verify`` the revocation status was not checked (no status
+source given); for ``pg anchor verify`` the anchor is pending or unauthenticated.
 """
 
 from __future__ import annotations
@@ -69,7 +70,7 @@ def cmd_cred_verify(args: argparse.Namespace) -> int:
     )
     if args.json:
         print(json.dumps(result.to_dict(), indent=2))
-        return 0
+        return 0 if result.status_checked else EXIT_NOT_YET
     subject = result.credential["credentialSubject"]
     source = (
         "pinned VEXLARI keyset"
@@ -88,10 +89,8 @@ def cmd_cred_verify(args: argparse.Namespace) -> int:
     for s in result.status:
         print(f"  status {s.purpose} [{s.index}]: {s.label}")
     if not result.status_checked:
-        print(
-            "  warning: revocation status NOT fully checked; pass --status-list FILE or "
-            "--fetch-status"
-        )
+        print("  revocation status NOT checked (exit 3): pass --status-list FILE or --fetch-status")
+        return EXIT_NOT_YET
     return 0
 
 
@@ -155,7 +154,7 @@ def _header(value: str) -> bytes:
     if not (len(text) == 160 and _HEX.fullmatch(text)):
         text = _read(Path(value), 1024).decode("ascii", "replace").strip()
     if len(text) != 160 or not _HEX.fullmatch(text):
-        raise ValueError("--block-header must be 160 hex characters (80 bytes) or such a file")
+        raise ValueError("--header must be 160 hex characters (80 bytes) or such a file")
     return bytes.fromhex(text)
 
 
@@ -173,23 +172,26 @@ def cmd_anchor_verify(args: argparse.Namespace) -> int:
         _read(args.path, MAX_PROOF_BYTES),
         digest,
         block_headers=[_header(h) for h in args.block_header or []],
+        expected_block_hashes=args.expected_block_hash or [],
     )
     if args.json:
         print(json.dumps(result.to_dict(), indent=2))
     elif result.status == "verified":
         when = result.block_time.isoformat() if result.block_time else "?"
         print(
-            f"anchor: VERIFIED against the supplied block header: digest {digest.hex()} is "
-            f"committed in Bitcoin block {result.height} ({result.block_hash}, time {when}). "
-            "That the header is on the Bitcoin best chain rests on where you obtained it. "
+            f"anchor: VERIFIED: digest {digest.hex()} is committed in the Bitcoin block with "
+            f"hash {result.block_hash} (time {when}), the hash you supplied as trusted. "
+            f"Height {result.height} comes from the proof's attestation and is not proven by "
+            "the header; that the block is on the best chain rests on where you got its hash. "
             "This proves the hash existed by then, not that any result is correct."
         )
     elif result.status == "unverified":
         heights = sorted({a.height for a in result.attestations if a.height is not None})
         print(
-            f"anchor: UNVERIFIED: the proof claims Bitcoin block(s) {heights}; nothing was "
-            "checked against Bitcoin. Supply the 80-byte header with --block-header (from your "
-            "own node: bitcoin-cli getblockheader <hash> false)."
+            f"anchor: UNVERIFIED ({result.reason}): the proof claims Bitcoin block height(s) "
+            f"{heights} (from the attestation); nothing was authenticated against Bitcoin. "
+            "From your own node: H=$(bitcoin-cli getblockhash <height>), then pass "
+            '--header "$(bitcoin-cli getblockheader $H false)" --expected-block-hash $H.'
         )
     else:
         print(
@@ -267,10 +269,19 @@ def add_trust_commands(sub: Any) -> None:
         "--public-key", type=Path, help="verify --sth with this key instead (not VEXLARI)"
     )
     av.add_argument(
+        "--header",
         "--block-header",
+        dest="block_header",
         action="append",
         metavar="HEX|FILE",
-        help="80-byte Bitcoin block header (160 hex) from a source you trust (repeatable)",
+        help="80-byte Bitcoin block header (160 hex) or a file holding it (repeatable)",
+    )
+    av.add_argument(
+        "--expected-block-hash",
+        action="append",
+        metavar="HASH",
+        help="block hash (64 hex) from a source you trust, e.g. your node's getblockhash "
+        "<height>; without it a header never yields 'verified' (repeatable)",
     )
     av.add_argument("--json", action="store_true", help="machine-readable output")
     av.set_defaults(func=cmd_anchor_verify)

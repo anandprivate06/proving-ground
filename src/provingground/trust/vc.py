@@ -446,6 +446,10 @@ def _entry_params(entry: Mapping[str, Any]) -> tuple[str, int, str, int]:
         raise CredentialError("statusListIndex is too large")
     if isinstance(size, bool) or not isinstance(size, int) or not 1 <= size <= MAX_STATUS_SIZE:
         raise CredentialError(f"statusSize must be an integer from 1 to {MAX_STATUS_SIZE}")
+    messages = entry.get("statusMessage")
+    if size > 1 and (not isinstance(messages, list) or len(messages) != 2**size):
+        # Bitstring Status List v1.0 section 2.1: statusMessage is required when statusSize > 1.
+        raise CredentialError("statusSize > 1 needs a statusMessage list of 2^statusSize items")
     return purpose, int(index_text), url, size
 
 
@@ -463,13 +467,21 @@ def verify_status_list_credential(
     _check_signature(jws, key)
     cred = jws.payload
     types = cred.get("type")
-    if not isinstance(types, list) or STATUS_LIST_CREDENTIAL_TYPE not in types:
+    if (
+        not isinstance(types, list)
+        or STATUS_LIST_CREDENTIAL_TYPE not in types
+        or "VerifiableCredential" not in types
+    ):
         raise CredentialError(
-            f"status list credential type must include {STATUS_LIST_CREDENTIAL_TYPE}"
+            "status list credential type must include VerifiableCredential and "
+            f"{STATUS_LIST_CREDENTIAL_TYPE}"
         )
     context = cred.get("@context")
     if not isinstance(context, list) or not context or context[0] != VC_CONTEXT:
         raise CredentialError(f"@context must start with {VC_CONTEXT}")
+    if "validUntil" not in cred:
+        # Freshness: without an end of validity an old list could be replayed forever.
+        raise CredentialError("status list credential must have validUntil (freshness)")
     _check_common(cred, now or utcnow())
     subject = cred.get("credentialSubject")
     if not isinstance(subject, dict) or subject.get("type") != "BitstringStatusList":
@@ -570,4 +582,10 @@ def verify_credential(
             )
             known.add(url)
     result.status = check_status(credential, lists)
+    if (status_list_tokens or fetch_status) and not result.status_checked:
+        unchecked = next(s for s in result.status if s.status is None)
+        raise CredentialError(
+            f"no supplied status list matches {unchecked.list_url} (entry {unchecked.purpose}); "
+            "a status source was given, so an unchecked entry fails"
+        )
     return result

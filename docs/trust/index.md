@@ -21,7 +21,7 @@ The anchoring is not a cryptocurrency feature; no tokens are involved.
 Every verifier works offline by default. Two opt-in flags fetch over https with size and time
 caps and no redirects: `pg cred verify --resolve-did` (the issuer's DID document) and
 `pg cred verify --fetch-status` (the status list credential). `pg anchor verify` never fetches
-anything: you supply the Bitcoin block header from a source you trust.
+anything: you supply the Bitcoin block header and a block hash from a source you trust.
 
 ## Self-assessed versus VEXLARI-verified
 Unchanged ([ADR-0008](../adr/0008-self-assessed-vs-verified.md)): open-source runs are
@@ -35,8 +35,10 @@ VEXLARI key".
 pg cred verify CRED [--scorecard SC] [--status-list FILE ... | --fetch-status] [--resolve-did] [--json]
 pg log verify-inclusion --sth STH --proof PROOF (--leaf-hash HEX | --entry FILE) [--public-key PEM]
 pg log verify-consistency --old-sth STH --new-sth STH --proof PROOF [--public-key PEM]
-pg anchor verify PROOF.ots (--digest HEX | --sth STH) [--block-header HEX|FILE ...] [--json]
+pg anchor verify PROOF.ots (--digest HEX | --sth STH) [--header HEX|FILE --expected-block-hash HASH ...] [--json]
 ```
 
-Exit codes: 0 verified, 1 failed or error, 3 (`pg anchor verify` only) not yet verifiable
-(pending, or no block header supplied).
+Exit codes: 0 verified, 1 failed or error, 3 not fully verified: for `pg cred verify` the
+credential is valid but its revocation status was not checked (no `--status-list` or
+`--fetch-status`); for `pg anchor verify` the anchor is pending or not authenticated by a
+trusted block hash.

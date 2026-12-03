@@ -54,13 +54,17 @@ service serves it with inclusion proofs.
 ## Signed tree head (STH)
 
 ```json
-{"format": "vexlari-sth/1", "log": "vexlari-proving-log-1", "tree_size": 42,
+{"format": "vexlari-sth/1", "log": "vexlari-proving-log-1",
+ "origin": "proving.vexlari.tech/log/1", "tree_size": 42,
  "root_hash": "<64 hex>", "timestamp": "2026-12-03T00:00:00Z",
  "signature": {"alg": "ES256", "key_id": "…", "value": "<base64url>"}}
 ```
 
 The signature uses the Scorecard envelope: RFC 8785 canonical JSON of the document without
-`signature`, signed with a pinned key. Unknown members are rejected.
+`signature`, signed with a pinned key (ES256 or PS256). Unknown members are rejected. An STH
+checked against the pinned keyset must name the VEXLARI log (`log` and `origin` above); with
+`--public-key` any log name is accepted and the output says the key is not a VEXLARI key. A
+tree of size 0 must carry the empty-tree root `SHA-256("")`, also in consistency checks.
 
 ## Proofs
 JSON with the member names of RFC 9162 section 4:

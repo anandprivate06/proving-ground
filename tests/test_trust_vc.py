@@ -267,7 +267,10 @@ def test_status_suspended_and_message_purpose() -> None:
     with pytest.raises(CredentialRevoked, match="suspended"):
         verify(token, status_list_tokens=[sl])
     url2 = "https://proving.vexlari.tech/credentials/status/3"
-    entries[1].update(statusPurpose="message", statusSize=2, statusListCredential=url2)
+    messages = [{"status": f"0x{i}", "message": f"m{i}"} for i in range(4)]
+    entries[1].update(
+        statusPurpose="message", statusSize=2, statusListCredential=url2, statusMessage=messages
+    )
     token = ES.jws(credential(credentialStatus=entries))
     lists = [
         ES.jws(status_list()),
@@ -277,10 +280,11 @@ def test_status_suspended_and_message_purpose() -> None:
     assert [s.status for s in result.status] == [0, 1]
 
 
-def test_status_list_other_url_is_not_checked() -> None:
+def test_status_list_other_url_fails_when_a_source_is_given() -> None:
     sl = ES.jws(status_list(url="https://proving.vexlari.tech/credentials/status/2"))
-    result = verify(ES.jws(credential()), status_list_tokens=[sl])
-    assert result.status[0].status is None
+    with pytest.raises(CredentialError, match="no supplied status list matches"):
+        verify(ES.jws(credential()), status_list_tokens=[sl])
+    assert vc.check_status(credential(), [])[0].status is None
 
 
 @pytest.mark.parametrize(
@@ -289,6 +293,11 @@ def test_status_list_other_url_is_not_checked() -> None:
         (status_list(purpose="suspension"), "does not serve purpose"),
         (status_list(size_bytes=1024), "fewer than"),
         (status_list(type=["VerifiableCredential"]), "BitstringStatusListCredential"),
+        (status_list(type=["BitstringStatusListCredential"]), "VerifiableCredential"),
+        (
+            {k: v for k, v in status_list().items() if k != "validUntil"},
+            "must have validUntil",
+        ),
         (status_list(issuer="did:web:evil.example"), "issuer must be"),
         (status_list(validUntil="2026-12-02T00:00:00Z"), "expired"),
         (status_list(**{"@context": ["x"]}), "@context"),
@@ -320,6 +329,8 @@ def test_status_index_out_of_range() -> None:
         ({"statusListIndex": "1" * 13}, "too large"),
         ({"statusSize": 9}, "statusSize"),
         ({"statusSize": True}, "statusSize"),
+        ({"statusSize": 2}, "statusMessage"),
+        ({"statusSize": 2, "statusMessage": [{}] * 3}, "statusMessage"),
     ],
 )
 def test_entry_params(entry: dict[str, Any], match: str) -> None:
@@ -493,16 +504,18 @@ def test_cli_cred_verify(tmp_path: Path, pinned: None, capsys: pytest.CaptureFix
     scp.write_text(json.dumps(sc))
     sl = tmp_path / "sl.jwt"
     sl.write_text(ES.jws(status_list()))
-    assert main(["cred", "verify", str(cred)]) == 0
+    assert main(["cred", "verify", str(cred)]) == 3
     out = capsys.readouterr().out
-    assert "pinned VEXLARI keyset" in out and "NOT fully checked" in out
+    assert "pinned VEXLARI keyset" in out and "NOT checked (exit 3)" in out
     assert (
         main(["cred", "verify", str(cred), "--scorecard", str(scp), "--status-list", str(sl)]) == 0
     )
     out = capsys.readouterr().out
     assert "hash and key fields match" in out and "clear" in out and "NOT" not in out
-    assert main(["cred", "verify", str(cred), "--json"]) == 0
+    assert main(["cred", "verify", str(cred), "--json"]) == 3
     assert json.loads(capsys.readouterr().out)["key_source"] == "pinned"
+    assert main(["cred", "verify", str(cred), "--json", "--status-list", str(sl)]) == 0
+    capsys.readouterr()
     sl.write_text(ES.jws(status_list((94567,))))
     assert main(["cred", "verify", str(cred), "--status-list", str(sl)]) == 1
     assert "revoked" in capsys.readouterr().err
@@ -514,7 +527,7 @@ def test_cli_cred_resolve_did_label(
     monkeypatch.setattr(vc, "_default_fetch", lambda u, m: json.dumps(did_doc(ES)).encode())
     cred = tmp_path / "c.jwt"
     cred.write_text(ES.jws(credential()))
-    assert main(["cred", "verify", str(cred), "--resolve-did"]) == 0
+    assert main(["cred", "verify", str(cred), "--resolve-did"]) == 3
     assert "did:web document fetched" in capsys.readouterr().out
 
 
@@ -545,6 +558,16 @@ def test_get_bytes_caps_and_redirects() -> None:
                 self.send_header("Location", "http://127.0.0.1/elsewhere")
                 self.end_headers()
                 return
+            if self.path == "/slow":
+                import time
+
+                self.send_response(200)
+                self.end_headers()
+                for _ in range(20):
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+                    time.sleep(0.1)
+                return
             if self.path == "/missing":
                 self.send_response(404)
                 self.end_headers()
@@ -567,6 +590,8 @@ def test_get_bytes_caps_and_redirects() -> None:
             get_bytes(base + "/ok", timeout=5, max_bytes=10, https_only=False)
         with pytest.raises(HTTPCallError, match="redirect"):
             get_bytes(base + "/redirect", timeout=5, max_bytes=100, https_only=False)
+        with pytest.raises(HTTPCallError, match="exceeded"):
+            get_bytes(base + "/slow", timeout=0.5, max_bytes=100, https_only=False)
         with pytest.raises(HTTPCallError, match="HTTP 404"):
             get_bytes(base + "/missing", timeout=5, max_bytes=100, https_only=False)
         with pytest.raises(HTTPCallError, match="failed"):

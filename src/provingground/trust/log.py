@@ -17,7 +17,8 @@ memory.
 
 A signed tree head (STH) commits to the whole log at one size. Format ``vexlari-sth/1``::
 
-    {"format": "vexlari-sth/1", "log": "<log name>", "tree_size": 42,
+    {"format": "vexlari-sth/1", "log": "vexlari-proving-log-1",
+     "origin": "proving.vexlari.tech/log/1", "tree_size": 42,
      "root_hash": "<64 hex>", "timestamp": "2026-12-03T00:00:00Z",
      "signature": {"alg": "ES256", "key_id": "...", "value": "<base64url>"}}
 
@@ -39,7 +40,7 @@ from datetime import datetime
 from typing import Any
 
 from provingground.jcs import canonicalize
-from provingground.trust import Keyset, TrustError, verify_pinned_document
+from provingground.trust import ALGS, Keyset, TrustError, verify_pinned_document
 from provingground.trust._codec import parse_datetime_stamp, parse_hex32
 
 STH_FORMAT = "vexlari-sth/1"
@@ -226,6 +227,8 @@ def verify_consistency(
         raise LogError("root hashes must be 32 bytes")
     if first_size > second_size:
         raise LogError("tree_size_1 must not exceed tree_size_2")
+    if first_size == 0 and first_root != EMPTY_ROOT:
+        raise LogError("a tree of size 0 must have the empty-tree root hash")
     if first_size == second_size:
         if path:
             raise LogError("consistency proof between equal sizes must be empty")
@@ -300,20 +303,31 @@ def verify_sth(
 
     if not isinstance(doc, Mapping) or doc.get("format") != STH_FORMAT:
         raise LogError(f"signed tree head must declare format {STH_FORMAT!r}")
-    allowed = {"format", "log", "tree_size", "root_hash", "timestamp", "signature"}
+    allowed = {"format", "log", "origin", "tree_size", "root_hash", "timestamp", "signature"}
     extra = set(doc) - allowed
     if extra:
         raise LogError(f"unknown STH members: {', '.join(sorted(extra))[:200]}")
-    log = doc.get("log")
-    if not isinstance(log, str) or not 0 < len(log) <= MAX_LOG_NAME:
-        raise LogError(f"STH log must be a non-empty string of at most {MAX_LOG_NAME} characters")
+    log, origin = doc.get("log"), doc.get("origin")
+    for name, value in (("log", log), ("origin", origin)):
+        if not isinstance(value, str) or not 0 < len(value) <= MAX_LOG_NAME:
+            raise LogError(
+                f"STH {name} must be a non-empty string of at most {MAX_LOG_NAME} characters"
+            )
+    log = str(log)
     size = _check_size(doc.get("tree_size"), "tree_size")
     try:
         root = parse_hex32(doc.get("root_hash"), "root_hash")
         ts = parse_datetime_stamp(doc.get("timestamp"), "timestamp")
     except ValueError as exc:
         raise LogError(str(exc)) from None
+    if size == 0 and root != EMPTY_ROOT:
+        raise LogError("an STH of size 0 must carry the empty-tree root hash")
+    sig = doc.get("signature")
+    if not isinstance(sig, Mapping) or sig.get("alg") not in ALGS:
+        raise LogError(f"STH signature alg must be one of {', '.join(ALGS)}")
     if public_key_pem is None:
+        if (log, origin) != (LOG_NAME, LOG_ORIGIN):
+            raise LogError(f"a VEXLARI STH must be for log {LOG_NAME!r} with origin {LOG_ORIGIN!r}")
         try:
             key_id = verify_pinned_document(doc, keyset, what="a signed tree head")
         except TrustError as exc:

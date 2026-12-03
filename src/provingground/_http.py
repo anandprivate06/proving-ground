@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -95,9 +96,22 @@ def get_bytes(url: str, *, timeout: float, max_bytes: int, https_only: bool = Tr
         raise HTTPCallError("only https URLs are fetched")
     check_url(url, authenticated=False)
     req = urllib.request.Request(url, method="GET")  # noqa: S310 - scheme checked above
+    deadline = time.monotonic() + timeout
+    chunks: list[bytes] = []
+    total = 0
     try:
+        # ``timeout`` bounds each socket operation; the deadline bounds the whole download,
+        # so a server that drips one byte at a time cannot hold the verifier.
         with _OPENER.open(req, timeout=timeout) as resp:
-            raw: bytes = resp.read(max_bytes + 1)
+            while total <= max_bytes:
+                if time.monotonic() > deadline:
+                    raise HTTPCallError(f"request to {url} exceeded {timeout} s")
+                chunk = resp.read(min(65536, max_bytes + 1 - total))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+        raw = b"".join(chunks)
     except HTTPCallError:
         raise
     except urllib.error.HTTPError as exc:

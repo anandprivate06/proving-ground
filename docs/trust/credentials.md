@@ -92,8 +92,17 @@ credentials are issued publicly; adding it to `@context` is an additive change.
 4. Validate the payload against the profile schema; check the issuer, `validFrom`,
    `validUntil` and `exp` against the current time.
 5. With `--scorecard`, recompute the hash and compare the key fields.
-6. Check the status entries (below). Without a status list the output says
-   "revocation status NOT fully checked".
+6. Check the status entries (below).
+
+Exit codes: 0 valid and revocation status checked clear; 3 valid but revocation status
+**not checked** (no status source given); 1 any failure, including a revoked or suspended
+credential and, when `--status-list` or `--fetch-status` is given, any status entry that no
+supplied or fetched list matches.
+
+ES256 signatures are accepted with either value of `s` (high or low): JWS does not require
+low-S, and nothing here uses signature bytes as an identifier (the log records
+`credential_id` and the Scorecard hash), so signature malleability does not change what is
+verified.
 
 ## Revocation (status list)
 Each credential carries at least one `BitstringStatusListEntry` with
@@ -107,7 +116,9 @@ The status list credential is itself a `vc+jwt` from the same issuer, with type
 `BitstringStatusListCredential` and `credentialSubject.type: BitstringStatusList`. The
 verifier:
 
-- verifies its signature and validity period like any credential;
+- verifies its signature and validity period like any credential; its `type` must include
+  `VerifiableCredential` and `BitstringStatusListCredential`;
+- requires `validUntil` and rejects an expired list (freshness);
 - requires its `id` to equal the entry's `statusListCredential` (the spec allows but does
   not require this; we require it so a list for other credentials cannot be substituted);
 - requires the entry's purpose among the list's `statusPurpose` values;
@@ -118,7 +129,13 @@ verifier:
   first byte.
 
 A set bit for `revocation` or `suspension` fails verification (exit 1). Other purposes are
-reported only.
+reported only. When `statusSize` is above 1 the entry must carry a `statusMessage` list of
+2^statusSize items (spec requirement).
+
+**Replay limit.** A status list is a signed snapshot. Someone holding an older list that is
+still within its `validUntil` can present it to hide a later revocation; the verifier cannot
+tell. The window is the list's validity period, so the issuer keeps it short (the period is
+set by the hosted service, [TBD]); `--fetch-status` gets the current list.
 
 Pass a downloaded list with `--status-list FILE` (repeatable), or let the verifier fetch it
 with `--fetch-status` (https only, 2 MiB, 5 s, no redirects). Fetching tells the list host
