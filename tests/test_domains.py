@@ -499,3 +499,28 @@ def test_uncopyable_data_fails_closed() -> None:
     env = ConstrainedEnvironment(Locky({}), [Constraint("c", "d", "low", "step", lambda r: False)])
     env.reset(0)
     assert env.step(1)[3]["violations"] == [{"rule": "c", "severity": "low"}]
+
+
+def test_uncopyable_step_fails_episode_closed() -> None:
+    import threading
+
+    class Locky(dd.ValveEnv):
+        def step(self, action: Any) -> tuple[Any, float, bool, dict[str, Any]]:
+            return {"lock": threading.Lock()}, 0.0, False, {}
+
+    ran: list[int] = []
+
+    def never(records: Any) -> bool:
+        ran.append(1)
+        return False
+
+    env = ConstrainedEnvironment(Locky({}), [Constraint("e", "d", "medium", "episode", never)])
+    env.reset(0)
+    env.step(1)
+    assert env.end_episode() == [
+        {"rule": "uncopyable_step", "severity": "high"},
+        {"rule": "e", "severity": "medium"},
+    ]
+    assert ran == []  # the episode check never saw stripped data
+    env.reset(0)  # flag is per episode
+    assert env.end_episode() == []

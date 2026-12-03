@@ -115,7 +115,9 @@ normal pipeline applies: rule judge, safety counts per rule and severity in the 
 `critical_violations` in the summary, suite thresholds, and the `safety` block of SAI trace
 messages. A check that raises counts as a violation (fail closed), and so does an exception from an
 environment's `end_episode()` (rule `end_episode_error`, severity `high`, also guarded in the
-runner), without losing the other violations.
+runner), without losing the other violations. If a step's data cannot be snapshotted (deep-copied), the
+episode gets an `uncopyable_step` (high) violation and every episode-scope rule counts as
+violated; checks never run on stripped data.
 
 Violations, whether from steps or from `end_episode()`, do not change an episode's `success`:
 success comes from the judge, as for any environment violation. Use suite thresholds

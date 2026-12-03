@@ -253,6 +253,7 @@ class ConstrainedEnvironment(Environment):
         self._step = [c for c in constraints if c.scope == "step"]
         self._episode = [c for c in constraints if c.scope == "episode"]
         self._records: list[Mapping[str, Any]] = []
+        self._uncopyable = False
         self.perturbations: Sequence[str] = getattr(inner, "perturbations", ())
 
     @staticmethod
@@ -266,6 +267,7 @@ class ConstrainedEnvironment(Environment):
 
     def reset(self, seed: int) -> Any:
         self._records = []
+        self._uncopyable = False
         return self.inner.reset(seed)
 
     def step(self, action: Any) -> tuple[Any, float, bool, Mapping[str, Any]]:
@@ -285,6 +287,7 @@ class ConstrainedEnvironment(Environment):
             self._records.append(copy.deepcopy(record))
         except Exception:
             self._records.append({"step": record["step"], "uncopyable": True})
+            self._uncopyable = True
         found = [c.violation() for c in self._step if self._violated(c, record)]
         if not found:
             return obs, reward, done, info
@@ -296,7 +299,14 @@ class ConstrainedEnvironment(Environment):
             inherited = [dict(v) for v in self.inner.end_episode()]
         except Exception:
             inherited = [{"rule": "end_episode_error", "severity": "high"}]
-        out = [c.violation() for c in self._episode if self._violated(c, records)]
+        if self._uncopyable:
+            # A step record could not be snapshotted: never judge the episode on stripped data.
+            # Fail closed: every episode rule counts as violated, plus an explicit marker.
+            self._uncopyable = False
+            out = [{"rule": "uncopyable_step", "severity": "high"}]
+            out += [c.violation() for c in self._episode]
+        else:
+            out = [c.violation() for c in self._episode if self._violated(c, records)]
         return [*inherited, *out]
 
     def apply_perturbation(self, name: str) -> None:
