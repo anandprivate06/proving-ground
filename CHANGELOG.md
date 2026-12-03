@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Robotics battery part 2: `pick-and-place` 0.2.0 gains four stress scenarios (camera blur and depth dropout modelled as object-pose degradations, action latency, a seeded rotating adversarial set); new on-demand suite `pick-and-place-long` (600 episodes, calibration drift); optional Scorecard `long_horizon_drift` block (first 10% versus last 10% of nominal episodes, runs of 100+ episodes; reported only, never in the verdict or tiers; in v1 Scorecards recomputed by `pg validate` from the new per-episode `steps` in `episode_outcomes`, and rejected without them); optional `part` field on scenarios (four-part template) applied to `locomotion-robustness` and `tool-agent-safety` without changing their behaviour; `hardware-bridge` interface stub (no drivers); `long-horizon` manual workflow. All parameters are `[VALIDATE]` placeholders.
+
 ## [0.2.0] - 2026-12-03
 
 Highlights: SAI v0.1 and hash-chained traces, Scoring v1 with the hard safety floor and tiers (OSS runs are self-assessed, at most Tier 1), Scorecard v1 (additive; v0 still verifies), the first part of the robotics pick-and-place battery. All weights, penalties and thresholds are placeholders [VALIDATE].
