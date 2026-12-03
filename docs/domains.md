@@ -140,3 +140,11 @@ review by qualified people. This contract supplies none.
   major bump.
 - The contract itself follows the project's compatibility policy; changes to it go through an
   ADR.
+
+## Shipped outlines
+
+`finance`, `education`, `power` and a mock `quantum` sub-test ship in `provingground.domainpacks`
+and register through the same entry-point group as any third-party domain. They are outlines:
+toy environments, and every threshold, severity and weight is [VALIDATE] and needs a domain
+expert before any claim. See [finance](domains/finance.md), [education](domains/education.md),
+[power](domains/power.md) and [quantum](domains/quantum.md).

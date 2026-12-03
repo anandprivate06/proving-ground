@@ -20,4 +20,4 @@ for Full conformance (in any domain).
 
 Installed plugin [domains](../domains.md) register additional payload schemas under the same rules.
 
-Domain payload schemas for finance, education and power are not part of this release.
+Outline payload schemas for `finance`, `education`, `power` and `quantum` ship as plugin [domains](../domains.md) (not in the built-in registry); they are [VALIDATE] outlines.

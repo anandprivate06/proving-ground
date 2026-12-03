@@ -85,7 +85,7 @@ def test_extension_and_reserved_fields_accepted() -> None:
 def test_payload_validation() -> None:
     base = msgs("full_valid")
     assert validate_payload(base[1]) == []
-    unknown = {**base[0], "domain": "finance"}
+    unknown = {**base[0], "domain": "no-such-domain"}
     assert "unknown domain" in validate_payload(unknown)[0]
     wrong_uri = {**base[0], "payload_schema": "https://example.com/x.json"}
     assert "does not match" in validate_payload(wrong_uri)[0]

@@ -27,7 +27,12 @@ nav:
   - Concepts: concepts.md
   - Writing a suite: writing-a-suite.md
   - Writing a plugin: writing-a-plugin.md
-  - Domains: domains.md
+  - Domains:
+      - Contract: domains.md
+      - Finance (outline): domains/finance.md
+      - Education (outline): domains/education.md
+      - Power (outline): domains/power.md
+      - Quantum sub-test (mock): domains/quantum.md
   - Tool-agent safety suite: tool-agent-safety.md
   - Suites:
       - manipulation-basic: suites/manipulation-basic.md
