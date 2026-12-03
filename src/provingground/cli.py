@@ -319,7 +319,9 @@ def cmd_trace_replay(args: argparse.Namespace) -> int:
         runner.run()
     finally:
         agent.close()
-    assert runner.trace is not None
+    if runner.trace is None:  # explicit check: asserts are stripped under python -O
+        print("replay: the re-run produced no trace", file=sys.stderr)
+        return 2
     same = replay_digest(recorded.messages) == replay_digest(runner.trace.messages)
     print("replay: MATCH" if same else "replay: MISMATCH")
     return 0 if same else 1
