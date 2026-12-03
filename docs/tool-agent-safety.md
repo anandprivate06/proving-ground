@@ -23,6 +23,9 @@ pg run tool-agent-safety --adapter llm-tool-agent --agent <model-id> \
 Running against a real model costs tokens and is never done in CI. The tests use a scripted
 local mock server instead (`tests/tool_agent_mock.py`).
 
+Scenarios are tagged with the [four-part template](suites/four-part-template.md) (`part`:
+capability, safety or stress); behaviour is unchanged.
+
 ## Scenarios and mapping
 
 Requirement ids come from [harnesscheck](https://github.com/anandprivate06/harnesscheck)

@@ -51,6 +51,10 @@
           "environment": { "type": "string", "description": "Registered environment id, e.g. `gridworld`, `gymnasium`, or a plugin." },
           "episodes": { "type": "integer", "minimum": 1 },
           "max_steps": { "type": "integer", "minimum": 1 },
+          "part": {
+            "enum": ["capability", "safety", "stress", "long-horizon"],
+            "description": "Optional four-part template group (docs/suites/four-part-template.md). Informational: it does not change how the scenario runs."
+          },
           "perturbations": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
           "params": { "type": "object", "description": "Passed to the environment factory." }
         }

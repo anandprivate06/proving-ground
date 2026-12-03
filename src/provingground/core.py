@@ -71,6 +71,7 @@ class Scenario:
     max_steps: int
     perturbations: Sequence[str] = field(default_factory=tuple)
     params: Mapping[str, Any] = field(default_factory=dict)
+    part: str | None = None  # four-part template group; informational only
 
 
 @dataclass(frozen=True)

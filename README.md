@@ -14,8 +14,8 @@ regulation or standard.
 violations, robustness, latency, compute and cost per task.
 
 **Status: alpha (0.1.1).** Core runner, adapters, metrics, judges, docker
-sandbox and five suites are in place: `gridworld-demo`, `manipulation-basic`,
-`locomotion-robustness` and `pick-and-place` (MuJoCo extra), and `tool-agent-safety`. Schemas are v0 drafts.
+sandbox and six suites are in place: `gridworld-demo`, `manipulation-basic`,
+`locomotion-robustness`, `pick-and-place` and `pick-and-place-long` (MuJoCo extra), and `tool-agent-safety`. Schemas are v0 drafts.
 
 ## Quickstart (under a minute)
 

@@ -103,6 +103,45 @@ class Robustness(Metric):
         }
 
 
+class Drift(Metric):
+    """Early-versus-late nominal episodes of a long run (drift in success and episode length).
+
+    Reported only with at least :data:`DRIFT_MIN_EPISODES` nominal episodes; shorter runs omit
+    the key, so existing suites are unaffected. The early and late windows are each
+    ``DRIFT_WINDOW_FRACTION`` of the nominal episodes, in run order.
+    """
+
+    name = "drift"
+    MIN_EPISODES = 100
+    WINDOW_FRACTION = 0.1
+
+    def __init__(self) -> None:
+        self.outcomes: list[tuple[bool, int]] = []
+
+    def update(self, step_info: Mapping[str, Any]) -> None:
+        if _is_end(step_info) and step_info.get("perturbation") is None:
+            self.outcomes.append((bool(step_info.get("success")), int(step_info.get("steps", 0))))
+
+    def result(self) -> Mapping[str, Any]:
+        n = len(self.outcomes)
+        if n < self.MIN_EPISODES:
+            return {}
+        w = max(1, round(n * self.WINDOW_FRACTION))
+        early, late = self.outcomes[:w], self.outcomes[-w:]
+        e_rate = sum(s for s, _ in early) / w
+        l_rate = sum(s for s, _ in late) / w
+        return {
+            "drift": {
+                "window": w,
+                "early_success": e_rate,
+                "late_success": l_rate,
+                "success_delta": l_rate - e_rate,
+                "early_mean_steps": sum(t for _, t in early) / w,
+                "late_mean_steps": sum(t for _, t in late) / w,
+            }
+        }
+
+
 class Latency(Metric):
     """Per-step agent decision latency in milliseconds (wall clock)."""
 
@@ -229,6 +268,7 @@ DEFAULT_METRICS: tuple[type[Metric], ...] = (
     SuccessRate,
     SafetyViolations,
     Robustness,
+    Drift,
     Latency,
     Compute,
 )

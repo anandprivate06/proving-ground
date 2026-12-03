@@ -115,6 +115,7 @@ def parse_suite(data: Mapping[str, Any]) -> Suite:
             max_steps=s["max_steps"],
             perturbations=tuple(s.get("perturbations", ())),
             params=dict(s.get("params", {})),
+            part=s.get("part"),
         )
         for s in data["scenarios"]
     )

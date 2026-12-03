@@ -7,6 +7,9 @@ pip install 'vexlari-proving-ground[mujoco]'
 pg run locomotion-robustness --agent examples/ant_gait_agent.py --out scorecard.json
 ```
 
+Four-part template: the scenario is tagged `part: stress`; see the
+[template mapping](four-part-template.md). Behaviour is unchanged.
+
 ## Environment `mujoco-locomotion`
 Wraps a Gymnasium MuJoCo locomotion task (`params.id`, default `Ant-v5`; `Hopper-v5`,
 `Walker2d-v5` and `HalfCheetah-v5` also work) and judges forward progress along +x.
