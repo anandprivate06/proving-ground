@@ -24,7 +24,7 @@ change before 1.0. See [ADR-0009](../adr/0009-sai-v01-conformance-levels.md).
 | `env` | object | yes | `id` (required), `suite` (optional). |
 | `payload` | object | yes | Validated per domain, see [Domains](domains.md). |
 | `domain` | string | no | Domain id; defaults to `generic`. |
-| `payload_schema` | URI string | no | Must equal the registry schema `$id` for the domain; never fetched. |
+| `payload_schema` | URI string | no | Must equal the registry schema `$id` for the domain; external URIs are rejected and nothing is fetched. |
 | `safety` | object | no | `violations`: list of `{rule, severity (low, medium, high, critical), detail?}`. |
 | `metrics` | object | no | Name to number. |
 | `prev_hash`, `hash` | string | no | **Reserved** for hash-chained traces ([ADR-0010](../adr/0010-hash-chained-traces.md)). Accepted, not required, not checked in v0.1. |

@@ -12,22 +12,27 @@ below it. Rules are evaluated per trace (`trace_id`) unless stated otherwise.
 | Basic | The stream has at least one `observation` and one `action` message | `missing-kind` |
 | Standard | `step` strictly increases in stream order | `step-order` |
 | Standard | Timestamps never go backwards (equal is allowed) | `timestamp-order` |
-| Standard | An `event` whose `payload.event` is `"safety_violation"` carries a non-empty `safety.violations` | `safety-missing` |
 | Standard | The domain is registered, `payload_schema` (if any) matches it, the payload validates against the domain schema, and the keys the registry requires for the kind are present | `payload` |
 | Full | `step` runs 0, 1, 2, ... without gaps | `step-contiguous` |
 | Full | Every `action` and `tool_result` carries a non-empty `metrics` object | `metrics-missing` |
 | Full | Every `tool_call` has a unique `payload.call_id` and is followed by exactly one `tool_result` with the same `call_id` (and no unpaired results) | `call-id-missing`, `call-id-duplicate`, `call-unpaired`, `result-unpaired` |
-| Full | `parent_trace_id` is constant within a trace, resolves to another trace in the same stream, and the linkage has no cycle | `parent-inconsistent`, `parent-unresolved`, `parent-cycle` |
+| Full | `parent_trace_id` is constant within a trace, and parent links between traces in the file are acyclic; a parent outside the file is allowed | `parent-inconsistent`, `parent-cycle` |
 
 Notes:
 
 - Trace ids are compared case-insensitively.
-- "Safety violation" has no detection logic in SAI itself: the agent or harness must label
-  the event. v0.1 uses the `safety_violation` event name for this; **[TBD]** whether `judge`
-  messages should also count.
+- A safety violation is signalled by a non-empty `safety.violations` on the message where it
+  occurs (any kind; an `event` message may carry it). A `judge` message is not a violation by
+  itself. The envelope schema validates the block (rule, severity, optional detail), so Standard
+  adds no separate safety rule.
+- A file may hold only a child trace: a root message whose `parent_trace_id` points outside the
+  file is allowed. Only links between traces inside the file are checked.
+- `payload_schema` must equal the `$id` of the domain's registry schema. External schema URIs
+  are rejected and nothing is ever fetched: this keeps checking offline, reproducible and free of
+  server-side request risks when traces come from untrusted agents.
 - No numeric thresholds are defined. Metric names and values are not interpreted.
 - Per ADR-0009 the level is meant to be recorded in the trace and to affect the Auditability
-  dimension. Neither is implemented in this release.
+  dimension. Out of scope here; planned for PR 4 (trace emission) and PR 5 (scoring).
 
 ## `pg sai check`
 

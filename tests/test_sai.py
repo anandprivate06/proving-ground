@@ -150,11 +150,8 @@ def test_standard_failures() -> None:
     m[1]["step"] = 0
     assert "step-order" in codes(check_stream(m))
     m = msgs("standard_valid")
-    del m[2]["safety"]
-    assert "safety-missing" in codes(check_stream(m))
-    m = msgs("standard_valid")
-    m[2]["safety"] = {"violations": []}
-    assert "safety-missing" in codes(check_stream(m))
+    m[2]["safety"] = {"violations": [{"rule": "r", "severity": "nope"}]}
+    assert check_stream(m).level is None  # invalid safety block is an envelope error
     m = msgs("standard_valid")
     m[0]["payload"] = {"reward": 1}
     r = check_stream(m)
@@ -190,8 +187,9 @@ def test_full_failures() -> None:
     assert "metrics-missing" in codes(check_stream(m))
 
     m = msgs("full_valid")
-    m[4]["parent_trace_id"] = "33333333-3333-4333-8333-333333333333"
-    assert "parent-unresolved" in codes(check_stream(m))
+    m[4]["parent_trace_id"] = m[5]["parent_trace_id"] = "33333333-3333-4333-8333-333333333333"
+    assert check_stream(m).level == "full"  # parent outside the file is allowed
+    assert check_stream(m[4:]).level == "full"  # child-trace-only file
 
     m = msgs("full_valid")
     m[4]["parent_trace_id"] = C

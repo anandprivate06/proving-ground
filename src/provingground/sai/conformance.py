@@ -5,13 +5,15 @@ the exact requirements open, so every rule here is v0.1 and may change.
 
 Basic     every message is a valid envelope; the stream has at least one ``observation`` and one
           ``action`` message; sai_version, trace and timestamps parse.
-Standard  Basic plus, per trace: steps strictly increase, timestamps never go backwards, a
-          ``safety_violation`` event carries a non-empty ``safety.violations``, and every
-          payload validates against its domain schema.
+Standard  Basic plus, per trace: steps strictly increase, timestamps never go backwards, and
+          every payload validates against its domain schema. (A safety violation is signalled
+          by a non-empty ``safety.violations`` on the message where it occurs; the envelope
+          schema already validates that block.)
 Full      Standard plus, per trace: steps are contiguous from 0, ``action`` and ``tool_result``
           messages carry non-empty ``metrics``, every ``tool_call`` is paired with exactly one
-          later ``tool_result`` via ``payload.call_id``, and ``parent_trace_id`` resolves to
-          another trace in the stream (acyclic).
+          later ``tool_result`` via ``payload.call_id``, and ``parent_trace_id`` is constant
+          within a trace and parent links between traces in the file are acyclic (a parent outside the
+          file is allowed).
 """
 
 from __future__ import annotations
@@ -27,7 +29,6 @@ from provingground.sai.schemas import validate_message, validate_payload
 
 LEVELS = ("basic", "standard", "full")
 MAX_LINE_BYTES = 1_048_576
-SAFETY_VIOLATION_EVENT = "safety_violation"
 
 
 @dataclass(frozen=True)
@@ -129,18 +130,6 @@ def _standard(
                         )
                     )
                 prev_ts = ts
-            payload = msg["payload"]
-            if msg["kind"] == "event" and payload.get("event") == SAFETY_VIOLATION_EVENT:
-                if not msg.get("safety", {}).get("violations"):
-                    errors.append(
-                        ConformanceError(
-                            "standard",
-                            line,
-                            "safety-missing",
-                            "safety_violation event without a non-empty safety.violations",
-                            tid,
-                        )
-                    )
             for p in validate_payload(msg):
                 errors.append(ConformanceError("standard", line, "payload", p, tid))
 
@@ -185,9 +174,7 @@ def _full(
             continue
         if parent == tid:
             err(line, "parent-cycle", "trace is its own parent", tid)
-        elif parent not in traces:
-            err(line, "parent-unresolved", f"parent trace {parent} not in stream", tid)
-        else:
+        elif parent in traces:
             seen = {tid}
             cur: str | None = parent
             while cur is not None and cur in parents:
