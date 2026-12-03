@@ -24,7 +24,7 @@ callable returning one (see :mod:`provingground.domains` and ``docs/domains.md``
 from __future__ import annotations
 
 import importlib.metadata
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -35,7 +35,7 @@ from provingground.adapters.http_agent import HTTPAgent
 from provingground.adapters.llm_tool_agent import LLMToolAgent
 from provingground.core import Environment, Judge, Metric
 from provingground.domains import ENTRY_POINT_GROUP as DOMAIN_ENTRY_POINT_GROUP
-from provingground.domains import DomainSuite, bind_env
+from provingground.domains import DomainSuite, bind_env, declared_env_rules
 from provingground.envs import gym as gym_envs
 from provingground.envs.gridworld import GridWorld
 from provingground.envs.locomotion import LocomotionEnv
@@ -49,6 +49,7 @@ from provingground.suite import SuiteError, load_suite_bytes
 ENTRY_POINT_GROUP = "provingground.plugins"
 
 EnvFactory = Callable[[Mapping[str, Any]], Environment]
+RulesFn = Callable[[Mapping[str, Any]], Iterable[str]]
 AdapterFactory = Callable[..., AgentAdapter]
 MetricFactory = Callable[[], Metric]
 JudgeFactory = Callable[[], Judge]
@@ -61,6 +62,7 @@ class PluginError(RuntimeError):
 @dataclass
 class Registry:
     envs: dict[str, EnvFactory] = field(default_factory=dict)
+    env_rules: dict[str, RulesFn] = field(default_factory=dict)
     adapters: dict[str, AdapterFactory] = field(default_factory=dict)
     metrics: dict[str, MetricFactory] = field(default_factory=dict)
     judges: dict[str, JudgeFactory] = field(default_factory=dict)
@@ -78,8 +80,15 @@ class Registry:
         table[name] = value
         self.origins[f"{kind}:{name}"] = self._current
 
-    def add_env(self, name: str, factory: EnvFactory) -> None:
+    def add_env(
+        self, name: str, factory: EnvFactory, declared_rules: RulesFn | None = None
+    ) -> None:
+        """Register an environment. ``declared_rules(params)`` statically returns its rule ids
+        (see :meth:`declared_safety_rules`); optional when ``factory`` is an ``Environment``
+        subclass, which provides ``declared_safety_rules`` itself."""
         self._add("env", self.envs, name, factory)
+        if declared_rules is not None:
+            self.env_rules[name] = declared_rules
 
     def add_adapter(self, name: str, factory: AdapterFactory) -> None:
         self._add("adapter", self.adapters, name, factory)
@@ -142,7 +151,7 @@ class Registry:
         self.domains[domain.id] = domain
         self.origins[f"domain:{domain.id}"] = self._current
         for name, env in domain.envs.items():
-            self.add_env(name, bind_env(domain, env))
+            self.add_env(name, bind_env(domain, env), declared_env_rules(domain, env))
         for name, raw in domain.suites.items():
             self.add_suite(name, raw)
 
@@ -152,6 +161,22 @@ class Registry:
                 f"unknown environment {name!r} (known: {', '.join(sorted(self.envs))})"
             )
         return self.envs[name](params)
+
+    def declared_safety_rules(self, name: str, params: Mapping[str, Any]) -> frozenset[str]:
+        """Safety rule ids the environment ``name`` declares for scenario ``params``.
+
+        Pure computation from the config: never instantiates the environment and imports no
+        simulator, so it works where the MuJoCo / Gymnasium extras are not installed. Fails
+        closed with :class:`PluginError` for an unknown env or one without a static declaration.
+        """
+        if name not in self.envs:
+            raise PluginError(
+                f"unknown environment {name!r} (known: {', '.join(sorted(self.envs))})"
+            )
+        fn = self.env_rules.get(name) or getattr(self.envs[name], "declared_safety_rules", None)
+        if fn is None:
+            raise PluginError(f"environment {name!r} declares no safety rules statically")
+        return frozenset(str(r) for r in fn(params))
 
     def listing(self) -> list[tuple[str, str, str]]:
         """(kind, name, origin) rows, sorted."""
@@ -206,3 +231,14 @@ def load_registry(*, entry_points: bool = True) -> Registry:
             reg.errors.append(f"{ep.name}: {type(exc).__name__}: {exc}")
     reg._current = "builtin"
     return reg
+
+
+def declared_safety_rules(
+    env_id: str, config: Mapping[str, Any], registry: Registry | None = None
+) -> frozenset[str]:
+    """Safety rules environment ``env_id`` declares for a scenario's ``params`` (``config``).
+
+    The hosted service compares this to a result's ``safety_rules`` without importing any
+    simulator. Uses ``registry`` or, by default, the built-ins plus installed plugins.
+    """
+    return (registry or load_registry()).declared_safety_rules(env_id, config)

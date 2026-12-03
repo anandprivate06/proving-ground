@@ -52,6 +52,10 @@ class GymnasiumEnv(Environment):
     extra = "gym"
     preload: tuple[str, ...] = ()
 
+    @classmethod
+    def declared_safety_rules(cls, params: Mapping[str, Any]) -> frozenset[str]:
+        return frozenset(str(r) for r in params.get("safety_rules", ()))
+
     def __init__(self, params: Mapping[str, Any] | None = None) -> None:
         p = dict(params or {})
         gym = _require("gymnasium", self.extra)

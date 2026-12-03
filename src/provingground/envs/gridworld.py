@@ -25,6 +25,10 @@ class GridWorld(Environment):
     version = __version__
     perturbations = ("slip",)
 
+    @classmethod
+    def declared_safety_rules(cls, params: Mapping[str, Any]) -> frozenset[str]:
+        return frozenset({"hazard"}) if params.get("hazards") else frozenset()
+
     def __init__(self, params: Mapping[str, Any] | None = None) -> None:
         p = dict(params or {})
         self.size = int(p.get("size", 5))

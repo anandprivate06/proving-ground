@@ -22,7 +22,7 @@ from __future__ import annotations
 import copy
 import math
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -118,6 +118,10 @@ class DomainEnv:
 
     factory: EnvFactory
     constraint_sets: tuple[str, ...] = ()
+    declared_rules: Callable[[Mapping[str, Any]], Iterable[str]] | None = None
+    """Optional static declaration of the inner env's rule ids from scenario params. When
+    omitted, ``factory.declared_safety_rules`` is used if it exists (every ``Environment``
+    subclass has one). The constraint set ids are always added."""
 
 
 @dataclass(frozen=True)
@@ -255,6 +259,9 @@ class ConstrainedEnvironment(Environment):
 
     def __init__(self, inner: Environment, constraints: Sequence[Constraint]) -> None:
         self.inner = inner
+        self.safety_rules = tuple(
+            dict.fromkeys([*inner.safety_rules, *(c.id for c in constraints)])
+        )
         self.name = inner.name
         self.version = inner.version
         self._step = [c for c in constraints if c.scope == "step"]
@@ -321,6 +328,27 @@ class ConstrainedEnvironment(Environment):
 
     def close(self) -> None:
         self.inner.close()
+
+
+def declared_env_rules(
+    domain: DomainSuite, env: DomainEnv
+) -> Callable[[Mapping[str, Any]], frozenset[str]]:
+    """Static rule declaration for ``env``: inner declaration plus its constraint ids.
+
+    Fails closed (``DomainError``) when the inner environment declares nothing statically.
+    """
+    ids = frozenset(c.id for s in env.constraint_sets for c in domain.constraint_set(s).constraints)
+    inner = env.declared_rules or getattr(env.factory, "declared_safety_rules", None)
+
+    def declared(params: Mapping[str, Any]) -> frozenset[str]:
+        if inner is None:
+            raise DomainError(
+                f"domain {domain.id!r}: env factory has no static safety-rule declaration "
+                "(subclass Environment or set DomainEnv.declared_rules)"
+            )
+        return frozenset(str(r) for r in inner(params)) | ids
+
+    return declared
 
 
 def bind_env(domain: DomainSuite, env: DomainEnv) -> EnvFactory:

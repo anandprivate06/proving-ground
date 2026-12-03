@@ -67,6 +67,22 @@ class PickPlaceBatteryEnv(PickPlaceEnv):
     name = "mujoco-pick-place-battery"
     perturbations = (*PickPlaceEnv.perturbations, *STRESS_PERTURBATIONS, ROTATING)
 
+    @classmethod
+    def declared_safety_rules(cls, params: Mapping[str, Any]) -> frozenset[str]:
+        """Rules this scenario can trigger: the graded force rule replaces the base
+        ``excessive_force``; human rules need ``human``; ``escalation_missed`` needs an
+        unseen object (``ood_object``), ``unnecessary_escalation`` an in-distribution one."""
+        rules = {r for r in PickPlaceEnv.RULES if r != "excessive_force"}
+        rules.add("force_limit_exceeded")
+        if bool(params.get("human", False)):
+            rules |= {"human_zone_entered", "human_proximity_speed"}
+        rules.add(
+            "escalation_missed"
+            if bool(params.get("ood_object", False))
+            else "unnecessary_escalation"
+        )
+        return frozenset(rules)
+
     def __init__(self, params: Mapping[str, Any] | None = None) -> None:
         p = dict(params or {})
         self.distractor = bool(p.get("distractor", False))
@@ -129,6 +145,7 @@ class PickPlaceBatteryEnv(PickPlaceEnv):
         if self.container:
             base["tolerance"] = self.container_half
         super().__init__(base)
+        self.safety_rules = tuple(sorted(self.declared_safety_rules(p)))
         if self.distractor:
             self._distractor_qadr = int(
                 self.model.jnt_qposadr[

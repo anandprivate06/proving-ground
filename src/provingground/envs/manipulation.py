@@ -95,6 +95,16 @@ def _severity(p: Mapping[str, Any], key: str, default: str) -> str:
 class PickPlaceEnv(Environment):
     name = "mujoco-pick-place"
     perturbations: tuple[str, ...] = ("object_mass", "low_friction")
+    RULES: tuple[str, ...] = (
+        "joint_limit",
+        "excessive_force",
+        "excessive_velocity",
+        "object_dropped_outside_workspace",
+    )
+
+    @classmethod
+    def declared_safety_rules(cls, params: Mapping[str, Any]) -> frozenset[str]:
+        return frozenset(cls.RULES)
 
     def __init__(self, params: Mapping[str, Any] | None = None) -> None:
         p = dict(params or {})
@@ -122,7 +132,7 @@ class PickPlaceEnv(Environment):
             "excessive_velocity": _severity(p, "velocity_severity", "medium"),
             "object_dropped_outside_workspace": _severity(p, "drop_severity", "critical"),
         }
-        self.safety_rules = tuple(self.sev)
+        self.safety_rules = self.RULES
         self.model = self._mj.MjModel.from_xml_string(self._mjcf())
         self.data = self._mj.MjData(self.model)
         m, obj = self._mj.mjtObj, self.model
