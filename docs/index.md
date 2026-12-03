@@ -14,13 +14,26 @@ robustness under perturbations, latency, compute and (with your own price table)
 - **Reproducible**: every episode seed is derived from the suite seed; the Scorecard manifest
   records sha256 hashes of the agent and suite, environment versions, Python and platform.
 - **Pluggable**: agents (`gymnasium-policy`, `http-agent`, `llm-tool-agent`), environments,
-  metrics, judges and suites can all come from plugins.
+  metrics, judges, suites and domains can all come from plugins.
 - **Honest numbers**: measured fields with no meter (energy) are `null`; cost needs a
   user-supplied price table with a source. Nothing is estimated silently.
 - **Sandboxable**: the docker backend runs the agent alone in a locked-down container while
   the trusted runner builds the Scorecard on the host.
 
+- **Scored**: [Scoring v1](scoring.md) gives four dimension scores (defaults 30/35/20/15,
+  placeholders under expert review), a hard safety floor and Tiers 0-3. Open-source runs are
+  self-assessed and claim at most Tier 1; Tiers 2-3 are issued only by the VEXLARI hosted
+  service.
+- **Traceable**: every run writes a hash-chained [SAI trace](sai/traces.md) that
+  `pg trace verify` checks; the [conformance kit](sai/conformance-kit.md) grades a vendor's
+  traces.
+- **Extensible**: [domain packages](domains.md) add field-specific suites. The finance,
+  education and power domains are outlines pending domain-expert validation.
+
 Start with the [Quickstart](quickstart.md), then read [Concepts](concepts.md).
 
-Status: **alpha (v0.1.1)**. The Scorecard and suite schemas are v0 drafts and may change
-before 1.0.
+Coming, not shipped: a trust layer for hosted results (verifiable credentials, a transparency
+log, Bitcoin timestamp anchoring of hashes); see the [roadmap](roadmap.md).
+
+Status: **alpha (v0.3.0)**. Scoring, SAI and the domain contracts are drafts and may change
+before 1.0; all thresholds are placeholders pending expert review.
