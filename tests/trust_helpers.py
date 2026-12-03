@@ -40,7 +40,11 @@ class Signer:
 
     @property
     def pinned(self) -> PinnedKey:
-        return PinnedKey(self.key_id, self.alg, self.pem)
+        """Pinned like vexlari-prod-1: signs Scorecards and credentials."""
+        return self.pinned_for("scorecard", "credential")
+
+    def pinned_for(self, *purposes: str) -> PinnedKey:
+        return PinnedKey(self.key_id, self.alg, self.pem, purposes=frozenset(purposes))
 
     @property
     def kid(self) -> str:

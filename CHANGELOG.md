@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+These changes are breaking for programmatic callers and are intended for 0.4.0.
+
+### Added
+- Keyset `purposes` per key: `scorecard`, `credential` and `sth` (transparency-log tree heads), as served by the hosted `/v1/signing-key/keyset` endpoint. `parse_keyset` keeps them on `PinnedKey.purposes` and rejects unknown values, repeats, an empty list and `sth` combined with anything else. An entry without `purposes` is read as `["scorecard"]`. New purpose-aware lookup `provingground.trust.pinned_key(keyset, key_id, purpose)` and constants `PURPOSE_SCORECARD`, `PURPOSE_CREDENTIAL`, `PURPOSE_STH`, `PURPOSES`.
+
+### Changed (breaking)
+- A keyset key without `purposes` now verifies **Scorecards only**. In 0.3.x such a key also verified Scorecard credentials, status list credentials (`verify_credential`, `pg cred verify`) and signed tree heads (`verify_sth`, `pg log`); those now fail with "is not a pinned VEXLARI key". Migrate: add `"purposes": ["credential", "scorecard"]` to keys that sign credentials, and give the log key its own entry with `"purposes": ["sth"]` (`sth` cannot share a key with another purpose).
+- `PinnedKey` has a new keyword-only field `purposes` with **no default**: `PinnedKey(key_id, alg, pem)` raises `TypeError`. Migrate: `PinnedKey(key_id, alg, pem, purposes=frozenset({"scorecard"}))` (or the purposes the key actually has), or build keysets with `parse_keyset`.
+- `verify_pinned_document(doc, keyset, *, what=..., purpose=...)`: `purpose` is now a required keyword argument. Migrate: pass `purpose="scorecard"` for Scorecards (or use `verify_vexlari_claim`), `"sth"` for tree heads, `"credential"` for credentials.
+- `parse_keyset` now loads every public key (needs the `cryptography` package, `[verify]` extra, when the keyset is non-empty) and rejects a PEM that does not load, a key type that does not match `alg` (ES256 must be EC P-256, PS256 must be RSA) and the same public key listed under two `key_id`s.
+- `is_pinned_public_key(pem, keyset, *, purpose="scorecard")` matches only keys with that purpose; the default keeps 0.3.x calls working for Scorecards.
+
+### Security
+- Verification now checks key purpose and fails closed: `vexlari-verified` Scorecards (`verify_vexlari_claim`, `check_scoring`, `pg verify --public-key`) accept only `scorecard` keys, credentials and status lists (`pg cred verify`) only `credential` keys, and signed tree heads (`pg log`) only `sth` keys. A key pinned for another purpose gets the same error as an unknown key, so the transparency-log key can never verify a Scorecard. Rejecting duplicate public keys closes the bypass of listing the log key a second time under a Scorecard `key_id`. The pinned keyset is still empty.
+
 ## [0.3.1] - 2026-12-04
 
 Highlights: trust layer part 1 — offline verification of VEXLARI Scorecard credentials (VC-JOSE), Bitstring status lists, the RFC 6962/9162 transparency log and OpenTimestamps Bitcoin anchors (`pg cred`, `pg log`, `pg anchor`; `[anchor]` extra); `declared_safety_rules()` for checking environments' rules without a simulator; traced runs about 3x faster with byte-identical traces; fixes for integer tier thresholds and numpy scalars in metrics. The pinned VEXLARI keyset is still empty until the hosted service publishes its production keys.

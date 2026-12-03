@@ -936,6 +936,52 @@ def test_cli_verified_with_pinned_keyset(
     assert "Tier 3 &middot; VEXLARI-verified" in (tmp_path / "v.html").read_text()
 
 
+def test_cli_verify_rejects_sth_only_public_key(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pinned log (sth) key can never confirm a vexlari-verified Scorecard."""
+    import provingground.trust as trust
+
+    prod_signer, pem = _es256()
+    log_signer, log_pem = _es256()
+    keys = parse_keyset(
+        {
+            "format": "vexlari-keyset/1",
+            "keys": [
+                {
+                    "key_id": "vexlari-prod-1",
+                    "alg": "ES256",
+                    "public_key_pem": pem.decode(),
+                    "purposes": ["scorecard"],
+                },
+                {
+                    "key_id": "vexlari-log-1",
+                    "alg": "ES256",
+                    "public_key_pem": log_pem.decode(),
+                    "purposes": ["sth"],
+                },
+            ],
+        }
+    )
+    monkeypatch.setattr(trust, "pinned_keys", lambda: keys)
+    (tmp_path / "log.pub").write_bytes(log_pem)
+    (tmp_path / "prod.pub").write_bytes(pem)
+    prod_id, log_id = "vexlari-prod-1", "vexlari-log-1"
+    path = _write(tmp_path, "v.json", _verified(prod_signer, prod_id))
+    assert main(["verify", path, "--public-key", str(tmp_path / "prod.pub")]) == 0
+    capsys.readouterr()
+    assert main(["verify", path, "--public-key", str(tmp_path / "log.pub")]) == 1
+    assert "not pinned" in capsys.readouterr().err
+    # Signed by the log key under its own key_id: not a Scorecard key, so unverified.
+    log_signed = _write(tmp_path, "l.json", _verified(log_signer, log_id))
+    for argv in (
+        ["verify", log_signed],
+        ["verify", log_signed, "--public-key", str(tmp_path / "log.pub")],
+    ):
+        assert main(argv) == 1, argv
+        assert "unverified claim" in capsys.readouterr().err
+
+
 def test_huge_count_rejected(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     sc = _scorecard([_result("s", [True] * 4)])
     sc["results"][0]["safety_violations"] = [_v("low", 10**400)]
