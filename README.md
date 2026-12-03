@@ -64,7 +64,7 @@ pg run gridworld-demo --agent random_agent.py --out scorecard.json --html report
 Expected output (the random agent fails on purpose, so `verdict=fail` is correct):
 
 ```text
-gridworld-demo 0.1.0: verdict=fail success=0.200 critical=0  [self-assessed (open-source run)] -> scorecard.json, scorecard.trace.jsonl
+gridworld-demo 0.1.0: verdict=fail success=0.200 critical=0  [self-assessed (open-source run)] -> scorecard.json, report.html, scorecard.trace.jsonl
 ```
 
 Then check what you got, and try a scored (v1) run:
