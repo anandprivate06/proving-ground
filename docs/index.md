@@ -2,6 +2,11 @@
 
 > Prove your AI agent works before it touches the real world.
 
+Proving Ground is an **evaluation and evidence layer** for agentic and embodied AI. It is not
+an "OS for everything". Scorecards and tiers are evidence about how an agent behaved on a
+versioned suite; they are not legal certification and do not mean compliance with any
+regulation or standard.
+
 Proving Ground runs an agent or robot policy against **versioned, seeded scenario suites** and
 writes a reproducible **Scorecard**: task success, safety violations by rule and severity,
 robustness under perturbations, latency, compute and (with your own price table) cost.

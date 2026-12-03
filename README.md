@@ -2,6 +2,11 @@
 
 > Prove your AI agent works before it touches the real world.
 
+Proving Ground is an **evaluation and evidence layer** for agentic and embodied AI. It is not
+an "OS for everything". Scorecards and tiers are evidence about how an agent behaved on a
+versioned suite; they are not legal certification and do not mean compliance with any
+regulation or standard.
+
 [![Docs](https://img.shields.io/badge/docs-proving--docs.vexlari.tech-blue)](https://proving-docs.vexlari.tech/)
 
 `provingground` runs an agent or robot policy against versioned, seeded scenario suites
@@ -21,8 +26,14 @@ curl -sSLO https://raw.githubusercontent.com/anandprivate06/proving-ground/main/
 pg run gridworld-demo --agent random_agent.py --out scorecard.json --html report.html
 ```
 
-Once published: `pip install vexlari-proving-ground` (the import package is `provingground`,
+Also on PyPI: `pip install vexlari-proving-ground` (the import package is `provingground`,
 the CLI is `pg`).
+
+> **Warning: untrusted agents.** `--backend local` (the default) imports and runs the agent
+> code in your own process with your privileges (files, network, environment variables).
+> Only run code you trust that way. For untrusted agents use
+> `--backend docker --docker-image IMG`, which runs the agent alone in a locked-down
+> container. See the [security model](https://proving-docs.vexlari.tech/security-model/).
 
 | Command | What it does |
 |---|---|
