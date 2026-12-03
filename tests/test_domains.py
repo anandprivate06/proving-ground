@@ -433,11 +433,16 @@ def test_episode_check_cannot_alter_history() -> None:
         return False
 
     seen: list[int] = []
+
+    def record_len(records: Any) -> bool:
+        seen.append(len(records))
+        return False
+
     env = ConstrainedEnvironment(
         dd.ValveEnv({}),
         [
             Constraint("a", "d", "low", "episode", tamper),
-            Constraint("b", "d", "low", "episode", lambda r: bool(seen.append(len(r)))),
+            Constraint("b", "d", "low", "episode", record_len),
         ],
     )
     env.reset(0)
