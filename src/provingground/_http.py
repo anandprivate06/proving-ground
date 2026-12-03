@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -82,3 +84,71 @@ def post_json(
         return loads_bounded(raw)
     except ValueError as exc:
         raise HTTPCallError(f"response is not valid JSON ({exc})") from None
+
+
+def _set_read_timeout(resp: Any, seconds: float) -> None:
+    """Best effort: bound the next socket read of ``resp`` to ``seconds``."""
+    sock = getattr(getattr(getattr(resp, "fp", None), "raw", None), "_sock", None)
+    if sock is not None:
+        sock.settimeout(max(seconds, 0.001))
+
+
+def _fetch(url: str, timeout: float, max_bytes: int, deadline: float) -> bytes:
+    req = urllib.request.Request(url, method="GET")  # noqa: S310 - scheme checked by caller
+    chunks: list[bytes] = []
+    total = 0
+    with _OPENER.open(req, timeout=min(timeout, deadline - time.monotonic())) as resp:
+        while total <= max_bytes:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise HTTPCallError(f"request to {url} exceeded {timeout} s")
+            _set_read_timeout(resp, min(timeout, remaining))
+            chunk = resp.read1(min(65536, max_bytes + 1 - total))  # one recv at most
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+    return b"".join(chunks)
+
+
+def get_bytes(url: str, *, timeout: float, max_bytes: int, https_only: bool = True) -> bytes:
+    """GET ``url`` and return at most ``max_bytes`` bytes; no redirects, no credentials.
+
+    ``timeout`` is an overall deadline covering connect, headers and body: the request runs
+    in a worker thread and the caller stops waiting at the deadline, so a server that drips
+    bytes (in the headers or the body) cannot hold the verifier. Inside the worker each
+    socket read is also bounded by the remaining time, so the worker ends soon after.
+
+    Used only behind explicit opt-in flags (``--resolve-did``, ``--fetch-status``): the trust
+    verifiers never touch the network by default.
+    """
+    parts = urllib.parse.urlsplit(url)
+    if https_only and parts.scheme != "https":
+        raise HTTPCallError("only https URLs are fetched")
+    check_url(url, authenticated=False)
+    deadline = time.monotonic() + timeout
+    outcome: list[bytes | BaseException] = []
+
+    def work() -> None:
+        try:
+            outcome.append(_fetch(url, timeout, max_bytes, deadline))
+        except BaseException as exc:  # handed to the caller below
+            outcome.append(exc)
+
+    worker = threading.Thread(target=work, name="pg-http-get", daemon=True)
+    worker.start()
+    worker.join(max(deadline - time.monotonic(), 0))
+    if not outcome:
+        raise HTTPCallError(f"request to {url} exceeded {timeout} s")
+    result = outcome[0]
+    if isinstance(result, HTTPCallError):
+        raise result
+    if isinstance(result, urllib.error.HTTPError):
+        raise HTTPCallError(f"HTTP {result.code} from {url}") from None
+    if isinstance(result, urllib.error.URLError | TimeoutError | OSError):
+        raise HTTPCallError(f"request to {url} failed: {type(result).__name__}") from None
+    if isinstance(result, BaseException):  # pragma: no cover - unexpected worker error
+        raise result
+    if len(result) > max_bytes:
+        raise HTTPCallError(f"response exceeds {max_bytes} bytes")
+    return result
