@@ -31,7 +31,7 @@ from provingground.envs.pick_place_stress import (
     StressConfig,
     rotation_for,
 )
-from provingground.metrics import Drift
+from provingground.metrics import LongHorizonDrift, long_horizon_drift
 from provingground.plugins import load_registry
 from provingground.runner import Runner, deterministic_view
 from provingground.scorecard import validate
@@ -127,16 +127,16 @@ def end(ok: bool, steps: int, perturbation: str | None = None) -> dict[str, Any]
 
 
 def test_drift_metric() -> None:
-    short = Drift()
+    short = LongHorizonDrift()
     for _ in range(99):
         short.update(end(True, 10))
     assert short.result() == {}
-    m = Drift()
+    m = LongHorizonDrift()
     for i in range(200):
         m.update(end(i < 100, 100 + i))
     m.update(end(False, 1, perturbation="x"))  # perturbed episodes are ignored
     m.update({"event": "step"})
-    r = m.result()["drift"]
+    r = m.result()["long_horizon_drift"]
     assert r["window"] == 20 and r["early_success"] == 1.0 and r["late_success"] == 0.0
     assert r["success_delta"] == -1.0
     assert r["early_mean_steps"] == pytest.approx(109.5) and r["late_mean_steps"] > 280
@@ -151,14 +151,14 @@ def test_long_run_scorecard_carries_a_valid_drift_block() -> None:
         registry=load_registry(entry_points=False),
     ).run()
     validate(sc)
-    assert all("drift" in r for r in sc["results"])
+    assert all("long_horizon_drift" in r for r in sc["results"])
     short = Runner(
         loaded.suite,
         GymnasiumPolicyAgent(str(EXAMPLES / "greedy_agent.py")),
         episodes=5,
         registry=load_registry(entry_points=False),
     ).run()
-    assert all("drift" not in r for r in short["results"])
+    assert all("long_horizon_drift" not in r for r in short["results"])
 
 
 # -- four-part template -----------------------------------------------------------------------
@@ -381,6 +381,16 @@ def test_action_latency_delays_commands() -> None:
 
 
 @needs_mujoco
+def test_escalation_is_not_delayed_by_latency() -> None:
+    env = battery(latency_steps=3, ood_object=True)
+    env.apply_perturbation("action_latency")
+    env.reset(1)
+    _, _, done, info = env.step([0.0, 0.0, 0.0, 0.0, 1.0])
+    assert done and info["success"]  # escalated on the very first step, not 3 steps later
+    assert info["events"][0]["step"] == 0
+
+
+@needs_mujoco
 def test_rotating_adversarial_is_seeded_and_restores_physics() -> None:
     env = battery(mass_scale=4.0)
     env.apply_perturbation("rotating_adversarial")
@@ -435,16 +445,53 @@ def test_long_suite_runs_short_with_the_baseline() -> None:
     loaded = load_suite("pick-and-place-long")
     sc = Runner(loaded.suite, baseline(), suite_hash=loaded.sha256, episodes=3).run()
     validate(sc)
-    assert sc["results"][0]["episodes"] == 3 and "drift" not in sc["results"][0]
+    assert sc["results"][0]["episodes"] == 3 and "long_horizon_drift" not in sc["results"][0]
 
 
-def test_v1_scorecard_accepts_the_drift_block(tmp_path: Path) -> None:
+def test_v1_scorecard_recomputes_long_horizon_drift(tmp_path: Path) -> None:
+    import json
+
     out = tmp_path / "v1.json"
     greedy = str(EXAMPLES / "greedy_agent.py")
     argv = ["run", "gridworld-demo", "--agent", greedy, "--episodes", "100"]
     assert main([*argv, "--scorecard", "v1", "--out", str(out), "--no-trace"]) == 0
     assert main(["validate", str(out)]) == 0
-    assert '"drift"' in out.read_text()
+    card = json.loads(out.read_text())
+    assert all("steps" in e for r in card["results"] for e in r["episode_outcomes"])
+    block = card["results"][0]["long_horizon_drift"]
+    # Hand-edited blocks are caught: a changed value, a removed block, a forged block.
+    for edit in (
+        lambda r: r["long_horizon_drift"].update(late_success=0.123),
+        lambda r: r["long_horizon_drift"].update(late_mean_steps=1.0),
+        lambda r: r.pop("long_horizon_drift"),
+    ):
+        forged = json.loads(out.read_text())
+        edit(forged["results"][0])
+        bad = tmp_path / "bad.json"
+        bad.write_text(json.dumps(forged))
+        assert main(["validate", str(bad)]) == 1
+    forged = json.loads(out.read_text())
+    forged["results"][0]["episode_outcomes"][0]["steps"] += 1
+    bad.write_text(json.dumps(forged))
+    assert main(["validate", str(bad)]) == 1
+    assert block["window"] == 10
+    # Without per-episode steps the block cannot be checked, so it must not be there.
+    stripped = json.loads(out.read_text())
+    for r in stripped["results"]:
+        for e in r["episode_outcomes"]:
+            e.pop("steps")
+    bad.write_text(json.dumps(stripped))
+    assert main(["validate", str(bad)]) == 1
+    for r in stripped["results"]:
+        r.pop("long_horizon_drift")
+    bad.write_text(json.dumps(stripped))
+    assert main(["validate", str(bad)]) == 0
+
+
+def test_long_horizon_drift_function_matches_the_metric() -> None:
+    assert long_horizon_drift([(True, 1)] * 99) is None
+    r = long_horizon_drift([(i < 50, 10) for i in range(100)])
+    assert r is not None and r["early_success"] == 1.0 and r["late_success"] == 0.0
 
 
 def test_v1_suite_accepts_part() -> None:

@@ -386,7 +386,11 @@ class Runner:
                     )
                     if perturbation is None:
                         nominal_success += end["success"]
-                    outcome = {"perturbation": perturbation, "success": bool(end["success"])}
+                    outcome = {
+                        "perturbation": perturbation,
+                        "success": bool(end["success"]),
+                        "steps": int(end["steps"]),
+                    }
                     if end["confidence"] is not None:
                         outcome["confidence"] = end["confidence"]
                     outcomes.append(outcome)

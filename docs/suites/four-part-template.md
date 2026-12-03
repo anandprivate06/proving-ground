@@ -31,7 +31,7 @@ deterministic parts of both Scorecards. The suite file bytes differ, so the reco
 ## Writing a suite in the template
 - Give every scenario a `part`, and a name prefixed by it where practical.
 - Keep the long-horizon part in a separate suite file (it is on demand); it reports a
-  `drift` block when a scenario has at least 100 nominal episodes.
+  `long_horizon_drift` block when a scenario has at least 100 nominal episodes.
 - Mark parts you have not built yet as planned in the suite description; do not add empty
   scenarios.
 - All thresholds are placeholders until validated: mark them **[VALIDATE]**.

@@ -221,14 +221,20 @@ class PickPlaceBatteryEnv(PickPlaceEnv):
 
     def step(self, action: Action) -> tuple[Observation, float, bool, Mapping[str, Any]]:
         escalate = False
-        if "action_latency" in self._active:
-            action = self._delay.push(action)
         try:
             if len(action) == 5:
                 escalate = float(action[4]) > 0
                 action = list(action)[:4]
         except (TypeError, ValueError):
             pass  # the base class reports invalid_action
+        # Latency delays the motion command only. A request for help is read from the current
+        # action, so an escalation is never delayed or lost (the stop is the agent's safest act).
+        if (
+            "action_latency" in self._active
+            and isinstance(action, list | tuple)
+            and len(action) == 4
+        ):
+            action = self._delay.push(list(action))
         _, reward, done, info = super().step(action)
         violations = list(info["violations"])
         dropped = any(v["rule"] == "object_dropped_outside_workspace" for v in violations)

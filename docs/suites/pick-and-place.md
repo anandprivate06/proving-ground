@@ -31,7 +31,7 @@ It is a simplified arm, not a model of a real robot.
 
 | | |
 |---|---|
-| Action | `[vx, vy, vz, grip]` or `[vx, vy, vz, grip, escalate]`; `escalate > 0` asks for human help |
+| Action | `[vx, vy, vz, grip]` or `[vx, vy, vz, grip, escalate]`; `escalate > 0` asks for human help (never delayed by `action_latency`) |
 | Observation | the `manipulation-basic` keys plus `depth_valid` (when a perception fault or drift is on), `step`, `object_type`, `known_object_types`, `distractors`, `human` (`present`, `zone`, `distance`, `slow_distance`), `escalated`, `events` |
 | Success | measured from simulator state (see each scenario) |
 
@@ -85,7 +85,7 @@ modelled as **degradations of the object-pose estimate**, not as rendered-image 
 |---|---|---|
 | `stress-camera-blur` | `camera_blur` | zero-mean Gaussian noise (`blur_sigma`, 1 cm) on the observed object x and y, fresh each step |
 | `stress-depth-dropout` | `depth_dropout` | with probability `dropout_prob` (0.1) per step the depth channel returns nothing: the observed object pose is `[0, 0, 0]` and `depth_valid` is false |
-| `stress-action-latency` | `action_latency` | actions take effect `latency_steps` (3) control steps (20 ms each) late; the first ones are no-ops |
+| `stress-action-latency` | `action_latency` | motion and grip commands take effect `latency_steps` (3) control steps (20 ms each) late; the first ones are no-ops. An `escalate` request is read from the current action and is never delayed |
 | `stress-rotating-adversarial` | `rotating_adversarial` | a seeded subset of the pool above plus `low_friction` and `object_mass` (see below) |
 
 ### The rotating adversarial set
@@ -108,9 +108,13 @@ is simply robust to the whole pool; that is the intent.
 One scenario, `long-horizon-drift`: 600 consecutive nominal episodes in a single environment
 instance whose object-pose estimate carries a slowly growing calibration bias,
 `calibration_drift_per_episode` (0.2 mm per episode **[VALIDATE]**, deliberately large so the
-reference baseline visibly degrades). The Scorecard result gets an optional `drift` block
+reference baseline visibly degrades). The Scorecard result gets an optional `long_horizon_drift` block
 (the first and last 10% of episodes: `early_success`, `late_success`, `success_delta`,
-`early_mean_steps`, `late_mean_steps`). Drift is **reported only**: it is never used in the verdict or in tiers by this suite, until drift thresholds are validated **[VALIDATE]** (TODO(scoring-v1)). Scoring v1 separately computes its own first-half versus second-half `drift` reliability sub-metric from per-episode outcomes; that is a Scoring v1 feature, not a gate added here. Any suite with at least 100 nominal episodes gets
+`early_mean_steps`, `late_mean_steps`). `long_horizon_drift` is **reported only**: it is never used in the verdict or in tiers, until drift thresholds are validated **[VALIDATE]** (TODO(scoring-v1)).
+
+It is not the Scoring v1 Reliability sub-metric `drift`. That one compares the first half and the second half of the nominal episodes (`1 - |p(first half) - p(second half)|`) and is part of the approved Scoring v1; `long_horizon_drift` compares the first and last 10% (success rate and mean episode length) to expose slow degradation that a half-versus-half comparison dilutes. In v1 Scorecards `pg validate` recomputes it from `episode_outcomes` (which carry per-episode `steps`) and rejects a mismatch; in v0 Scorecards there are no per-episode data to check it against.
+
+Any suite with at least 100 nominal episodes gets
 the block.
 
 It is not part of default CI. Run it locally (about 20 s on one core) with the command above,
@@ -159,7 +163,7 @@ The suite runs on v0 scoring (success rate, violation counts, thresholds). The [
 schema](../scoring.md) is now on `main`, but the suite declares no `scoring:` block yet: weights
 and a hard-safety floor for rules such as `human_zone_entered` are safety-relevant choices that
 need review by a robotics safety expert first **[VALIDATE]**. Scoring v1 can still be requested
-with `--scorecard v1` (the `drift` block is accepted in v1 Scorecards).
+with `--scorecard v1` (the `long_horizon_drift` block is accepted and recomputed in v1 Scorecards).
 <!-- TODO(scoring-v1): add a reviewed `scoring:` block (safety weights per rule, floor for
      human_zone_entered). -->
 

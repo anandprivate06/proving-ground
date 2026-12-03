@@ -57,13 +57,13 @@ Scorecard v1: v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field kee
 | `results[].robustness.nominal_success` | number (minimum `0`, maximum `1`) (`ratio`) | no |  |
 | `results[].robustness.perturbed_success` | number (minimum `0`, maximum `1`) (`ratio`) | no |  |
 | `results[].robustness.perturbations` | array | no |  |
-| `results[].drift` | object | no | Early-versus-late comparison of nominal episodes, reported only for long runs (at least 100 nominal episodes). Optional, additive. |
-| `results[].drift.window` | integer (minimum `1`) | yes | Episodes in each of the early and late windows. |
-| `results[].drift.early_success` | number (minimum `0`, maximum `1`) (`ratio`) | yes |  |
-| `results[].drift.late_success` | number (minimum `0`, maximum `1`) (`ratio`) | yes |  |
-| `results[].drift.success_delta` | number (minimum `-1`, maximum `1`) | yes | late_success - early_success; negative means degradation. |
-| `results[].drift.early_mean_steps` | number (minimum `0`) | no |  |
-| `results[].drift.late_mean_steps` | number (minimum `0`) | no |  |
+| `results[].long_horizon_drift` | object | no | Early (first 10%) versus late (last 10%) nominal episodes, reported only for long runs (at least 100 nominal episodes). Reported only: never used in the verdict or tiers. Not the Scoring v1 `drift` Reliability sub-metric (first half versus second half). In v1 Scorecards it is recomputed from `episode_outcomes` by `pg validate`. Optional, additive. |
+| `results[].long_horizon_drift.window` | integer (minimum `1`) | yes | Episodes in each of the early and late windows. |
+| `results[].long_horizon_drift.early_success` | number (minimum `0`, maximum `1`) (`ratio`) | yes |  |
+| `results[].long_horizon_drift.late_success` | number (minimum `0`, maximum `1`) (`ratio`) | yes |  |
+| `results[].long_horizon_drift.success_delta` | number (minimum `-1`, maximum `1`) | yes | late_success - early_success; negative means degradation. |
+| `results[].long_horizon_drift.early_mean_steps` | number (minimum `0`) | no |  |
+| `results[].long_horizon_drift.late_mean_steps` | number (minimum `0`) | no |  |
 | `results[].latency_ms` | object (`distribution`) | no |  |
 | `results[].latency_ms.p50` | number (minimum `0`) | yes |  |
 | `results[].latency_ms.p95` | number (minimum `0`) | yes |  |
@@ -88,6 +88,7 @@ Scorecard v1: v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field kee
 | `results[].episode_outcomes[].perturbation` | string or null | yes |  |
 | `results[].episode_outcomes[].success` | boolean | yes |  |
 | `results[].episode_outcomes[].confidence` | number (minimum `0`, maximum `1`) (`ratio`) | no | Agent-reported probability of success for this episode, when the agent reports one (step key `confidence`). |
+| `results[].episode_outcomes[].steps` | integer (minimum `0`) | no | Control steps the episode ran. Input for recomputing `long_horizon_drift`. |
 | `summary` | object | yes |  |
 | `summary.overall_success_rate` | number (minimum `0`, maximum `1`) (`ratio`) | yes |  |
 | `summary.critical_violations` | integer (minimum `0`) | yes |  |

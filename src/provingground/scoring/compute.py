@@ -12,7 +12,7 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from provingground.metrics import SEVERITY_ORDER
+from provingground.metrics import SEVERITY_ORDER, long_horizon_drift
 from provingground.scoring import dimensions as d
 from provingground.scoring.config import (
     ASSESSMENTS,
@@ -219,6 +219,22 @@ def _close(a: float, b: float) -> bool:
     return math.isclose(a, b, rel_tol=0, abs_tol=1e-9)
 
 
+def _check_long_horizon_drift(r: Mapping[str, Any]) -> None:
+    """Recompute ``long_horizon_drift`` from ``episode_outcomes`` (needs per-episode ``steps``)."""
+    name = r["scenario"]
+    nominal = [e for e in r["episode_outcomes"] if e.get("perturbation") is None]
+    if any("steps" not in e for e in nominal):
+        if "long_horizon_drift" in r:
+            raise ScoringIntegrityError(f"{name}: long_horizon_drift has no per-episode steps")
+        return
+    expected = long_horizon_drift([(bool(e["success"]), int(e["steps"])) for e in nominal])
+    actual = r.get("long_horizon_drift")
+    if expected is None and actual is None:
+        return
+    if expected is None or actual is None or _diff(expected, actual, "x"):
+        raise ScoringIntegrityError(f"{name}: long_horizon_drift does not match outcomes")
+
+
 def check_consistency(scorecard: Mapping[str, Any]) -> None:
     """Cross-check per-episode outcomes against the aggregates derived from them, and the
     whole ``summary`` (verdict included) against the results and declared thresholds."""
@@ -242,6 +258,7 @@ def check_consistency(scorecard: Mapping[str, Any]) -> None:
                 raise ScoringIntegrityError(f"{name}: robustness does not match outcomes")
         elif bool(rob) != bool(perturbed):
             raise ScoringIntegrityError(f"{name}: robustness does not match outcomes")
+        _check_long_horizon_drift(r)
     summary = scorecard["summary"]
     expected = summarize(results, dict(summary.get("thresholds", {})))
     where = _diff(expected, summary, "summary")
