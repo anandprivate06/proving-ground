@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Scoring v1: a suite with integer tier thresholds (e.g. `min_overall: 75`, as in docs/scoring.md) made `pg validate` / `pg verify` reject a correct Scorecard whenever a tier was missed, because the tier reason text rendered `75` in the original run but `75.0` in the recomputation. `ScoringConfig` now normalises thresholds to float at load, so int and float forms are identical; tamper checks are unchanged (an edited threshold is still rejected). Scorecards that 0.2.0/0.3.0 produced with integer thresholds AND a missed tier remain unverifiable (their stored reason text says `75`); re-run them with 0.3.1.
+
 ## [0.3.0] - 2026-12-03
 
 Highlights: robotics pick-and-place battery (capability, concurrent safety, stress, long-horizon with tamper-checked `long_horizon_drift`), the four-part suite template, a fail-closed hardware-bridge stub, the DomainSuite plugin contract with finance / education / power outline domains and a mock quantum sub-test, holdout suites (hosted service only), consistent self-assessed / VEXLARI-verified labels, the TypeScript SAI SDK (`sdk/ts`, not published) and the `pg sai conformance` kit. All domain thresholds, severities and weights are placeholders [VALIDATE] pending domain-expert review. The VEXLARI pinned keyset is still empty until the hosted service's production key is published.

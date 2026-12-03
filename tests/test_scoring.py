@@ -1061,3 +1061,64 @@ def test_validate_weights_helper() -> None:
     ):
         with pytest.raises(ScoringConfigError):
             validate_weights(bad)  # type: ignore[arg-type]
+
+
+# -- integer thresholds (regression: int vs float in embedded and recomputed config) ------------
+_INT_TIERS = {
+    "tiers": {
+        1: {"min_overall": 70, "min_dimension": 50},
+        2: {"min_overall": 80, "min_dimension": 60},
+        3: {"min_overall": 90, "min_dimension": 70},
+    }
+}
+
+
+def _int_cfg(tiers: dict[int, dict[str, Any]] | None = None) -> ScoringConfig:
+    return ScoringConfig.from_suite({"tiers": tiers or _INT_TIERS["tiers"]})
+
+
+def test_integer_thresholds_normalised_to_float() -> None:
+    cfg = _int_cfg()
+    assert all(type(v) is float for th in cfg.tiers.values() for v in th.values())
+    assert _int_cfg().to_json() == ScoringConfig.from_scorecard(cfg.to_json()).to_json()
+    expected = {k: {a: float(b) for a, b in v.items()} for k, v in _INT_TIERS["tiers"].items()}
+    assert cfg.tiers == expected
+
+
+def test_integer_thresholds_tier_met() -> None:
+    cfg = _int_cfg({**_INT_TIERS["tiers"], 1: {"min_overall": 70, "min_dimension": 50}})
+    sc = _perfect(config=cfg)
+    assert sc["scoring"]["tier_computed"] >= 1
+    validate(sc)
+    check_scoring(sc)
+
+
+def test_integer_thresholds_tier_missed_still_verifies() -> None:
+    sc = _perfect(config=_int_cfg())
+    s = sc["scoring"]
+    assert s["tier_computed"] < 3 and any("not met" in r for r in s["tier_reasons"])
+    validate(sc)
+    check_scoring(sc)
+    # also survives a JSON round trip
+    check_scoring(json.loads(json.dumps(sc)))
+
+
+def test_integer_and_float_thresholds_equivalent() -> None:
+    as_float = {k: {a: float(b) for a, b in v.items()} for k, v in _INT_TIERS["tiers"].items()}
+    a, b = _perfect(config=_int_cfg()), _perfect(config=_int_cfg(as_float))
+    assert a["scoring"] == b["scoring"]
+    # an int-config Scorecard verifies against a float-config recomputation
+    check_scoring(a)
+    check_scoring(b)
+
+
+def test_edited_threshold_still_rejected_with_integer_config() -> None:
+    sc = _perfect(config=_int_cfg())
+    forged = copy.deepcopy(sc)
+    forged["scoring"]["config"]["tiers"]["3"]["min_overall"] = 91
+    with pytest.raises(ScoringIntegrityError):
+        check_scoring(forged)
+    lowered = copy.deepcopy(sc)
+    lowered["scoring"]["config"]["tiers"]["3"]["min_overall"] = 10
+    with pytest.raises(ScoringIntegrityError):
+        check_scoring(lowered)
