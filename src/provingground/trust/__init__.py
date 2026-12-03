@@ -100,17 +100,15 @@ def _public_key_der(key_id: str, alg: str, pem: bytes) -> bytes:
     except ImportError:  # pragma: no cover - the [verify] extra provides it
         raise TrustError("a non-empty keyset needs the cryptography package") from None
     try:
-        key = serialization.load_pem_public_key(pem)
+        loaded = serialization.load_pem_public_key(pem)
     except (ValueError, TypeError) as exc:
         raise TrustError(f"key {key_id}: public_key_pem does not load: {exc}") from None
-    if alg == "ES256":
-        if not isinstance(key, ec.EllipticCurvePublicKey) or not isinstance(
-            key.curve, ec.SECP256R1
-        ):
-            raise TrustError(f"key {key_id}: ES256 needs an EC P-256 public key")
-    elif not isinstance(key, rsa.RSAPublicKey):
+    is_p256 = isinstance(loaded, ec.EllipticCurvePublicKey) and loaded.curve.name == "secp256r1"
+    if alg == "ES256" and not is_p256:
+        raise TrustError(f"key {key_id}: ES256 needs an EC P-256 public key")
+    if alg == "PS256" and not isinstance(loaded, rsa.RSAPublicKey):
         raise TrustError(f"key {key_id}: PS256 needs an RSA public key")
-    return key.public_bytes(
+    return loaded.public_bytes(
         serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
     )
 
