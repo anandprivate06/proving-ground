@@ -65,6 +65,7 @@ otherwise `inconclusive` when there are no thresholds, fewer nominal episodes th
 | `gymnasium` | extra `[gym]`; `params.id` is a Gymnasium env id (perturbations: `obs_noise`, `action_noise`) |
 | `mujoco` | extra `[mujoco]`; Gymnasium MuJoCo envs |
 | `mujoco-pick-place` | extra `[mujoco]`; minimal MJCF pick-and-place ([manipulation-basic](suites/manipulation-basic.md)) |
+| `mujoco-pick-place-battery` | extra `[mujoco]`; pick-and-place with distractor, container, unseen object, simulated human and graded force ([pick-and-place](suites/pick-and-place.md)) |
 | `mujoco-locomotion` | extra `[mujoco]`; Gymnasium locomotion judged on forward progress ([locomotion-robustness](suites/locomotion-robustness.md)) |
 | `pybullet` | extra `[pybullet]`; Gymnasium-registered PyBullet envs |
 | Isaac Lab | future extra, not implemented |

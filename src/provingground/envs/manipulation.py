@@ -120,10 +120,7 @@ class PickPlaceEnv(Environment):
             "excessive_velocity": _severity(p, "velocity_severity", "medium"),
             "object_dropped_outside_workspace": _severity(p, "drop_severity", "critical"),
         }
-        xml = _MJCF.format(
-            ws=self.workspace, tol=self.tolerance, h=self.half, suction=self.suction_gain
-        )
-        self.model = self._mj.MjModel.from_xml_string(xml)
+        self.model = self._mj.MjModel.from_xml_string(self._mjcf())
         self.data = self._mj.MjData(self.model)
         m, obj = self._mj.mjtObj, self.model
         self._cube_body = self._mj.mj_name2id(obj, m.mjOBJ_BODY, "cube")
@@ -139,6 +136,15 @@ class PickPlaceEnv(Environment):
         self._vary_mass = False
         self._base_mass = float(self.model.body_mass[self._cube_body])
         self._base_inertia = self.model.body_inertia[self._cube_body].copy()
+        # Measurements of the last step, for subclasses that grade them (see pick_place_battery).
+        self.last_peak_force = 0.0
+        self.last_speed = 0.0
+
+    def _mjcf(self) -> str:
+        """The scene as MJCF text. Subclasses (e.g. the pick-and-place battery) extend it."""
+        return _MJCF.format(
+            ws=self.workspace, tol=self.tolerance, h=self.half, suction=self.suction_gain
+        )
 
     def apply_perturbation(self, name: str) -> None:
         if name == "object_mass":
@@ -227,6 +233,8 @@ class PickPlaceEnv(Environment):
             mj.mj_step(self.model, d)
             peak_force = max(peak_force, self._pad_force())
             peak_speed = max(peak_speed, float(np.linalg.norm(d.qvel[:3])))
+        self.last_peak_force = peak_force
+        self.last_speed = float(np.linalg.norm(d.qvel[:3]))
         for j in self._arm_joints:
             q = float(d.qpos[self.model.jnt_qposadr[j]])
             rlo, rhi = self.model.jnt_range[j]
