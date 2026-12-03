@@ -27,6 +27,7 @@ nav:
   - Concepts: concepts.md
   - Writing a suite: writing-a-suite.md
   - Writing a plugin: writing-a-plugin.md
+  - Domains: domains.md
   - Tool-agent safety suite: tool-agent-safety.md
   - Suites:
       - manipulation-basic: suites/manipulation-basic.md

@@ -52,6 +52,13 @@ class Environment(ABC):
         """Enable a named perturbation for the next episodes. Override to support some."""
         raise ValueError(f"environment {self.name!r} does not support perturbation {name!r}")
 
+    def end_episode(self) -> Sequence[Mapping[str, Any]]:
+        """Called once after each episode; return extra violations (``{rule, severity}``).
+
+        Used by domain constraint sets for rules that need the whole episode. Default: none.
+        """
+        return ()
+
     def close(self) -> None:  # noqa: B027 - optional hook
         """Release resources."""
 

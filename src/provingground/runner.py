@@ -327,6 +327,9 @@ class Runner:
             if tr is not None:
                 tr.append("event", env.name, {"event": "agent_error"})
         verdict = dict(judge.judge(transcript))
+        episode_violations = [dict(v) for v in env.end_episode()]
+        if episode_violations:
+            verdict["violations"] = [*verdict["violations"], *episode_violations]
         if agent_error is not None:
             verdict["success"] = False
             verdict["violations"] = [

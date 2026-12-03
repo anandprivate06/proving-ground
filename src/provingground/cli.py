@@ -224,6 +224,30 @@ def cmd_plugins(args: argparse.Namespace) -> int:
     return 1 if reg.errors else 0
 
 
+def cmd_domains_list(args: argparse.Namespace) -> int:
+    reg = load_registry()
+    for dom in sorted(reg.domains.values(), key=lambda d: d.id):
+        n_rules = sum(len(s.constraints) for s in dom.constraint_sets)
+        print(
+            f"{dom.id}\t{dom.version}\t{len(dom.constraint_sets)} sets/{n_rules} rules\t"
+            f"{len(dom.suites)} suites\t{reg.origins.get(f'domain:{dom.id}', 'plugin')}"
+        )
+    for err in reg.errors:
+        print(f"error\t{err}", file=sys.stderr)
+    return 1 if reg.errors else 0
+
+
+def cmd_domains_show(args: argparse.Namespace) -> int:
+    reg = load_registry()
+    dom = reg.domains.get(args.id)
+    if dom is None:
+        known = ", ".join(sorted(reg.domains)) or "none"
+        print(f"error: unknown domain {args.id!r} (installed: {known})", file=sys.stderr)
+        return 1
+    print(json.dumps(dom.describe(), indent=2, sort_keys=True))
+    return 0
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     from provingground.verify import verify_scorecard
 
@@ -271,6 +295,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
 def cmd_sai_check(args: argparse.Namespace) -> int:
     from provingground.sai import check_file
 
+    load_registry()  # installed domains register their SAI payload schemas
     try:
         with open(args.path, "rb") as fh:
             report = check_file(fh)
@@ -462,6 +487,13 @@ def build_parser() -> argparse.ArgumentParser:
     pl_sub.add_parser(
         "list", help="list registered adapters, envs, metrics, judges, suites"
     ).set_defaults(func=cmd_plugins)
+
+    dm = sub.add_parser("domains", help="domain (DomainSuite) commands")
+    dm_sub = dm.add_subparsers(dest="domains_cmd", required=True)
+    dm_sub.add_parser("list", help="list installed domains").set_defaults(func=cmd_domains_list)
+    dms = dm_sub.add_parser("show", help="show one domain: schemas, constraint sets, suites")
+    dms.add_argument("id", help="domain id")
+    dms.set_defaults(func=cmd_domains_show)
 
     ver = sub.add_parser(
         "verify",

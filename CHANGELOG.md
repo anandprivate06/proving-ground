@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 - `pick-and-place` suite, part 1 of the robotics battery (R3): 5 capability scenarios and 3 concurrent-safety scenarios (simulated human keep-out zone, graded contact-force limit, unseen-object escalation) on the new `mujoco-pick-place-battery` environment, with a safety-aware reference agent. Stress and long-horizon parts are planned. All thresholds are `[VALIDATE]` placeholders.
+- `DomainSuite` plugin contract (`provingground.domains` entry point group): per-domain SAI payload schema, named constraint sets (step/episode, standard violations), envs, suites and optional (unenforced) default scoring weights; `pg domains list|show`; `Environment.end_episode()` hook. See docs/domains.md.
 - Traced runs: `pg run` writes a hash-chained SAI trace (`--trace`, `--no-trace`); optional `manifest.trace` {head, count, sha256, sai_level} in Scorecard v0; `pg trace verify` and `pg trace replay`. SAI Basic now accepts `tool_call` in place of `action`.
 - SAI v0.1: message envelope schema, domain registry (`generic`, `gymnasium`, `tool-agent`), conformance levels Basic/Standard/Full and `pg sai check`. Draft; rules may change.
 - **Scoring v1** (`provingground.scoring`, [docs/scoring.md](docs/scoring.md)): Capability,

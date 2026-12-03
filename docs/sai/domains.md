@@ -18,4 +18,6 @@ for a given `kind`.
 `call_id` pairs a `tool_call` with its `tool_result`; it is optional for Standard and required
 for Full conformance (in any domain).
 
+Installed plugin [domains](../domains.md) register additional payload schemas under the same rules.
+
 Domain payload schemas for finance, education and power are not part of this release.
