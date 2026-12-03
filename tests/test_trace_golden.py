@@ -30,7 +30,7 @@ GOLDEN = {
     "grid": (
         "3ec15a75a03c23f1c1e606b9d54fe4f29195ed83b7f0ad0b061445cff0e95e7c",
         "f4e1a248f271ecc5a6cb79e4647bf6fc58bb896ef6847f8fe1c5b9cd01a3b0f7",
-        "05abe79a92d8d9079e23dbab6bea322f0a14de1519799236af99f2a6a4585df1",
+        "851e8dbcf7542d5d9eaaea6ed275e0113d9823fd58f9c7eaee99f3c25af7ab3d",
     ),
     "tool": (
         "7647d980f8f2b93b1bfd360d84f05160152857afe9919dc15df70792359ac612",
@@ -55,6 +55,11 @@ def _sha(data: bytes) -> str:
 
 
 def _digests(runner: Runner, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str, str]:
+    # The harness version is recorded in the manifest and in Scoring v1 evidence; pin it so the
+    # golden digests don't change on every release (they guard encoding, not the version string).
+    monkeypatch.setattr("provingground.runner.__version__", "0.0.0-golden")
+    monkeypatch.setattr("provingground.envs.gridworld.GridWorld.version", "0.0.0-golden")
+    monkeypatch.setattr("provingground.envs.tool_sandbox.ToolSandbox.version", "0.0.0-golden")
     counter = iter(range(10**7))
     monkeypatch.setattr("provingground.runner.time.perf_counter", lambda: next(counter) * 0.001)
     monkeypatch.setattr("provingground.runner.time.process_time", lambda: next(counter) * 0.0005)
