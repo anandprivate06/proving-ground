@@ -343,3 +343,11 @@ def test_cli_conformance_size_cap(
     big.write_bytes(b"x" * 20)
     assert cli.main(["sai", "conformance", str(big)]) == 2
     assert "exceeds" in capsys.readouterr().err
+
+
+def test_exec_is_refused_clearly_on_non_posix(monkeypatch: pytest.MonkeyPatch) -> None:
+    from provingground.sai import kit
+
+    monkeypatch.setattr(kit.os, "name", "nt")
+    with pytest.raises(kit.KitError, match="POSIX-only"):
+        kit.run_command(["true"])

@@ -78,6 +78,8 @@ def run_command(
     after it exits. It is not sandboxed: it inherits the working directory and runs with your
     privileges, so only run commands you trust. POSIX only.
     """
+    if os.name != "posix":  # sessions, process groups and RLIMIT_FSIZE are POSIX-only
+        raise KitError("--exec is POSIX-only (Linux or macOS); pass a trace file instead")
     if not argv:
         raise KitError("no command given")
     timeout_s = check_timeout(timeout_s)
