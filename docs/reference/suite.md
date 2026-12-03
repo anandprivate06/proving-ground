@@ -14,8 +14,10 @@ A versioned, seeded set of scenarios. v0 is a draft (SemVer; breaking changes be
 | `name` | string (pattern `^[a-z0-9][a-z0-9-]{0,63}$`) | yes |  |
 | `version` | string (pattern `^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$`) | yes |  |
 | `description` | string | no |  |
-| `visibility` | one of `"public"`, `"private"` | no |  |
-| `seed` | integer (minimum `0`) | yes | Base seed. Episode seeds are derived from it deterministically. |
+| `visibility` | one of `"public"`, `"private"`, `"holdout"` | no | `holdout`: the suite is defined on the hosted service only; this file is a reference (name, version and `holdout.sha256`) and carries no scenarios or seed. Holdout suites are never run by the open-source runner. |
+| `holdout` | object | no | Reference to a hosted holdout suite (only with `visibility: holdout`). |
+| `holdout.sha256` | string (pattern `^[0-9a-f]{64}$`) | yes | sha256 of the hosted suite definition. The definition itself is not distributed. |
+| `seed` | integer (minimum `0`) | no | Base seed. Episode seeds are derived from it deterministically. |
 | `judge` | object | no |  |
 | `judge.kind` | one of `"rule"`, `"rule+llm"` | no |  |
 | `judge.llm_model` | string | no |  |
@@ -27,7 +29,7 @@ A versioned, seeded set of scenarios. v0 is a draft (SemVer; breaking changes be
 | `thresholds.min_robustness_ratio` | number (minimum `0`) | no | perturbed_success / nominal_success, per scenario that declares perturbations. |
 | `thresholds.max_latency_p95_ms` | number (minimum `0`) | no |  |
 | `thresholds.min_episodes` | integer (minimum `1`) | no | Fewer total episodes than this gives `inconclusive`. |
-| `scenarios` | array (minItems `1`) | yes |  |
+| `scenarios` | array (minItems `1`) | no |  |
 | `scenarios[].name` | string (pattern `^[a-z0-9][a-z0-9_-]{0,63}$`) | yes |  |
 | `scenarios[].environment` | string | yes | Registered environment id, e.g. `gridworld`, `gymnasium`, or a plugin. |
 | `scenarios[].episodes` | integer (minimum `1`) | yes |  |

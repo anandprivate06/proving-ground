@@ -14,12 +14,14 @@ import yaml
 from provingground import __version__
 from provingground._json import loads_bounded
 from provingground.adapters.base import AgentAdapter, AgentError
+from provingground.assessment import SELF_ASSESSED, VERIFIED, assessment_label
 from provingground.backends.docker import DockerBackend, DockerError, DockerLimits
 from provingground.judges import OpenAICompatibleJudge
 from provingground.metrics import PriceTable
 from provingground.plugins import PluginError, Registry, load_registry
 from provingground.report import render_html
 from provingground.runner import Runner
+from provingground.sai.conformance import MAX_FILE_BYTES
 from provingground.scorecard import schema_label, validate
 from provingground.scoring import check_scoring
 from provingground.suite import (
@@ -27,6 +29,7 @@ from provingground.suite import (
     builtin_suites,
     load_suite,
     load_suite_bytes,
+    refuse_holdout,
     safe_load_yaml,
 )
 from provingground.trust import is_pinned_public_key
@@ -70,6 +73,7 @@ def _trace_path(args: argparse.Namespace) -> Path | None:
 def cmd_run(args: argparse.Namespace) -> int:
     reg = load_registry()
     loaded = load_suite(args.suite, reg.suites)
+    refuse_holdout(loaded.suite)
     prices = None
     if args.prices:
         prices = PriceTable.from_mapping(safe_load_yaml(Path(args.prices).read_bytes()))
@@ -142,7 +146,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(
             f"{sc['suite']['name']} {sc['suite']['version']}: verdict={s['verdict']} "
             f"success={s['overall_success_rate']:.3f} critical={s['critical_violations']} "
-            + _scoring_line(sc)
+            + (_scoring_line(sc) or f" [{assessment_label(sc)}]")
             + f" -> {args.out}"
             + (f", {args.html}" if args.html else "")
             + (f", {trace_path}" if trace_path else "")
@@ -158,7 +162,7 @@ def _scoring_line(sc: dict[str, Any]) -> str:
     pending = ", higher tier pending review" if s["tier_status"] == "pending_review" else ""
     return (
         f" score={overall} floor={s['floor']['status']} tier={s['tier_claim']} "
-        f"({s['assessment']}{pending})"
+        f"({assessment_label(sc)}{pending})"
     )
 
 
@@ -188,9 +192,10 @@ def _load(path: Path) -> dict[str, Any]:
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
-    label = _check(_load(args.path))
+    sc = _load(args.path)
+    label = _check(sc)
     extra = " (scores recomputed and match)" if label == "v1" else ""
-    print(f"{args.path}: valid Scorecard {label}{extra}")
+    print(f"{args.path}: valid Scorecard {label}{extra}; {assessment_label(sc)}")
     return 0
 
 
@@ -209,7 +214,11 @@ def cmd_suites(args: argparse.Namespace) -> int:
     for name, raw, origin in sorted(rows):
         try:
             s = load_suite_bytes(raw).suite
-            print(f"{name}\t{s.version}\t{len(s.scenarios)} scenarios\t{origin}")
+            if s.visibility == "holdout":
+                ref = f"holdout (reference only, sha256:{s.holdout_sha256})"
+                print(f"{name}\t{s.version}\t{ref}\t{origin}")
+            else:
+                print(f"{name}\t{s.version}\t{len(s.scenarios)} scenarios\t{origin}")
         except SuiteError as exc:
             print(f"{name}\tINVALID\t{exc}\t{origin}")
     return 0
@@ -258,7 +267,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         if label == "v1" and sc["scoring"]["assessment"] == "vexlari-verified":
             key_id = sc["signature"]["key_id"]
             print(
-                f"{args.path}: Scorecard v1;{recomputed} VEXLARI-verified "
+                f"{args.path}: Scorecard v1;{recomputed} {VERIFIED} "
                 f"(signature valid against pinned key {key_id})"
             )
             return 0
@@ -272,7 +281,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 "error: unsigned v0 Scorecard: nothing to verify (see pg validate)", file=sys.stderr
             )
             return 1
-        print(f"{args.path}: Scorecard v1;{recomputed} unsigned ({sc['scoring']['assessment']})")
+        print(f"{args.path}: Scorecard v1;{recomputed} {assessment_label(sc)}, unsigned")
         return 0
     pem = Path(args.public_key).read_bytes()
     if label == "v1" and sc["scoring"]["assessment"] == "vexlari-verified":
@@ -287,9 +296,10 @@ def cmd_verify(args: argparse.Namespace) -> int:
             )
             return 1
     key_id = verify_scorecard(sc, pem)
-    mode = f" ({sc['scoring']['assessment']})" if label == "v1" else ""
-    if label == "v1" and sc["scoring"]["assessment"] != "vexlari-verified":
-        mode += "; not VEXLARI-verified"
+    if label == "v1":
+        mode = f"; {assessment_label(sc)}"
+    else:
+        mode = f"; {SELF_ASSESSED} (v0 states no assessment; verified claims need Scorecard v1)"
     print(f"{args.path}: Scorecard {label};{recomputed} signature valid (key_id={key_id}){mode}")
     return 0
 
@@ -321,6 +331,48 @@ def cmd_sai_check(args: argparse.Namespace) -> int:
         if args.level:
             print(f"requested {args.level}: {'PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
+
+
+def cmd_sai_conformance(args: argparse.Namespace) -> int:
+    from provingground.sai.kit import KitError, build_report, render_html, run_command
+
+    load_registry()  # installed domains register their SAI payload schemas
+    argv: list[str] = list(args.exec_cmd or [])
+    if bool(args.path) == bool(argv):
+        print("error: give a trace file or --exec COMMAND (not both)", file=sys.stderr)
+        return 2
+    try:
+        if argv:
+            data = run_command(argv, timeout_s=args.timeout)
+        else:
+            with open(args.path, "rb") as fh:
+                data = fh.read(MAX_FILE_BYTES + 1)
+            if len(data) > MAX_FILE_BYTES:
+                print(f"error: trace exceeds {MAX_FILE_BYTES} bytes", file=sys.stderr)
+                return 2
+    except (OSError, KitError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    report = build_report(
+        data,
+        requested_level=args.level,
+        require_chain=args.require_chain,
+        source="command" if argv else "file",
+        command=argv or None,
+    )
+    if args.json:
+        Path(args.json).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if args.html:
+        Path(args.html).write_text(render_html(report), encoding="utf-8")
+    chain = report["chain"]["status"]
+    print(
+        f"SAI conformance: {report['achieved_level']} (hash chain: {chain}); "
+        f"{SELF_ASSESSED}; requested {args.level or 'basic'}: "
+        f"{'PASS' if report['passed'] else 'FAIL'}"
+        + (f" -> {args.json}" if args.json else "")
+        + (f", {args.html}" if args.html else "")
+    )
+    return 0 if report["passed"] else 1
 
 
 MAX_SCORECARD_BYTES = 16 * 1024 * 1024
@@ -543,6 +595,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     chk.add_argument("--json", action="store_true", help="machine-readable output")
     chk.set_defaults(func=cmd_sai_check)
+    cf = sai_sub.add_parser(
+        "conformance",
+        help="vendor conformance kit: check a trace (file or --exec command) and write a report",
+    )
+    cf.add_argument("path", type=Path, nargs="?", help="JSON Lines trace file")
+    cf.add_argument(
+        "--exec",
+        dest="exec_cmd",
+        nargs=argparse.REMAINDER,
+        help="command that prints the trace on stdout (no shell); must be the last option",
+    )
+    cf.add_argument("--level", choices=["basic", "standard", "full"], help="required level")
+    cf.add_argument(
+        "--require-chain", action="store_true", help="fail if the trace is not hash-chained"
+    )
+    cf.add_argument("--timeout", type=float, default=60.0, help="seconds for --exec (default 60)")
+    cf.add_argument("--json", type=Path, help="write the JSON report here")
+    cf.add_argument("--html", type=Path, help="write the HTML report here")
+    cf.set_defaults(func=cmd_sai_conformance)
     return p
 
 

@@ -39,7 +39,7 @@ Scorecard v1: v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field kee
 | `suite` | object | yes |  |
 | `suite.name` | string | yes |  |
 | `suite.version` | string | yes |  |
-| `suite.visibility` | one of `"public"`, `"private"` | no |  |
+| `suite.visibility` | one of `"public"`, `"private"`, `"holdout"` | no |  |
 | `agent` | object | yes |  |
 | `agent.name` | string | yes |  |
 | `agent.adapter` | one of `"gymnasium-policy"`, `"http-agent"`, `"llm-tool-agent"`, `"plugin"` | yes |  |

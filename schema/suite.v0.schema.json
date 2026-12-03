@@ -5,13 +5,32 @@
   "description": "A versioned, seeded set of scenarios. v0 is a draft (SemVer; breaking changes before 1.0 bump the minor version).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["suite_schema_version", "name", "version", "seed", "scenarios"],
+  "required": ["suite_schema_version", "name", "version"],
+  "allOf": [
+    {
+      "if": { "required": ["visibility"], "properties": { "visibility": { "const": "holdout" } } },
+      "then": {
+        "required": ["holdout"],
+        "not": { "anyOf": [ { "required": ["seed"] }, { "required": ["scenarios"] }, { "required": ["thresholds"] }, { "required": ["judge"] } ] }
+      },
+      "else": { "required": ["seed", "scenarios"], "not": { "required": ["holdout"] } }
+    }
+  ],
   "properties": {
     "suite_schema_version": { "const": "0.1.0" },
     "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
     "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.-]+)?$" },
     "description": { "type": "string" },
-    "visibility": { "enum": ["public", "private"], "default": "public" },
+    "visibility": { "enum": ["public", "private", "holdout"], "default": "public", "description": "`holdout`: the suite is defined on the hosted service only; this file is a reference (name, version and `holdout.sha256`) and carries no scenarios or seed. Holdout suites are never run by the open-source runner." },
+    "holdout": {
+      "description": "Reference to a hosted holdout suite (only with `visibility: holdout`).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha256"],
+      "properties": {
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "sha256 of the hosted suite definition. The definition itself is not distributed." }
+      }
+    },
     "seed": { "type": "integer", "minimum": 0, "description": "Base seed. Episode seeds are derived from it deterministically." },
     "judge": {
       "type": "object",

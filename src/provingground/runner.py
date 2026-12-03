@@ -38,6 +38,7 @@ from provingground.sai.trace import TraceRecorder, finite_metrics, safety_block
 from provingground.scorecard import SCHEMA_VERSION, SCHEMA_VERSION_V1
 from provingground.scoring import ScoringConfig, compute_scoring
 from provingground.scoring.verdict import judge_incomplete, summarize
+from provingground.suite import refuse_holdout
 
 _CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz"
 MEASURED_FIELDS = ("latency_ms", "compute", "cost")
@@ -158,6 +159,7 @@ class Runner:
         trace: bool = False,
         scorecard_version: str | None = None,
     ) -> None:
+        refuse_holdout(suite)
         self.suite = suite
         self.agent = agent
         self.suite_hash = suite_hash or suite_fingerprint(suite)

@@ -29,6 +29,7 @@ from typing import Any
 
 from provingground.core import Agent, Backend, Suite
 from provingground.runner import Runner
+from provingground.suite import refuse_holdout
 from provingground.worker import ProcessAgent
 
 
@@ -161,6 +162,7 @@ class DockerBackend(Backend):
 
         The ``agent`` argument is ignored: the agent is loaded inside the container.
         """
+        refuse_holdout(suite)
         proxy = self.make_agent(Path(options.pop("agent_path")), options.pop("agent_name", None))
         timer = threading.Timer(self.limits.timeout_s, proxy.close)
         timer.start()

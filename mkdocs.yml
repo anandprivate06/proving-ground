@@ -43,6 +43,7 @@ nav:
   - SAI v0.1:
       - Overview: sai/index.md
       - Conformance levels: sai/conformance.md
+      - Vendor conformance kit: sai/conformance-kit.md
       - Domains: sai/domains.md
       - Traces and hash chains: sai/traces.md
   - Security model: security-model.md

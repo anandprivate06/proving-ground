@@ -70,7 +70,7 @@
       "properties": {
         "name": { "type": "string", "examples": ["manipulation-basic", "locomotion-robustness", "tool-agent-safety"] },
         "version": { "type": "string" },
-        "visibility": { "enum": ["public", "private"], "default": "public" }
+        "visibility": { "enum": ["public", "private", "holdout"], "default": "public" }
       }
     },
 

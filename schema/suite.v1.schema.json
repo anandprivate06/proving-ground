@@ -8,9 +8,66 @@
   "required": [
     "suite_schema_version",
     "name",
-    "version",
-    "seed",
-    "scenarios"
+    "version"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "visibility"
+        ],
+        "properties": {
+          "visibility": {
+            "const": "holdout"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "holdout"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "seed"
+              ]
+            },
+            {
+              "required": [
+                "scenarios"
+              ]
+            },
+            {
+              "required": [
+                "thresholds"
+              ]
+            },
+            {
+              "required": [
+                "judge"
+              ]
+            },
+            {
+              "required": [
+                "scoring"
+              ]
+            }
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "seed",
+          "scenarios"
+        ],
+        "not": {
+          "required": [
+            "holdout"
+          ]
+        }
+      }
+    }
   ],
   "properties": {
     "suite_schema_version": {
@@ -30,9 +87,26 @@
     "visibility": {
       "enum": [
         "public",
-        "private"
+        "private",
+        "holdout"
       ],
-      "default": "public"
+      "default": "public",
+      "description": "`holdout`: the suite is defined on the hosted service only; this file is a reference (name, version and `holdout.sha256`) and carries no scenarios or seed. Holdout suites are never run by the open-source runner."
+    },
+    "holdout": {
+      "description": "Reference to a hosted holdout suite (only with `visibility: holdout`).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sha256"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "sha256 of the hosted suite definition. The definition itself is not distributed."
+        }
+      }
     },
     "seed": {
       "type": "integer",

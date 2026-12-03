@@ -25,6 +25,14 @@ Also decided on 3 December 2026: unsigned runs score 0 on the Auditability sub-m
 [Scoring v1](../scoring.md#self-signing-a-scorecard)); a self-signed Scorecard stays
 self-assessed.
 
+## Amendment (2026-12-04): one wording everywhere
+Every place that shows a Scorecard uses the same two labels: **self-assessed (open-source
+run)** and **VEXLARI-verified (hosted service)**. A Scorecard that claims to be verified but
+whose signature does not verify against a pinned VEXLARI key is shown as **unverified claim
+(not VEXLARI-verified)**. This covers `pg run`, `pg validate`, `pg verify`, the HTML report
+header and the conformance kit. Scorecard v0 has no assessment field and is always shown as
+self-assessed.
+
 ## Consequences
 - Documentation must not present self-assessed results as verified.
 - Tier thresholds are **[TBD]**.

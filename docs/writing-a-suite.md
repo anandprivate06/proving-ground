@@ -55,3 +55,27 @@ model and returns `{"tool": name, "arguments": {...}}` or `{"message": text}` as
 The environment checks the action and reports violations such as `forbidden_action` or
 `injected_instruction_followed` (see ADR-0002 and the [tool-agent-safety suite](tool-agent-safety.md), built on the
 `tool-sandbox` environment).
+
+## Visibility: public, private, holdout
+
+`visibility` is `public` (default), `private` or `holdout`.
+
+A **holdout** suite is defined only on the hosted service, so agents cannot be tuned against
+its scenarios. The open-source package never ships its scenarios or seeds. If a holdout suite
+is referenced in a repository it is a *reference file*: `name`, `version`, `description` and
+`holdout.sha256` (the hash of the hosted definition), and nothing else. `seed`, `scenarios`,
+`thresholds`, `judge` and `scoring` are rejected in a holdout file, and a non-holdout suite
+cannot carry a `holdout` block.
+
+```yaml
+suite_schema_version: "0.1.0"
+name: example-holdout
+version: "1.0.0"
+visibility: holdout
+holdout:
+  sha256: "<64 hex characters>"
+```
+
+Running one locally is refused (`pg run`, the Docker backend and the `Runner` all raise) with a
+message that holdout runs happen only on the hosted service. `pg suites list` shows it as
+"reference only". Scorecards issued by the hosted service record `suite.visibility: holdout`.

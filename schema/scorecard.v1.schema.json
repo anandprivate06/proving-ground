@@ -176,7 +176,8 @@
         "visibility": {
           "enum": [
             "public",
-            "private"
+            "private",
+            "holdout"
           ],
           "default": "public"
         }

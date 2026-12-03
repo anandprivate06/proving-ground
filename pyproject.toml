@@ -82,6 +82,7 @@ ignore = ["S101", "S311"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S", "B"]
 "src/provingground/report.py" = ["E501"]
+"src/provingground/sai/kit.py" = ["E501"]
 # Argument-list subprocess calls to the docker CLI, never via a shell.
 "src/provingground/backends/docker.py" = ["S603", "S607"]
 
