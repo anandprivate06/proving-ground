@@ -558,15 +558,22 @@ def test_get_bytes_caps_and_redirects() -> None:
                 self.send_header("Location", "http://127.0.0.1/elsewhere")
                 self.end_headers()
                 return
-            if self.path == "/slow":
+            if self.path in ("/slow", "/slow-headers"):
                 import time
 
+                if self.path == "/slow-headers":
+                    self.wfile.write(b"HTTP/1.0 200 OK\r\n")
+                    for _ in range(8):  # one header byte every 0.5 s
+                        self.wfile.write(b"X")
+                        self.wfile.flush()
+                        time.sleep(0.5)
+                    return
                 self.send_response(200)
                 self.end_headers()
-                for _ in range(20):
+                for _ in range(8):  # one body byte every 0.5 s
                     self.wfile.write(b"x")
                     self.wfile.flush()
-                    time.sleep(0.1)
+                    time.sleep(0.5)
                 return
             if self.path == "/missing":
                 self.send_response(404)
@@ -590,8 +597,13 @@ def test_get_bytes_caps_and_redirects() -> None:
             get_bytes(base + "/ok", timeout=5, max_bytes=10, https_only=False)
         with pytest.raises(HTTPCallError, match="redirect"):
             get_bytes(base + "/redirect", timeout=5, max_bytes=100, https_only=False)
-        with pytest.raises(HTTPCallError, match="exceeded"):
-            get_bytes(base + "/slow", timeout=0.5, max_bytes=100, https_only=False)
+        import time
+
+        for path in ("/slow", "/slow-headers"):
+            start = time.monotonic()
+            with pytest.raises(HTTPCallError, match="exceeded"):
+                get_bytes(base + path, timeout=1.0, max_bytes=100, https_only=False)
+            assert time.monotonic() - start <= 1.0 + 0.3
         with pytest.raises(HTTPCallError, match="HTTP 404"):
             get_bytes(base + "/missing", timeout=5, max_bytes=100, https_only=False)
         with pytest.raises(HTTPCallError, match="failed"):
