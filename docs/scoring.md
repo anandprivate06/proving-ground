@@ -194,6 +194,17 @@ gets the same error as a key that is not pinned at all, so a log key can never m
 Scorecard VEXLARI-verified. Code: `provingground.trust.parse_keyset`, `pinned_key(keyset,
 key_id, purpose)`.
 
+`parse_keyset` also loads every key (needs `cryptography`, the `[verify]` extra) and rejects
+a key whose type does not match `alg` (ES256: EC P-256; PS256: RSA) and the same public key
+listed under two `key_id`s, so one key cannot hold two roles through two entries.
+
+In code, a purpose is never implied: `PinnedKey(..., purposes=...)` and
+`verify_pinned_document(..., purpose=...)` require it. The `["scorecard"]` default applies
+only to a keyset entry without `purposes`, and `is_pinned_public_key` defaults to
+`purpose="scorecard"` for 0.3.x callers. Keys from 0.3.x keysets therefore verify
+Scorecards only; add `"purposes": ["credential", "scorecard"]` to keys that sign
+credentials, and list the log key separately as `["sth"]`.
+
 ## Self-assessed versus VEXLARI-verified
 
 | | Self-assessed | VEXLARI-verified |

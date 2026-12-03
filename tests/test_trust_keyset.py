@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from provingground.trust import (
+    PinnedKey,
     TrustError,
     is_pinned_public_key,
     parse_keyset,
@@ -140,7 +141,47 @@ def test_purpose_aware_lookup() -> None:
     with pytest.raises(ValueError, match="purpose"):
         pinned_key(CLOUD, "vexlari-prod-1", "admin")
     with pytest.raises(TrustError, match=UNKNOWN):
-        verify_pinned_document(sth(LOG), CLOUD, what="x")  # default purpose: scorecard
+        verify_pinned_document(sth(LOG), CLOUD, what="x", purpose="scorecard")
+    assert verify_pinned_document(sth(LOG), CLOUD, purpose="sth") == "vexlari-log-1"
+
+
+def test_purpose_is_required_in_code() -> None:
+    """No API grants a purpose by default (only a keyset entry without the field does)."""
+    with pytest.raises(TypeError):
+        PinnedKey("k", "ES256", ES.pem)  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        verify_pinned_document(sth(LOG), CLOUD)  # type: ignore[call-arg]
+
+
+def test_same_public_key_under_two_ids_rejected() -> None:
+    """Reviewer probe: a log key re-listed as a Scorecard key under another key_id."""
+    twin = {**entry(ES, ["scorecard"]), "key_id": "vexlari-prod-2"}
+    with pytest.raises(TrustError, match="vexlari-prod-2: same public key as vexlari-prod-1"):
+        keyset(entry(ES, ["sth"]), twin)
+    # Different PEM text, same key (DER compare, not string compare).
+    reformatted = {**twin, "public_key_pem": ES.pem.decode().replace("\n", "\r\n")}
+    with pytest.raises(TrustError, match="same public key"):
+        keyset(entry(ES, ["sth"]), reformatted)
+
+
+def test_key_type_must_match_alg() -> None:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    with pytest.raises(TrustError, match="ES256 needs an EC P-256"):
+        keyset({**entry(LOG, ["sth"]), "alg": "ES256"})
+    with pytest.raises(TrustError, match="PS256 needs an RSA"):
+        keyset({**entry(ES, ["sth"]), "alg": "PS256"})
+    p384 = (
+        ec.generate_private_key(ec.SECP384R1())
+        .public_key()
+        .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    )
+    with pytest.raises(TrustError, match="ES256 needs an EC P-256"):
+        keyset({**entry(ES), "public_key_pem": p384.decode()})
+    bad_pem = "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n"
+    with pytest.raises(TrustError, match="does not load"):
+        keyset({**entry(ES), "public_key_pem": bad_pem})
 
 
 def test_pinned_public_key_respects_purpose() -> None:

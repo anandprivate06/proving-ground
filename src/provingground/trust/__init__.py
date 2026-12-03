@@ -14,10 +14,13 @@ Format (``format: vexlari-keyset/1``)::
 ``status`` is ``active`` or ``retired`` (retired keys still verify Scorecards they signed).
 ``purposes`` says what a key may sign: ``scorecard`` (Scorecard signatures), ``credential``
 (Scorecard and status list credentials) and ``sth`` (transparency-log signed tree heads).
-``sth`` is exclusive: a log key signs nothing else. An entry without ``purposes`` means
-``["scorecard"]`` (keysets of 0.2.0 to 0.3.x). Every lookup names the purpose it needs, and
-a key without that purpose is treated exactly like an unknown key, so a log key can never
-make a Scorecard VEXLARI-verified.
+``sth`` is exclusive: a log key signs nothing else, and no public key may appear under two
+``key_id``s. An entry without ``purposes`` means ``["scorecard"]`` (keysets of 0.2.0 to
+0.3.x); in code a purpose is never implied (``PinnedKey.purposes`` and the ``purpose`` of
+:func:`verify_pinned_document` are required). Every lookup names the purpose it needs, and a
+key without that purpose is treated exactly like an unknown key, so a log key can never make
+a Scorecard VEXLARI-verified.
+
 The keyset ships **empty** until the hosted service's production key exists; it is changed
 only by a reviewed release. There is deliberately no environment variable or config file
 override: tests and tools pass a keyset explicitly (the ``keyset`` parameters).
@@ -27,7 +30,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import resources
 from typing import Any
 
@@ -37,7 +40,8 @@ PURPOSE_SCORECARD = "scorecard"
 PURPOSE_CREDENTIAL = "credential"
 PURPOSE_STH = "sth"
 PURPOSES = (PURPOSE_SCORECARD, PURPOSE_CREDENTIAL, PURPOSE_STH)
-DEFAULT_PURPOSES = frozenset({PURPOSE_SCORECARD})
+# Only for a keyset entry without ``purposes`` (0.2.0/0.3.x keysets).
+LEGACY_PURPOSES = [PURPOSE_SCORECARD]
 
 
 class TrustError(ValueError):
@@ -50,7 +54,8 @@ class PinnedKey:
     alg: str
     public_key_pem: bytes
     status: str = "active"
-    purposes: frozenset[str] = DEFAULT_PURPOSES
+    # Keyword-only and required: a key never gets a purpose by default.
+    purposes: frozenset[str] = field(kw_only=True)
 
 
 Keyset = Mapping[str, PinnedKey]
@@ -64,6 +69,7 @@ def parse_keyset(doc: Mapping[str, Any]) -> dict[str, PinnedKey]:
     if not isinstance(keys, list):
         raise TrustError("keyset needs a keys list")
     out: dict[str, PinnedKey] = {}
+    seen: dict[bytes, str] = {}
     for k in keys:
         if not isinstance(k, Mapping):
             raise TrustError("keyset entries must be objects")
@@ -77,9 +83,36 @@ def parse_keyset(doc: Mapping[str, Any]) -> dict[str, PinnedKey]:
             raise TrustError(f"key {key_id}: public_key_pem must be a PEM public key")
         if status not in {"active", "retired"}:
             raise TrustError(f"key {key_id}: status must be active or retired")
-        purposes = _parse_purposes(key_id, k.get("purposes", [PURPOSE_SCORECARD]))
-        out[key_id] = PinnedKey(key_id, str(alg), pem.encode(), str(status), purposes)
+        purposes = _parse_purposes(key_id, k.get("purposes", LEGACY_PURPOSES))
+        der = _public_key_der(key_id, str(alg), pem.encode())
+        if der in seen:
+            raise TrustError(f"key {key_id}: same public key as {seen[der]}")
+        seen[der] = key_id
+        out[key_id] = PinnedKey(key_id, str(alg), pem.encode(), str(status), purposes=purposes)
     return out
+
+
+def _public_key_der(key_id: str, alg: str, pem: bytes) -> bytes:
+    """SubjectPublicKeyInfo DER of ``pem``, checking the key type matches ``alg``."""
+    try:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec, rsa
+    except ImportError:  # pragma: no cover - the [verify] extra provides it
+        raise TrustError("a non-empty keyset needs the cryptography package") from None
+    try:
+        key = serialization.load_pem_public_key(pem)
+    except (ValueError, TypeError) as exc:
+        raise TrustError(f"key {key_id}: public_key_pem does not load: {exc}") from None
+    if alg == "ES256":
+        if not isinstance(key, ec.EllipticCurvePublicKey) or not isinstance(
+            key.curve, ec.SECP256R1
+        ):
+            raise TrustError(f"key {key_id}: ES256 needs an EC P-256 public key")
+    elif not isinstance(key, rsa.RSAPublicKey):
+        raise TrustError(f"key {key_id}: PS256 needs an RSA public key")
+    return key.public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
 
 
 def _parse_purposes(key_id: str, value: object) -> frozenset[str]:
@@ -126,12 +159,13 @@ def verify_pinned_document(
     keyset: Keyset | None = None,
     *,
     what: str = "the document",
-    purpose: str = PURPOSE_SCORECARD,
+    purpose: str,
 ) -> str:
     """Verify the ``signature`` member of ``doc`` (JCS signing input) against a pinned key.
 
     Same envelope as Scorecards: ``{"alg", "key_id", "value"}``. Only keys whose purposes
-    include ``purpose`` are considered. Returns the key_id.
+    include ``purpose`` (required: ``scorecard``, ``credential`` or ``sth``) are
+    considered. Returns the key_id.
     """
     from provingground.verify import SignatureError, verify_scorecard
 
@@ -157,7 +191,10 @@ def verify_pinned_document(
 def is_pinned_public_key(
     public_key_pem: bytes, keyset: Keyset | None = None, *, purpose: str = PURPOSE_SCORECARD
 ) -> bool:
-    """True if ``public_key_pem`` is the same public key as a keyset key with ``purpose``."""
+    """True if ``public_key_pem`` is the same public key as a keyset key with ``purpose``.
+
+    ``purpose`` defaults to ``scorecard`` for compatibility with 0.3.x callers.
+    """
     from cryptography.hazmat.primitives import serialization
 
     def der(pem: bytes) -> bytes:

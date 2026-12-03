@@ -63,10 +63,11 @@ service serves it with inclusion proofs.
 The signature uses the Scorecard envelope: RFC 8785 canonical JSON of the document without
 `signature`, signed with a pinned key (ES256 or PS256) whose `purposes` are `["sth"]`
 ([keyset format](../scoring.md#pinned-keyset)); Scorecard and credential keys are not
-accepted for tree heads, and the log key is not accepted for anything else. Unknown members are rejected. An STH
-checked against the pinned keyset must name the VEXLARI log (`log` and `origin` above); with
-`--public-key` any log name is accepted and the output says the key is not a VEXLARI key. A
-tree of size 0 must carry the empty-tree root `SHA-256("")`, also in consistency checks.
+accepted for tree heads, and the log key is not accepted for anything else. Unknown
+members are rejected. An STH checked against the pinned keyset must name the VEXLARI log
+(`log` and `origin` above); with `--public-key` any log name is accepted and the output
+says the key is not a VEXLARI key. A tree of size 0 must carry the empty-tree root
+`SHA-256("")`, also in consistency checks.
 
 ## Proofs
 JSON with the member names of RFC 9162 section 4:
