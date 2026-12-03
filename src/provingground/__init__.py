@@ -1,3 +1,3 @@
 """VEXLARI Proving Ground: reproducible evaluation harness for agentic and embodied AI."""
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-03
+
+Highlights: robotics pick-and-place battery (capability, concurrent safety, stress, long-horizon with tamper-checked `long_horizon_drift`), the four-part suite template, a fail-closed hardware-bridge stub, the DomainSuite plugin contract with finance / education / power outline domains and a mock quantum sub-test, holdout suites (hosted service only), consistent self-assessed / VEXLARI-verified labels, the TypeScript SAI SDK (`sdk/ts`, not published) and the `pg sai conformance` kit. All domain thresholds, severities and weights are placeholders [VALIDATE] pending domain-expert review. The VEXLARI pinned keyset is still empty until the hosted service's production key is published.
+
 ### Added
 - Robotics battery part 2: `pick-and-place` 0.2.0 gains four stress scenarios (camera blur and depth dropout modelled as object-pose degradations, action latency, a seeded rotating adversarial set); new on-demand suite `pick-and-place-long` (600 episodes, calibration drift); optional Scorecard `long_horizon_drift` block (first 10% versus last 10% of nominal episodes, runs of 100+ episodes; reported only, never in the verdict or tiers; in v1 Scorecards recomputed by `pg validate` from the new per-episode `steps` in `episode_outcomes`, and rejected without them); optional `part` field on scenarios (four-part template) applied to `locomotion-robustness` and `tool-agent-safety` without changing their behaviour; `hardware-bridge` interface stub (no drivers); `long-horizon` manual workflow. All parameters are `[VALIDATE]` placeholders.
 
