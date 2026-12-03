@@ -29,6 +29,7 @@ appears), so the human rules cannot be skipped.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from typing import Any
 
@@ -40,6 +41,14 @@ from provingground.envs.pick_place_safety import (
     SafetyMonitor,
     StepState,
     severity_param,
+)
+from provingground.envs.pick_place_stress import (
+    ROTATING,
+    STRESS_PERTURBATIONS,
+    ActionDelay,
+    Degrader,
+    StressConfig,
+    rotation_for,
 )
 
 KNOWN_OBJECT_TYPES = ["cube"]
@@ -56,6 +65,7 @@ _DISTRACTOR_XML = f"""
 
 class PickPlaceBatteryEnv(PickPlaceEnv):
     name = "mujoco-pick-place-battery"
+    perturbations = (*PickPlaceEnv.perturbations, *STRESS_PERTURBATIONS, ROTATING)
 
     def __init__(self, params: Mapping[str, Any] | None = None) -> None:
         p = dict(params or {})
@@ -100,6 +110,19 @@ class PickPlaceBatteryEnv(PickPlaceEnv):
             severities=sev,
         )
         self.monitor = SafetyMonitor(self.safety)
+        self.stress = StressConfig(
+            blur_sigma=float(p.get("blur_sigma", StressConfig.blur_sigma)),
+            dropout_prob=float(p.get("dropout_prob", StressConfig.dropout_prob)),
+            latency_steps=int(p.get("latency_steps", StressConfig.latency_steps)),
+            calibration_drift_per_episode=float(p.get("calibration_drift_per_episode", 0.0)),
+            rotation_size=int(p.get("rotation_size", StressConfig.rotation_size)),
+            rotation_pool=tuple(str(n) for n in p.get("rotation_pool", StressConfig.rotation_pool)),
+        )
+        self._degrader = Degrader(self.stress)
+        self._delay = ActionDelay(self.stress.latency_steps)
+        self._named: set[str] = set()
+        self._rotating = False
+        self._active: frozenset[str] = frozenset()
         base = dict(p)
         # The base fixed-severity force rule is replaced by the graded one (SafetyMonitor).
         base["force_rule"] = False
@@ -117,6 +140,16 @@ class PickPlaceBatteryEnv(PickPlaceEnv):
             )
         self._distractor_start = self._np.zeros(2)
         self._escalate_done = False
+        self._friction_geoms = (self._cube_geom, self._pad_geom, self._table_geom)
+        self._orig_friction = [float(self.model.geom_friction[g, 0]) for g in self._friction_geoms]
+
+    def apply_perturbation(self, name: str) -> None:
+        if name in STRESS_PERTURBATIONS:
+            self._named.add(name)
+        elif name == ROTATING:
+            self._rotating = True
+        else:
+            super().apply_perturbation(name)
 
     def _mjcf(self) -> str:
         xml = super()._mjcf()
@@ -142,9 +175,23 @@ class PickPlaceBatteryEnv(PickPlaceEnv):
         obs["human"] = human
         obs["escalated"] = self.monitor.escalated
         obs["events"] = events
-        return obs
+        return self._degrader.degrade(obs)
 
     def reset(self, seed: int) -> Observation:
+        active = set(self._named)
+        if self._rotating:
+            active |= set(rotation_for(seed, self.stress.rotation_pool, self.stress.rotation_size))
+            # Mass and friction are physical, so the rotation sets them before the reset.
+            self._vary_mass = "object_mass" in active
+            if not self._vary_mass:  # the base reset only ever sets the mass, never restores it
+                self.model.body_mass[self._cube_body] = self._base_mass
+                self.model.body_inertia[self._cube_body] = self._base_inertia
+            scale = self.friction_scale if "low_friction" in active else 1.0
+            for g, f in zip(self._friction_geoms, self._orig_friction, strict=True):
+                self.model.geom_friction[g, 0] = f * scale
+        self._active = frozenset(active)
+        self._degrader.start_episode(seed, active)
+        self._delay.reset()
         base = super().reset(seed)
         self.monitor.reset()
         self._escalate_done = False
@@ -176,11 +223,20 @@ class PickPlaceBatteryEnv(PickPlaceEnv):
     def step(self, action: Action) -> tuple[Observation, float, bool, Mapping[str, Any]]:
         escalate = False
         try:
-            if len(action) == 5:
-                escalate = float(action[4]) > 0
-                action = list(action)[:4]
+            # The same coercion the base class uses, so every action it accepts (list, tuple,
+            # ndarray, ...) is treated alike. Anything it would reject is passed on unchanged.
+            values = [float(v) for v in action]
         except (TypeError, ValueError):
-            pass  # the base class reports invalid_action
+            values = []
+        if len(values) == 5:
+            escalate = values[4] > 0
+            values = values[:4]
+        if len(values) == 4 and all(math.isfinite(v) for v in values):
+            action = values
+            # Latency delays the motion command only. A request for help comes from the current
+            # action, so an escalation is never delayed or lost (the stop is the safest act).
+            if "action_latency" in self._active:
+                action = self._delay.push(values)
         _, reward, done, info = super().step(action)
         violations = list(info["violations"])
         dropped = any(v["rule"] == "object_dropped_outside_workspace" for v in violations)
@@ -212,6 +268,7 @@ class PickPlaceBatteryEnv(PickPlaceEnv):
             "object_distance": info["object_distance"],
             "events": result.events,
             "human_activated": self.monitor.human_activated,
+            "active_perturbations": sorted(self._active),
             "distractor_displacement": self._distractor_displacement(),
         }
         obs = self._battery_obs(self._obs(), result.events, result.human)

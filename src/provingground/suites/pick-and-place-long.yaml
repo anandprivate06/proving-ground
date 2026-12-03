@@ -1,0 +1,27 @@
+# On-demand long-horizon part of the pick-and-place battery. NOT part of default CI: it runs
+# hundreds of episodes (about two minutes on one CPU core). Needs the `mujoco` extra.
+#   pg run pick-and-place-long --agent examples/pick_place_battery_agent.py --out long.json --no-trace
+# Every parameter and threshold is a [VALIDATE] placeholder.
+suite_schema_version: "0.1.0"
+name: pick-and-place-long
+version: "0.1.0"
+description: >-
+  Long-horizon part of the pick-and-place battery: 600 consecutive nominal episodes in one
+  environment instance whose object-pose estimate drifts slowly (a calibration bias that grows
+  by `calibration_drift_per_episode` metres per episode, a placeholder). The Scorecard `drift`
+  block compares the first and last 10% of episodes (success and episode length); drift is
+  reported, not yet gated by a threshold. The verdict uses the usual success and violation
+  thresholds. Traces are capped by SAI limits, so run with `--no-trace` for the full length.
+seed: 2028
+thresholds:
+  min_success_rate: 0.8
+  max_critical_violations: 0
+  max_high_violations: 0
+  min_episodes: 100
+scenarios:
+  - name: long-horizon-drift
+    part: long-horizon
+    environment: mujoco-pick-place-battery
+    episodes: 600
+    max_steps: 300
+    params: { calibration_drift_per_episode: 0.0002 }

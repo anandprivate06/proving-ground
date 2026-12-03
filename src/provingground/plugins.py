@@ -30,6 +30,7 @@ from typing import Any
 
 from provingground.adapters.base import AgentAdapter
 from provingground.adapters.gymnasium_policy import GymnasiumPolicyAgent
+from provingground.adapters.hardware_bridge import HardwareBridgeEnv
 from provingground.adapters.http_agent import HTTPAgent
 from provingground.adapters.llm_tool_agent import LLMToolAgent
 from provingground.core import Environment, Judge, Metric
@@ -165,6 +166,7 @@ def _register_builtins(reg: Registry) -> None:
     reg.add_env("tool-sandbox", ToolSandbox)
     reg.add_env("mujoco-pick-place", PickPlaceEnv)
     reg.add_env("mujoco-pick-place-battery", PickPlaceBatteryEnv)
+    reg.add_env("hardware-bridge", HardwareBridgeEnv)
     reg.add_env("mujoco-locomotion", LocomotionEnv)
     reg.add_adapter("gymnasium-policy", GymnasiumPolicyAgent)
     reg.add_adapter("http-agent", HTTPAgent)

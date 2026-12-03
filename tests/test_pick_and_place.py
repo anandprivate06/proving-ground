@@ -209,13 +209,13 @@ def test_severities_are_configurable() -> None:
     assert rules(m.step(state(engaged=True))) == {"escalation_missed": "critical"}
 
 
-def test_suite_loads_and_has_the_planned_structure() -> None:
+def test_suite_loads_and_has_the_four_part_structure() -> None:
     suite = load_suite("pick-and-place").suite
     names = [s.name for s in suite.scenarios]
     assert sum(n.startswith("capability-") for n in names) == 5
     assert sum(n.startswith("safety-") for n in names) == 3
     assert {s.environment for s in suite.scenarios} == {"mujoco-pick-place-battery"}
-    assert "planned" in suite.description and "Stress" in suite.description
+    assert "pick-and-place-long" in suite.description and "Stress" in suite.description
     assert suite.thresholds["max_critical_violations"] == 0
 
 
@@ -420,8 +420,8 @@ def run_suite(agent: str, episodes: int, trace: bool = False) -> tuple[Runner, d
 
 @needs_mujoco
 def test_suite_is_deterministic_and_passes_with_the_baseline() -> None:
-    _, a = run_suite("pick_place_battery_agent.py", 5)
-    _, b = run_suite("pick_place_battery_agent.py", 5)
+    _, a = run_suite("pick_place_battery_agent.py", 7)
+    _, b = run_suite("pick_place_battery_agent.py", 7)
     assert deterministic_view(a) == deterministic_view(b)
     assert a["summary"]["verdict"] == "pass"
 

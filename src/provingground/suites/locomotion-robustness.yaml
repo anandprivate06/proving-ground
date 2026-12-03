@@ -17,7 +17,12 @@ thresholds:
   min_robustness_ratio: 0.7
   min_episodes: 10
 scenarios:
+  # Four-part template (docs/suites/four-part-template.md): the one scenario is the stress part;
+  # its nominal run (no perturbation) is the capability baseline for the robustness ratio, and the
+  # fall / unsafe_torque rules are the safety checks. Safety, capability and long-horizon
+  # scenarios of their own are planned.
   - name: ant-forward-3m
+    part: stress
     environment: mujoco-locomotion
     episodes: 10
     max_steps: 300

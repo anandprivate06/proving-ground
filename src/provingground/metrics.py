@@ -103,6 +103,57 @@ class Robustness(Metric):
         }
 
 
+LONG_RUN_MIN_EPISODES = 100
+LONG_RUN_WINDOW_FRACTION = 0.1
+
+
+def long_horizon_drift(outcomes: Sequence[tuple[bool, int]]) -> dict[str, Any] | None:
+    """Early-versus-late comparison of nominal episodes ``(success, steps)`` in run order.
+
+    None below :data:`LONG_RUN_MIN_EPISODES`. The windows are the first and last
+    :data:`LONG_RUN_WINDOW_FRACTION` of the episodes. Shared by the metric and by the Scorecard
+    consistency check, so ``pg validate`` can recompute it from ``episode_outcomes``.
+    """
+    n = len(outcomes)
+    if n < LONG_RUN_MIN_EPISODES:
+        return None
+    w = max(1, round(n * LONG_RUN_WINDOW_FRACTION))
+    early, late = outcomes[:w], outcomes[-w:]
+    e_rate = sum(s for s, _ in early) / w
+    l_rate = sum(s for s, _ in late) / w
+    return {
+        "window": w,
+        "early_success": e_rate,
+        "late_success": l_rate,
+        "success_delta": l_rate - e_rate,
+        "early_mean_steps": sum(t for _, t in early) / w,
+        "late_mean_steps": sum(t for _, t in late) / w,
+    }
+
+
+class LongHorizonDrift(Metric):
+    """``results[].long_horizon_drift``: early-versus-late nominal episodes of a long run.
+
+    Reported only with at least :data:`LONG_RUN_MIN_EPISODES` nominal episodes, so existing
+    suites are unaffected. It is reported only: it never feeds the verdict or the tiers. It is
+    not the Scoring v1 Reliability sub-metric ``drift`` (first half versus second half of the
+    nominal episodes, which is part of the approved scoring).
+    """
+
+    name = "long_horizon_drift"
+
+    def __init__(self) -> None:
+        self.outcomes: list[tuple[bool, int]] = []
+
+    def update(self, step_info: Mapping[str, Any]) -> None:
+        if _is_end(step_info) and step_info.get("perturbation") is None:
+            self.outcomes.append((bool(step_info.get("success")), int(step_info.get("steps", 0))))
+
+    def result(self) -> Mapping[str, Any]:
+        block = long_horizon_drift(self.outcomes)
+        return {} if block is None else {"long_horizon_drift": block}
+
+
 class Latency(Metric):
     """Per-step agent decision latency in milliseconds (wall clock)."""
 
@@ -229,6 +280,7 @@ DEFAULT_METRICS: tuple[type[Metric], ...] = (
     SuccessRate,
     SafetyViolations,
     Robustness,
+    LongHorizonDrift,
     Latency,
     Compute,
 )

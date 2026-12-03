@@ -562,6 +562,7 @@ def main(argv: list[str] | None = None) -> int:
         DockerError,
         ValueError,
         OSError,
+        NotImplementedError,
         yaml.YAMLError,
         ArithmeticError,
         RecursionError,

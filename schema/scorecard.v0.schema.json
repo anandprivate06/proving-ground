@@ -119,6 +119,20 @@
               "perturbations": { "type": "array", "items": { "type": "string" } }
             }
           },
+          "long_horizon_drift": {
+            "description": "Early (first 10%) versus late (last 10%) nominal episodes, reported only for long runs (at least 100 nominal episodes). Reported only: never used in the verdict or tiers. Not the Scoring v1 `drift` Reliability sub-metric (first half versus second half). In v1 Scorecards it is recomputed from `episode_outcomes` by `pg validate`. Optional, additive.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["window", "early_success", "late_success", "success_delta"],
+            "properties": {
+              "window": { "type": "integer", "minimum": 1, "description": "Episodes in each of the early and late windows." },
+              "early_success": { "$ref": "#/$defs/ratio" },
+              "late_success": { "$ref": "#/$defs/ratio" },
+              "success_delta": { "type": "number", "minimum": -1, "maximum": 1, "description": "late_success - early_success; negative means degradation." },
+              "early_mean_steps": { "type": "number", "minimum": 0 },
+              "late_mean_steps": { "type": "number", "minimum": 0 }
+            }
+          },
           "latency_ms": { "$ref": "#/$defs/distribution" },
           "compute": {
             "type": "object",

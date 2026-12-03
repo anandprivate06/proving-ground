@@ -94,7 +94,7 @@ def _severity(p: Mapping[str, Any], key: str, default: str) -> str:
 
 class PickPlaceEnv(Environment):
     name = "mujoco-pick-place"
-    perturbations = ("object_mass", "low_friction")
+    perturbations: tuple[str, ...] = ("object_mass", "low_friction")
 
     def __init__(self, params: Mapping[str, Any] | None = None) -> None:
         p = dict(params or {})

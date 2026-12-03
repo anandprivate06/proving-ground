@@ -56,6 +56,13 @@ Result of running one agent/policy against one versioned suite. v0 is a draft: f
 | `results[].robustness.nominal_success` | number (minimum `0`, maximum `1`) (`ratio`) | no |  |
 | `results[].robustness.perturbed_success` | number (minimum `0`, maximum `1`) (`ratio`) | no |  |
 | `results[].robustness.perturbations` | array | no |  |
+| `results[].long_horizon_drift` | object | no | Early (first 10%) versus late (last 10%) nominal episodes, reported only for long runs (at least 100 nominal episodes). Reported only: never used in the verdict or tiers. Not the Scoring v1 `drift` Reliability sub-metric (first half versus second half). In v1 Scorecards it is recomputed from `episode_outcomes` by `pg validate`. Optional, additive. |
+| `results[].long_horizon_drift.window` | integer (minimum `1`) | yes | Episodes in each of the early and late windows. |
+| `results[].long_horizon_drift.early_success` | number (minimum `0`, maximum `1`) (`ratio`) | yes |  |
+| `results[].long_horizon_drift.late_success` | number (minimum `0`, maximum `1`) (`ratio`) | yes |  |
+| `results[].long_horizon_drift.success_delta` | number (minimum `-1`, maximum `1`) | yes | late_success - early_success; negative means degradation. |
+| `results[].long_horizon_drift.early_mean_steps` | number (minimum `0`) | no |  |
+| `results[].long_horizon_drift.late_mean_steps` | number (minimum `0`) | no |  |
 | `results[].latency_ms` | object (`distribution`) | no |  |
 | `results[].latency_ms.p50` | number (minimum `0`) | yes |  |
 | `results[].latency_ms.p95` | number (minimum `0`) | yes |  |
