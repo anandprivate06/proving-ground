@@ -10,10 +10,28 @@ Releases run from `.github/workflows/release.yml` when a tag `vX.Y.Z` is pushed:
    `pypi`) via PyPI Trusted Publishing (`pypa/gh-action-pypi-publish`, no API tokens).
 5. **github-release**: attaches dist files, SBOM, signature bundles and provenance.
 
+Published so far: `v0.1.0` and `v0.1.1`, both released through PyPI Trusted Publishing.
+
 Distribution name: `vexlari-proving-ground` (the import package is `provingground`, the CLI
 `pg`).
 
+## Release checklist
+1. Update `CHANGELOG.md` (move `[Unreleased]` entries under the new version and date).
+2. Bump `__version__` in `src/provingground/__init__.py` and `version` in `pyproject.toml`. The
+   workflow fails if the tag does not equal `v` + `__version__`.
+3. Merge to `main` through a pull request with CI green (tests, lint, type check, docs build,
+   security scans).
+4. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`. No API tokens are used.
+5. Approve the `pypi` environment deployment if a required reviewer is configured. The
+   workflow publishes to TestPyPI first, then PyPI.
+6. Check the GitHub release has the sdist, wheel, `sbom.cdx.json` (CycloneDX), the
+   `*.cosign.bundle` Sigstore bundles and the SLSA `*.intoto.jsonl` provenance.
+7. Run the verification commands below against the published wheel.
+8. Install from PyPI in a clean virtualenv and run `pg run gridworld-demo`.
+
 ## One-time setup (maintainer)
+Done for this project; kept for reference if the project is ever re-registered.
+
 On both https://test.pypi.org and https://pypi.org, add a pending Trusted Publisher:
 
 | Field | Value |
