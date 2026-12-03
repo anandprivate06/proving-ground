@@ -1,0 +1,21 @@
+{
+  "$comment": "SAI v0.1 domain registry. schema is relative to this directory. kind_requires lists payload keys that must be present for a message kind in that domain.",
+  "registry_version": "0.1",
+  "domains": {
+    "generic": {
+      "description": "Free-form object payload.",
+      "schema": "generic.json",
+      "kind_requires": {}
+    },
+    "gymnasium": {
+      "description": "Gymnasium-style environments: observations and actions as numbers, arrays or dicts.",
+      "schema": "gymnasium.json",
+      "kind_requires": { "observation": ["observation"], "action": ["action"] }
+    },
+    "tool-agent": {
+      "description": "Tool-using agents: tool name, arguments, result.",
+      "schema": "tool-agent.json",
+      "kind_requires": { "tool_call": ["tool"], "tool_result": ["result"] }
+    }
+  }
+}

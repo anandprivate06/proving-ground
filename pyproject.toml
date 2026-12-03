@@ -60,6 +60,7 @@ packages = ["src/provingground"]
 [tool.hatch.build.targets.wheel.force-include]
 "schema/scorecard.v0.schema.json" = "provingground/schema/scorecard.v0.schema.json"
 "schema/suite.v0.schema.json" = "provingground/schema/suite.v0.schema.json"
+"schemas/sai" = "provingground/sai/schemas"
 
 [tool.ruff]
 line-length = 100

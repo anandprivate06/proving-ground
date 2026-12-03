@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://proving.vexlari.tech/schema/sai/domains/tool-agent.json",
+  "title": "SAI payload: tool-agent",
+  "description": "Tool call / result shapes, matching the llm-tool-agent and http-agent adapters ({tool, arguments} or {message}).",
+  "type": "object",
+  "properties": {
+    "call_id": { "type": "string", "minLength": 1, "description": "Pairs a tool_call with its tool_result. Required for Full conformance." },
+    "tool": { "type": "string", "minLength": 1 },
+    "arguments": { "type": "object" },
+    "result": {},
+    "error": { "type": "string" },
+    "message": { "type": "string" }
+  }
+}

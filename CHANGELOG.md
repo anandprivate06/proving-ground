@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- SAI v0.1: message envelope schema, domain registry (`generic`, `gymnasium`, `tool-agent`), conformance levels Basic/Standard/Full and `pg sai check`. Draft; rules may change.
+
 ## [0.1.1] - 2026-12-02
 
 ### Security

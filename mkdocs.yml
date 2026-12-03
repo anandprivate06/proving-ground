@@ -32,6 +32,10 @@ nav:
       - manipulation-basic: suites/manipulation-basic.md
       - locomotion-robustness: suites/locomotion-robustness.md
   - Architecture: architecture.md
+  - SAI v0.1:
+      - Overview: sai/index.md
+      - Conformance levels: sai/conformance.md
+      - Domains: sai/domains.md
   - Security model: security-model.md
   - Reference:
       - Scorecard schema: reference/scorecard.md
