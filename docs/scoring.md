@@ -167,13 +167,32 @@ override; libraries and tests pass a keyset explicitly (`check_scoring(sc, keyse
   "issuer": "VEXLARI Proving Ground hosted service",
   "keys": [
     {"key_id": "vexlari-prod-1", "alg": "ES256",
-     "public_key_pem": "-----BEGIN PUBLIC KEY-----\n...", "status": "active"}
+     "public_key_pem": "-----BEGIN PUBLIC KEY-----\n...", "status": "active",
+     "purposes": ["credential", "scorecard"]},
+    {"key_id": "vexlari-log-1", "alg": "ES256",
+     "public_key_pem": "-----BEGIN PUBLIC KEY-----\n...", "status": "active",
+     "purposes": ["sth"]}
   ]
 }
 ```
 
 `alg` is `ES256` or `PS256`; `status` is `active` or `retired` (retired keys still verify
 the Scorecards they signed).
+
+`purposes` lists what a key may sign:
+
+| Purpose | Signs | Checked by |
+|---|---|---|
+| `scorecard` | `vexlari-verified` Scorecards | `pg validate`, `pg verify`, `pg report`, `check_scoring`, `verify_vexlari_claim` |
+| `credential` | Scorecard credentials and status list credentials (`vc+jwt`) | `pg cred verify`, `verify_credential` |
+| `sth` | transparency-log signed tree heads | `pg log`, `verify_sth` |
+
+Rules: the list is non-empty, has no repeats and holds only these values; `sth` stands alone
+(a log key signs nothing else). An entry without `purposes` means `["scorecard"]`, so 0.2.0
+to 0.3.x keysets keep working. Each check accepts only keys with its purpose; any other key
+gets the same error as a key that is not pinned at all, so a log key can never make a
+Scorecard VEXLARI-verified. Code: `provingground.trust.parse_keyset`, `pinned_key(keyset,
+key_id, purpose)`.
 
 ## Self-assessed versus VEXLARI-verified
 

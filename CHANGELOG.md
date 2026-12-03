@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Keyset `purposes` per key: `scorecard`, `credential` and `sth` (transparency-log tree heads), as served by the hosted `/v1/signing-key/keyset` endpoint. `parse_keyset` keeps them on `PinnedKey.purposes` and rejects unknown values, repeats, an empty list and `sth` combined with anything else. An entry without `purposes` means `["scorecard"]`, so 0.2.0/0.3.x keysets are unchanged. New purpose-aware lookup `provingground.trust.pinned_key(keyset, key_id, purpose)`; `verify_pinned_document(..., purpose=)` and `is_pinned_public_key(..., purpose=)` take the purpose (default `scorecard`).
+
+### Security
+- Verification now checks key purpose and fails closed: `vexlari-verified` Scorecards (`verify_vexlari_claim`, `check_scoring`, `pg verify --public-key`) accept only `scorecard` keys, credentials and status lists (`pg cred verify`) only `credential` keys, and signed tree heads (`pg log`) only `sth` keys. A key pinned for another purpose gets the same error as an unknown key, so the transparency-log key can never verify a Scorecard. The pinned keyset is still empty.
+
 ## [0.3.1] - 2026-12-04
 
 Highlights: trust layer part 1 — offline verification of VEXLARI Scorecard credentials (VC-JOSE), Bitstring status lists, the RFC 6962/9162 transparency log and OpenTimestamps Bitcoin anchors (`pg cred`, `pg log`, `pg anchor`; `[anchor]` extra); `declared_safety_rules()` for checking environments' rules without a simulator; traced runs about 3x faster with byte-identical traces; fixes for integer tier thresholds and numpy scalars in metrics. The pinned VEXLARI keyset is still empty until the hosted service publishes its production keys.
