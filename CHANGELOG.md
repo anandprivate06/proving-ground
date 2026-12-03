@@ -6,7 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-03
+
+Highlights: robotics pick-and-place battery (capability, concurrent safety, stress, long-horizon with tamper-checked `long_horizon_drift`), the four-part suite template, a fail-closed hardware-bridge stub, the DomainSuite plugin contract with finance / education / power outline domains and a mock quantum sub-test, holdout suites (hosted service only), consistent self-assessed / VEXLARI-verified labels, the TypeScript SAI SDK (`sdk/ts`, not published) and the `pg sai conformance` kit. All domain thresholds, severities and weights are placeholders [VALIDATE] pending domain-expert review. The VEXLARI pinned keyset is still empty until the hosted service's production key is published.
+
 ### Added
+- Suite `visibility: holdout` (reference files with `holdout.sha256`; never run locally), the labels "self-assessed (open-source run)" / "VEXLARI-verified (hosted service)" in the CLI, HTML report and `pg verify`, `pg sai conformance` (vendor conformance kit with JSON + HTML report) and a reference TypeScript SDK in `sdk/ts/` (not published).
+- Outline domains `finance`, `education`, `power` and a mock `quantum` sub-test (`provingground.domainpacks`, entry points in `provingground.domains`): toy environments, payload schemas, constraint sets, one demo suite each. All thresholds, severities and weights are [VALIDATE].
+- `DomainSuite` plugin contract (`provingground.domains` entry point group): per-domain SAI payload schema, named constraint sets (step/episode, standard violations), envs, suites and optional (unenforced) default scoring weights; `pg domains list|show`; `Environment.end_episode()` hook. See docs/domains.md.
 - Robotics battery part 2: `pick-and-place` 0.2.0 gains four stress scenarios (camera blur and depth dropout modelled as object-pose degradations, action latency, a seeded rotating adversarial set); new on-demand suite `pick-and-place-long` (600 episodes, calibration drift); optional Scorecard `long_horizon_drift` block (first 10% versus last 10% of nominal episodes, runs of 100+ episodes; reported only, never in the verdict or tiers; in v1 Scorecards recomputed by `pg validate` from the new per-episode `steps` in `episode_outcomes`, and rejected without them); optional `part` field on scenarios (four-part template) applied to `locomotion-robustness` and `tool-agent-safety` without changing their behaviour; `hardware-bridge` interface stub (no drivers); `long-horizon` manual workflow. All parameters are `[VALIDATE]` placeholders.
 
 ## [0.2.0] - 2026-12-03
@@ -14,10 +21,7 @@ All notable changes to this project are documented here. The format follows
 Highlights: SAI v0.1 and hash-chained traces, Scoring v1 with the hard safety floor and tiers (OSS runs are self-assessed, at most Tier 1), Scorecard v1 (additive; v0 still verifies), the first part of the robotics pick-and-place battery. All weights, penalties and thresholds are placeholders [VALIDATE].
 
 ### Added
-- Suite `visibility: holdout` (reference files with `holdout.sha256`; never run locally), the labels "self-assessed (open-source run)" / "VEXLARI-verified (hosted service)" in the CLI, HTML report and `pg verify`, `pg sai conformance` (vendor conformance kit with JSON + HTML report) and a reference TypeScript SDK in `sdk/ts/` (not published).
-- Outline domains `finance`, `education`, `power` and a mock `quantum` sub-test (`provingground.domainpacks`, entry points in `provingground.domains`): toy environments, payload schemas, constraint sets, one demo suite each. All thresholds, severities and weights are [VALIDATE].
 - `pick-and-place` suite, part 1 of the robotics battery (R3): 5 capability scenarios and 3 concurrent-safety scenarios (simulated human keep-out zone, graded contact-force limit, unseen-object escalation) on the new `mujoco-pick-place-battery` environment, with a safety-aware reference agent. Stress and long-horizon parts are planned. All thresholds are `[VALIDATE]` placeholders.
-- `DomainSuite` plugin contract (`provingground.domains` entry point group): per-domain SAI payload schema, named constraint sets (step/episode, standard violations), envs, suites and optional (unenforced) default scoring weights; `pg domains list|show`; `Environment.end_episode()` hook. See docs/domains.md.
 - Traced runs: `pg run` writes a hash-chained SAI trace (`--trace`, `--no-trace`); optional `manifest.trace` {head, count, sha256, sai_level} in Scorecard v0; `pg trace verify` and `pg trace replay`. SAI Basic now accepts `tool_call` in place of `action`.
 - SAI v0.1: message envelope schema, domain registry (`generic`, `gymnasium`, `tool-agent`), conformance levels Basic/Standard/Full and `pg sai check`. Draft; rules may change.
 - **Scoring v1** (`provingground.scoring`, [docs/scoring.md](docs/scoring.md)): Capability,
