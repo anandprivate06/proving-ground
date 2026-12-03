@@ -260,7 +260,7 @@ def test_cli_json_output(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_cli_missing_file(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["sai", "check", "/nonexistent/x.jsonl"]) == 1
+    assert main(["sai", "check", "/nonexistent/x.jsonl"]) == 2
     assert "error:" in capsys.readouterr().err
 
 
@@ -286,3 +286,57 @@ def test_schemas_ship_in_wheel(tmp_path: Path) -> None:
         "domains/tool-agent.json",
     ]:
         assert f"provingground/sai/schemas/{rel}" in names
+
+
+# ---- hardening ----------------------------------------------------------------------------
+
+
+def test_unresolved_ref_is_never_fetched(monkeypatch: pytest.MonkeyPatch) -> None:
+    import urllib.request
+
+    from provingground.sai.schemas import make_validator
+
+    def boom(*a: Any, **k: Any) -> None:
+        raise AssertionError("network fetch attempted")
+
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    validator = make_validator({"$ref": "http://example.invalid/x.json"})
+    with pytest.raises(Exception, match=r"nresolvable|example\.invalid"):
+        list(validator.iter_errors({}))
+
+
+def test_float_step_rejected() -> None:
+    m = msgs("basic_valid")
+    m[0]["step"] = 0.0
+    assert check_stream(m).level is None
+
+
+def test_cycle_blames_only_cycle_members() -> None:
+    a, b, c = (
+        f"{i}{i}{i}{i}{i}{i}{i}{i}-{i}{i}{i}{i}-4{i}{i}{i}-8{i}{i}{i}-{i * 12}" for i in "abc"
+    )
+    m = []
+    for tid, parent in [(a, b), (b, a), (c, a)]:
+        for step, kind in enumerate(["observation", "action"]):
+            x = {**msgs("full_valid")[5], "trace_id": tid, "parent_trace_id": parent, "step": step}
+            x["kind"] = kind
+            m.append(x)
+    blamed = {e.trace_id for e in check_stream(m).errors if e.code == "parent-cycle"}
+    assert blamed == {a, b}
+
+
+def test_limits(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from provingground.sai import conformance
+
+    line = json.dumps(msgs("basic_valid")[0])
+    monkeypatch.setattr(conformance, "MAX_MESSAGES", 2)
+    assert "limit" in codes(check_jsonl([line, line, line]))
+    monkeypatch.setattr(conformance, "MAX_MESSAGES", 100)
+    monkeypatch.setattr(conformance, "MAX_FILE_BYTES", 10)
+    assert "limit" in codes(check_jsonl([line]))
+    monkeypatch.setattr(conformance, "MAX_FILE_BYTES", 10_000_000)
+    monkeypatch.setattr(conformance, "MAX_LINE_BYTES", 50)
+    f = tmp_path / "long.jsonl"
+    f.write_bytes(line.encode() + b"\n" + line.encode() + b"\n" + line.encode())
+    report = conformance.check_file(f.open("rb"))
+    assert [e.line for e in report.errors if e.code == "json"] == [1, 2, 3]

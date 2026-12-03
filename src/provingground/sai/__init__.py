@@ -4,6 +4,7 @@ from provingground.sai.conformance import (
     LEVELS,
     ConformanceError,
     ConformanceReport,
+    check_file,
     check_jsonl,
     check_stream,
 )
@@ -20,6 +21,7 @@ __all__ = [
     "SAI_VERSION",
     "ConformanceError",
     "ConformanceReport",
+    "check_file",
     "check_jsonl",
     "check_stream",
     "domain_registry",

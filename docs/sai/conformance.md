@@ -7,8 +7,8 @@ below it. Rules are evaluated per trace (`trace_id`) unless stated otherwise.
 
 | Level | Rule | Error code |
 |---|---|---|
-| Basic | Input is non-empty JSON Lines (each line at most 1 MiB, nesting at most 64) | `empty`, `json` |
-| Basic | Every message is a valid envelope and its timestamp is a real date-time | `envelope` |
+| Basic | Input is non-empty JSON Lines within the v0.1 limits: at most 1 MiB per line, 64 MiB and 100,000 messages per file, nesting at most 64 | `empty`, `json`, `limit` |
+| Basic | Every message is a valid envelope (`step` a true integer: `1.0` is rejected) and its timestamp is a real date-time | `envelope` |
 | Basic | The stream has at least one `observation` and one `action` message | `missing-kind` |
 | Standard | `step` strictly increases in stream order | `step-order` |
 | Standard | Timestamps never go backwards (equal is allowed) | `timestamp-order` |
@@ -20,6 +20,9 @@ below it. Rules are evaluated per trace (`trace_id`) unless stated otherwise.
 
 Notes:
 
+- Timestamps use a stricter RFC 3339 profile: uppercase `T` and `Z` only, no numeric offsets.
+- The limits above are v0.1 values and may change. Lines are read with a bounded buffer, so an over-long line is rejected without loading it.
+- Parent-cycle errors are reported only on traces that are part of the cycle.
 - Trace ids are compared case-insensitively.
 - A safety violation is signalled by a non-empty `safety.violations` on the message where it
   occurs (any kind; an `event` message may carry it). A `judge` message is not a violation by
@@ -43,7 +46,7 @@ pg sai check FILE.jsonl [--level basic|standard|full] [--json]
 - Without `--level`: prints the highest level achieved and every error found, and exits 0 if
   at least Basic is met.
 - With `--level L`: exits 0 if level L is met, 1 otherwise; only errors at or below L are shown.
-- Unreadable files and invalid JSON lines exit 1.
+- Exit codes: 0 pass, 1 not conformant (including invalid JSON lines), 2 input or I/O error (for example an unreadable file).
 - `--json` prints `{level, requested_level, passed, messages, traces, errors[]}`; each error has
   `level`, `line`, `code`, `message`, `trace_id`.
 

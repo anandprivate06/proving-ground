@@ -13,23 +13,25 @@ Full      Standard plus, per trace: steps are contiguous from 0, ``action`` and 
           messages carry non-empty ``metrics``, every ``tool_call`` is paired with exactly one
           later ``tool_result`` via ``payload.call_id``, and ``parent_trace_id`` is constant
           within a trace and parent links between traces in the file are acyclic (a parent
-          outside the
-          file is allowed).
+          outside the file is allowed).
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, BinaryIO
 
 from provingground._json import loads_bounded
 from provingground.sai.schemas import validate_message, validate_payload
 
 LEVELS = ("basic", "standard", "full")
-MAX_LINE_BYTES = 1_048_576
+# v0.1 input limits (conservative; may change). Exceeding a limit is a Basic error.
+MAX_LINE_BYTES = 1_048_576  # 1 MiB per message
+MAX_FILE_BYTES = 67_108_864  # 64 MiB per file
+MAX_MESSAGES = 100_000  # non-blank lines per file
 
 
 @dataclass(frozen=True)
@@ -92,6 +94,8 @@ def _basic(items: list[tuple[int, Any]], errors: list[ConformanceError]) -> list
         trace = msg.get("trace_id") if isinstance(msg, dict) else None
         if not problems and _parse_ts(msg["timestamp"]) is None:
             problems = ["timestamp: not a valid RFC 3339 date-time"]
+        if not problems and isinstance(msg["step"], float):
+            problems = ["step: must be an integer, not a float"]
         for p in problems:
             errors.append(ConformanceError("basic", line, "envelope", p, trace))
         if not problems:
@@ -175,15 +179,14 @@ def _full(
             continue
         if parent == tid:
             err(line, "parent-cycle", "trace is its own parent", tid)
-        elif parent in traces:
+        else:
             seen = {tid}
             cur: str | None = parent
-            while cur is not None and cur in parents:
-                if cur in seen:
-                    err(line, "parent-cycle", "parent linkage forms a cycle", tid)
-                    break
+            while cur is not None and cur in parents and cur not in seen:
                 seen.add(cur)
                 cur = parents[cur]
+            if cur == tid:  # blame only traces that are part of the cycle
+                err(line, "parent-cycle", "parent linkage forms a cycle", tid)
 
 
 def _parent(msg: dict[str, Any]) -> str | None:
@@ -222,10 +225,18 @@ def check_stream(messages: Iterable[Any]) -> ConformanceReport:
 
 
 def check_jsonl(lines: Iterable[str | bytes]) -> ConformanceReport:
-    """Check JSON Lines input. Blank lines are skipped; bad lines are Basic errors."""
+    """Check JSON Lines input. Blank lines are skipped; bad lines are Basic errors.
+
+    Stops with a ``limit`` error after MAX_MESSAGES non-blank lines or MAX_FILE_BYTES in total.
+    """
     items: list[tuple[int, Any]] = []
     pre: list[ConformanceError] = []
+    total = 0
     for n, raw in enumerate(lines, start=1):
+        total += len(raw)
+        if total > MAX_FILE_BYTES or len(items) + len(pre) >= MAX_MESSAGES:
+            pre.append(ConformanceError("basic", n, "limit", "input exceeds the v0.1 size limits"))
+            break
         if not raw.strip():
             continue
         try:
@@ -233,3 +244,26 @@ def check_jsonl(lines: Iterable[str | bytes]) -> ConformanceReport:
         except ValueError as exc:
             pre.append(ConformanceError("basic", n, "json", f"not valid JSON: {exc}"))
     return _check(items, pre)
+
+
+def _bounded_lines(fh: BinaryIO) -> Iterator[bytes]:
+    """Yield lines without ever buffering more than MAX_LINE_BYTES + 1 of one line.
+
+    An over-long line is yielded truncated to MAX_LINE_BYTES + 1 bytes (so it is rejected by the
+    size check) and the rest of that line is discarded unread into memory.
+    """
+    while True:
+        line = fh.readline(MAX_LINE_BYTES + 1)
+        if not line:
+            return
+        if len(line) > MAX_LINE_BYTES and not line.endswith(b"\n"):
+            while True:
+                rest = fh.readline(MAX_LINE_BYTES + 1)
+                if not rest or rest.endswith(b"\n"):
+                    break
+        yield line
+
+
+def check_file(fh: BinaryIO) -> ConformanceReport:
+    """Check a binary file object of JSON Lines with bounded memory per line."""
+    return check_jsonl(_bounded_lines(fh))

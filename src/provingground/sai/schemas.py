@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import jsonschema
+import referencing
 
 SAI_VERSION = "0.1"
 MESSAGE_SCHEMA = "v0.1/message.schema.json"
@@ -43,14 +44,19 @@ def load_domain_schema(domain: str) -> dict[str, Any]:
     return _read(f"domains/{entry['schema']}")
 
 
+def make_validator(schema: dict[str, Any]) -> jsonschema.Draft202012Validator:
+    """Validator with an empty registry: an unresolved ``$ref`` fails and is never fetched."""
+    return jsonschema.Draft202012Validator(schema, registry=referencing.Registry())
+
+
 @cache
 def _message_validator() -> jsonschema.Draft202012Validator:
-    return jsonschema.Draft202012Validator(load_message_schema())
+    return make_validator(load_message_schema())
 
 
 @cache
 def _domain_validator(domain: str) -> jsonschema.Draft202012Validator:
-    return jsonschema.Draft202012Validator(load_domain_schema(domain))
+    return make_validator(load_domain_schema(domain))
 
 
 def _fmt(err: jsonschema.ValidationError) -> str:

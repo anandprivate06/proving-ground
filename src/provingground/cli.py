@@ -165,10 +165,14 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
 
 def cmd_sai_check(args: argparse.Namespace) -> int:
-    from provingground.sai import check_jsonl
+    from provingground.sai import check_file
 
-    with open(args.path, "rb") as fh:
-        report = check_jsonl(fh)
+    try:
+        with open(args.path, "rb") as fh:
+            report = check_file(fh)
+    except OSError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     shown = report.errors_up_to(args.level) if args.level else report.errors
     ok = report.passes(args.level)
     if args.json:
