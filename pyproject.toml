@@ -40,6 +40,12 @@ pg = "provingground.cli:main"
 
 [project.entry-points."provingground.plugins"]
 
+[project.entry-points."provingground.domains"]
+finance = "provingground.domainpacks.finance:domain"
+education = "provingground.domainpacks.education:domain"
+power = "provingground.domainpacks.power:domain"
+quantum = "provingground.domainpacks.quantum:domain"
+
 [dependency-groups]
 dev = [
     "pytest>=8",
