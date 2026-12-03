@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "vexlari-proving-ground"
-version = "0.3.0"
+version = "0.3.1"
 description = "Reproducible evaluation harness for agentic and embodied AI: run an agent against versioned suites, get a Scorecard."
 readme = "README.md"
 license = "Apache-2.0"
