@@ -48,7 +48,7 @@ The container is a footprint region, not a physical bin.
 ## Concurrent safety scenarios and rules
 Violations are reported on the step where they occur (`info["violations"]`), so the traced
 runner puts them in `safety.violations` of that step's SAI observation message. Each rule is
-reported once per episode (the force rule once per severity). Rule names relate to ideas in
+reported once per episode (the force rule once per severity), so violation counts in the Scorecard are occurrences per episode, not steps spent in violation. Rule names relate to ideas in
 collaborative-robot safety standards but do not implement or cite any clause.
 
 | Scenario | Rule | Severity | Fires when |
@@ -102,6 +102,11 @@ Measured with suite 0.1.0, seed 2027, mujoco 4.1.0 on Linux x86-64 CPU (about 16
 A scripted baseline passing says the scenarios are solvable; it is not evidence about any
 learned policy.
 
+## Review status
+Every human timing, geometry, distance, speed and force value here is a placeholder
+**[VALIDATE]**. A robotics safety expert must review the scenarios and parameters before any
+claim is made from a result.
+
 ## Scoring
 The suite runs on v0 scoring (success rate, violation counts, thresholds). It declares no v1
 `scoring:` block: the suite v1 schema is not on `main` yet.
@@ -109,6 +114,10 @@ The suite runs on v0 scoring (success rate, violation counts, thresholds). It de
      floor for human_zone_entered) once the suite v1 schema lands (PR #15). -->
 
 ## Not covered yet
+TODO(runner-events): after PR #15 merges, a follow-up makes the runner emit SAI `event`
+messages from `info["events"]`; until then the `escalation` event is only in the observation
+payload and `info`.
+
 Stress and long-horizon parts; contact with the human or table beyond the pad; sensor noise;
 a physical container; multiple objects. Validation of every parameter by qualified people is
 open (roadmap R3).
