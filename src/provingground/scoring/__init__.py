@@ -17,6 +17,7 @@ from provingground.scoring.config import (
     WEIGHT_BOUNDS,
     ScoringConfig,
     ScoringConfigError,
+    validate_weights,
 )
 
 __all__ = [
@@ -34,4 +35,5 @@ __all__ = [
     "check_consistency",
     "check_scoring",
     "compute_scoring",
+    "validate_weights",
 ]

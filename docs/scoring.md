@@ -38,6 +38,10 @@ inputs in `scoring.dimensions.<dimension>.evidence`.
 | Reliability | 20 [VALIDATE] | 10 to 30 [VALIDATE] |
 | Auditability | 15 [VALIDATE] | 10 to 25 [VALIDATE] |
 
+TODO (PR #17, DomainSuite contract): validate a domain's `default_scoring_weights` against
+these bounds at domain load with `provingground.scoring.validate_weights`, rejecting
+invalid ones.
+
 Weights are integers and must sum to 100. The bounds were confirmed by the founder on
 3 December 2026 and remain placeholders pending expert review.
 

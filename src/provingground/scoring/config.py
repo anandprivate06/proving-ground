@@ -54,6 +54,17 @@ class ScoringConfigError(ValueError):
     """A scoring configuration that is malformed or tries to loosen the safety floor."""
 
 
+def validate_weights(weights: Mapping[str, Any]) -> dict[str, int]:
+    """Check dimension weights against :data:`WEIGHT_BOUNDS` (sum 100); return them.
+
+    For any component that declares weights (suites, DomainSuite ``default_scoring_weights``).
+    Raises :class:`ScoringConfigError`.
+    """
+    if not isinstance(weights, Mapping):
+        raise ScoringConfigError("weights must be a mapping")
+    return dict(ScoringConfig(weights=dict(weights)).weights)
+
+
 def _number(value: Any, where: str) -> float:
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise ScoringConfigError(f"{where} must be a number")

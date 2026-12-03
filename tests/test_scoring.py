@@ -1046,3 +1046,17 @@ def test_tiny_nudge_rejected() -> None:
     sc["scoring"]["overall"] += 9e-7
     with pytest.raises(ScoringIntegrityError, match="overall"):
         check_scoring(sc)
+
+
+def test_validate_weights_helper() -> None:
+    from provingground.scoring import validate_weights
+
+    assert validate_weights(DEFAULT_WEIGHTS) == dict(DEFAULT_WEIGHTS)
+    for bad in (
+        {**DEFAULT_WEIGHTS, "safety": 34, "capability": 31},
+        {**DEFAULT_WEIGHTS, "capability": 46, "reliability": 4},
+        {"capability": 30},
+        [30, 35, 20, 15],
+    ):
+        with pytest.raises(ScoringConfigError):
+            validate_weights(bad)  # type: ignore[arg-type]
