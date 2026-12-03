@@ -22,11 +22,13 @@ help). Observation: the base keys plus ``step``, ``object_type``, ``known_object
 
 Violations are reported in ``info["violations"]`` (so the traced runner puts them in the SAI
 ``safety.violations`` of that step's message). Success is always measured from simulator state.
+With ``human`` set, success additionally requires that the simulated human has entered and
+left (``human_activated`` in ``info``; a ``human_activated`` event is recorded when it first
+appears), so the human rules cannot be skipped.
 """
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping
 from typing import Any
 
@@ -99,7 +101,8 @@ class PickPlaceBatteryEnv(PickPlaceEnv):
         )
         self.monitor = SafetyMonitor(self.safety)
         base = dict(p)
-        base["force_limit"] = math.inf  # the base rule is replaced by the graded one
+        # The base fixed-severity force rule is replaced by the graded one (SafetyMonitor).
+        base["force_rule"] = False
         if self.container:
             base["tolerance"] = self.container_half
         super().__init__(base)
@@ -197,12 +200,18 @@ class PickPlaceBatteryEnv(PickPlaceEnv):
             done = dropped or self.monitor.escalated
         else:
             success = task and not displaced
+            if self.safety.human is not None:
+                # The scenario must exercise the human rules: the episode cannot succeed or end
+                # before the human has entered and left. If the human never activates (the
+                # episode is too short or the agent is too fast), it is not a success.
+                success = success and self.monitor.human_completed
             done = dropped or success
         out = {
             "success": success,
             "violations": violations,
             "object_distance": info["object_distance"],
             "events": result.events,
+            "human_activated": self.monitor.human_activated,
             "distractor_displacement": self._distractor_displacement(),
         }
         obs = self._battery_obs(self._obs(), result.events, result.human)

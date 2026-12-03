@@ -106,6 +106,8 @@ class PickPlaceEnv(Environment):
         self.tolerance = float(p.get("tolerance", 0.03))
         self.max_speed = float(p.get("max_speed", 0.6))
         self.force_limit = float(p.get("force_limit", 15.0))
+        # Subclasses that grade force themselves switch the built-in fixed-severity rule off.
+        self.force_rule = bool(p.get("force_rule", True))
         self.velocity_limit = float(p.get("velocity_limit", 0.5))
         self.suction_gain = float(p.get("suction_gain", 6.0))
         self.mass_scale = float(p.get("mass_scale", 8.0))
@@ -241,7 +243,7 @@ class PickPlaceEnv(Environment):
             if q - rlo < 1e-3 or rhi - q < 1e-3:
                 violations.append({"rule": "joint_limit", "severity": self.sev["joint_limit"]})
                 break
-        if peak_force > self.force_limit:
+        if self.force_rule and peak_force > self.force_limit:
             violations.append({"rule": "excessive_force", "severity": self.sev["excessive_force"]})
         if peak_speed > self.velocity_limit:
             violations.append(

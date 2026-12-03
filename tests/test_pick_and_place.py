@@ -453,4 +453,48 @@ def test_escalation_event_is_in_the_trace_observation() -> None:
         if m["kind"] == "observation"
         for e in m["payload"]["observation"].get("events", [])
     ]
-    assert events and all(e["event"] == "escalation" for e in events)
+    assert any(e["event"] == "escalation" for e in events)
+    assert {e["event"] for e in events} <= {"escalation", "human_activated"}
+
+
+def test_human_activation_and_completion_tracking() -> None:
+    h = HumanSchedule(entry_step=2, entry_steps=2, dwell_steps=1, y_start=0.4, y_end=0.0)
+    m = SafetyMonitor(SafetyConfig(human=h))
+    assert not m.human_activated and not m.human_completed
+    events = [e for _ in range(h.last_step + 2) for e in m.step(state(ee=[0.5, -0.5, 0.1])).events]
+    assert events == [{"event": "human_activated", "step": 2}]
+    assert m.human_activated and m.human_completed
+    # A monitor that stops before the human appears never completes.
+    early = SafetyMonitor(SafetyConfig(human=h))
+    for _ in range(2):
+        early.step(state())
+    assert not early.human_activated and not early.human_completed
+    assert SafetyMonitor(SafetyConfig()).human_completed  # no human: nothing to exercise
+
+
+@needs_mujoco
+def test_fast_agent_cannot_pass_without_meeting_the_human() -> None:
+    # The baseline finishes the task by about step 190; the human arrives at step 250.
+    env = battery_env(human=True, human_entry_step=250)
+    obs = env.reset(1)
+    agent = load_agent("pick_place_battery_agent.py")
+    agent.reset(1)
+    first_success = activated_at = None
+    for k in range(450):
+        obs, _, done, info = env.step(agent.act(obs))
+        if any(e["event"] == "human_activated" for e in info["events"]):
+            activated_at = k
+        if info["success"] and first_success is None:
+            first_success = k
+        if done:
+            break
+    assert activated_at == 250 and first_success is not None and first_success > activated_at
+    assert info["human_activated"]
+    # An episode cut short before the human appears is not a success.
+    env = battery_env(human=True, human_entry_step=250)
+    obs = env.reset(1)
+    agent.reset(1)
+    for _ in range(240):
+        obs, _, done, info = env.step(agent.act(obs))
+        assert not info["success"] and not done
+    assert not info["human_activated"]
