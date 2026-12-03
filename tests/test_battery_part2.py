@@ -513,6 +513,16 @@ def test_v1_scorecard_recomputes_long_horizon_drift(tmp_path: Path) -> None:
         r.pop("long_horizon_drift")
     bad.write_text(json.dumps(stripped))
     assert main(["validate", str(bad)]) == 0
+    # Deleting episode_outcomes and keeping (or forging) the block must not pass either.
+    forged = json.loads(out.read_text())
+    forged["results"][0].pop("episode_outcomes")
+    forged["results"][0]["long_horizon_drift"]["late_success"] = 0.9
+    bad.write_text(json.dumps(forged))
+    assert main(["validate", str(bad)]) == 1
+    from provingground.scoring import ScoringIntegrityError, check_consistency
+
+    with pytest.raises(ScoringIntegrityError, match="requires episode_outcomes"):
+        check_consistency(forged)  # independent of any recomputed scoring block
 
 
 def test_long_horizon_drift_function_matches_the_metric() -> None:

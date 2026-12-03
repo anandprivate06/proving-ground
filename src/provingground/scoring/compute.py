@@ -243,6 +243,8 @@ def check_consistency(scorecard: Mapping[str, Any]) -> None:
         name = r["scenario"]
         outcomes = d.nominal_outcomes(r)
         if outcomes is None:
+            if "long_horizon_drift" in r:  # nothing to recompute it from
+                raise ScoringIntegrityError(f"{name}: long_horizon_drift requires episode_outcomes")
             continue
         if len(outcomes) != r["episodes"]:
             raise ScoringIntegrityError(f"{name}: episode_outcomes do not match episodes")
