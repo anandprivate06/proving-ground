@@ -13,7 +13,7 @@ are presented as anything more than a draft.
 | R4 | `DomainSuite` plugin type, domain outlines (finance, education, power, with a quantum sub-test) and holdout suites; v0.3.0 **[VALIDATE]** |
 | R5 | Validated domain suites, reviewed by domain experts **[VALIDATE]** |
 | R6 | Standards mapping reviewed by qualified people **[VALIDATE]** (see [standards map](standards-map.md)) |
-| R7 | Trust layer: W3C Verifiable Credentials 2.0 with `did:web`, an append-only transparency log, daily Bitcoin anchoring of hashes via OpenTimestamps **[VALIDATE]** |
+| R7 | Trust layer: W3C Verifiable Credentials 2.0 with `did:web`, an append-only transparency log, daily Bitcoin anchoring of hashes via OpenTimestamps (decided 2026-12-03; part 1, verification and formats, in [trust layer](trust/index.md); issuing by the hosted service) |
 | R8 | Ecosystem: third-party suites and adapters, contribution and review process |
 
 ## Notes

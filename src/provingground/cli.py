@@ -33,6 +33,7 @@ from provingground.suite import (
     safe_load_yaml,
 )
 from provingground.trust import is_pinned_public_key
+from provingground.trust.cli import add_trust_commands
 
 
 def _guess_adapter(agent: str) -> str:
@@ -627,6 +628,7 @@ def build_parser() -> argparse.ArgumentParser:
     cf.add_argument("--json", type=Path, help="write the JSON report here")
     cf.add_argument("--html", type=Path, help="write the HTML report here")
     cf.set_defaults(func=cmd_sai_conformance)
+    add_trust_commands(sub)
     return p
 
 

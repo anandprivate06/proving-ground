@@ -17,6 +17,7 @@ suite YAML --> Suite --> Runner --> Agent (adapter) <--> Environment
 | Backends | `backends/` | `local` (in-process) and `docker` (agent isolated from the runner); a quantum stub |
 | Scoring v1 | `scoring/` | four dimensions, hard safety floor, tiers (self-assessed max 1), evidence; recomputed by `pg verify` ([scoring](scoring.md)) |
 | Pinned keys | `trust/` | the VEXLARI verification keyset shipped in the package (empty until production); backs `vexlari-verified` |
+| Trust layer | `trust/vc.py`, `trust/log.py`, `trust/anchor.py` | verify Scorecard credentials (VC 2.0, vc+jwt) and status lists, transparency-log proofs and OpenTimestamps anchors, offline by default ([trust layer](trust/index.md)) |
 | Signing check | `verify.py` | verifies a Scorecard signature (ES256, PS256) |
 | Canonical JSON | `jcs.py` | RFC 8785 canonicalisation, the signing input |
 | Plugins | `plugins.py` (`Registry`) | adapters, environments, metrics, judges and suites via entry points |
@@ -49,5 +50,6 @@ Holdout suites keep part of a suite's scenarios private to resist overfitting. `
 plugins package domain suites with their outline and validation status.
 
 ### Trust layer
-Verifiable credentials, a transparency log and daily timestamp anchoring of hashes
+Verification and formats ship now ([trust layer](trust/index.md)); issuing credentials,
+running the log and daily anchoring are hosted-service work
 ([ADR-0011](adr/0011-trust-layer.md)).
