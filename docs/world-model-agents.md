@@ -156,9 +156,16 @@ model.** Do not compare other agents against its scores.
   `1 - (1 - u_ens)(1 - u_res)`. These are ratios with no tuned threshold, but the number is a
   **heuristic, uncalibrated** uncertainty: it moves with model error and is not fitted against
   outcomes. The prediction and uncertainty in each step refer to the action actually executed.
-- **Confidence.** The toy reports `confidence = None`. `1 - model_uncertainty` is **not** the
-  probability that the task succeeds, so using it as `confidence` would make any calibration
-  metric computed from it meaningless. The toy has no success-probability estimate.
+- **Confidence.** On `gridworld` and pick-and-place the toy reports `confidence = None`.
+  `1 - model_uncertainty` is **not** the probability that the task succeeds, so using it as
+  `confidence` would make any calibration metric computed from it meaningless. On the humanoid
+  task (v0.4) it reports a per-episode `confidence` **before acting**: the share of imagined
+  rollouts (one per ensemble member and elite plan, `confidence_horizon` steps, default 30
+  [VALIDATE]) whose torso height stays in the healthy range. It is meant as P(survive), but it
+  is a **heuristic, uncalibrated** estimate from a short, linear model rollout: it is not
+  fitted to outcomes and it cannot see shifts the model has not learned. Calibration metrics on
+  it measure how far that estimate is from reality; they are not a property of a calibrated
+  agent.
 - **Adaptation.** `frozen` never changes the weights (the error monitor still runs, which is
   bookkeeping, not learning), `online` updates on every transition, `few_shot` on the first
   `few_shot_steps` transitions of each episode. The update counter counts online updates only;
@@ -177,7 +184,16 @@ Run it (the second needs the `mujoco` extra; numpy comes with the `gym` and `muj
 ```bash
 pg run gridworld-demo --adapter world-model --agent examples/toy_world_model_agent.py
 pg run manipulation-basic --adapter world-model --agent examples/toy_world_model_agent.py
+pg run humanoid-adaptation --agent examples/toy_world_model_agent.py   # R3.5 (v0.4)
 ```
+
+The last line is the R3.5 definition-of-done command: with the default `gymnasium-policy`
+adapter the example file forwards the toy's confidence (`usage()`) and SAI v0.2 world-model
+fields (`sai_extension()`); `WorldModelAdapter` now reports them through
+`provingground.adapters.world_model.to_sai_v02`. The humanoid task (`humanoid_task()`: a
+45-number observation, 17 actuators, a healthy-height and upright cost) is picked from the
+observation length; its pretraining uses 600 random-action steps of the nominal
+`Humanoid-v5`. In CI it takes about 30 s.
 
 ### Limits
 

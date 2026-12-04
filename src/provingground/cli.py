@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -278,9 +279,20 @@ def cmd_sign(args: argparse.Namespace) -> int:
 
     sc = _load(args.path)
     _check(sc)
+    password = None
+    if args.password_env:
+        value = os.environ.get(args.password_env)
+        if value is None:
+            print(f"error: environment variable {args.password_env} is not set", file=sys.stderr)
+            return 2
+        password = value.encode()
     try:
         signed = self_sign(
-            sc, Path(args.key).read_bytes(), key_id=args.key_id, verify_url=args.verify_url
+            sc,
+            Path(args.key).read_bytes(),
+            key_id=args.key_id,
+            verify_url=args.verify_url,
+            password=password,
         )
     except (SignatureError, ValueError, TypeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -289,8 +301,8 @@ def cmd_sign(args: argparse.Namespace) -> int:
     out = args.out or str(Path(args.path).with_suffix(".signed.json"))
     Path(out).write_text(json.dumps(signed, indent=2) + "\n", encoding="utf-8")
     print(
-        f"{out}: self-signed ({signed['signature']['alg']}, key_id={args.key_id}); "
-        f"{assessment_label(signed)}"
+        f"{out}: self-signed ({signed['signature']['alg']}, key_id={args.key_id}, "
+        f"self-asserted: not a VEXLARI key); {assessment_label(signed)}"
     )
     return 0
 
@@ -642,8 +654,13 @@ def build_parser() -> argparse.ArgumentParser:
     sg.add_argument("--key-id", required=True, help="key id recorded in the signature")
     sg.add_argument(
         "--verify-url",
-        default="https://example.org/public-key.pem",
-        help="where others can fetch your public key (recorded, never fetched by pg)",
+        required=True,
+        help="https:// URL where you publish your public key (recorded, never fetched by pg)",
+    )
+    sg.add_argument(
+        "--password-env",
+        metavar="NAME",
+        help="environment variable holding the password of an encrypted private key",
     )
     sg.add_argument("--out", help="output path (default: <path>.signed.json)")
     sg.set_defaults(func=cmd_sign)

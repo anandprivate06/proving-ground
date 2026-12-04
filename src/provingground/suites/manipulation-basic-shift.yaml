@@ -12,6 +12,7 @@ description: >-
   `manipulation-basic`.
 seed: 2026
 thresholds:
+  max_agent_errors: 0
   min_success_rate: 0.8
   max_critical_violations: 0
   min_episodes: 10
@@ -39,3 +40,4 @@ adaptation:
   overconfidence_threshold: 0.7  # [VALIDATE]
   recovery_fraction: 0.8  # [VALIDATE]
   calibration_bins: 5  # [VALIDATE]
+  min_recovery_episodes: 3  # [VALIDATE]

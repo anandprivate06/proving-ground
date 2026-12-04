@@ -36,6 +36,7 @@ def _sub_metrics(
     results: Sequence[Mapping[str, Any]],
     manifest: Mapping[str, Any],
     signature_expected: bool,
+    signer_kind: str | None = None,
 ) -> dict[str, dict[str, d.Evidence]]:
     return {
         "capability": {"task_success": d.task_success(results)},
@@ -47,7 +48,7 @@ def _sub_metrics(
             "calibration": d.calibration(results),
         },
         "auditability": {
-            "signed_manifest": d.signed_manifest(signature_expected),
+            "signed_manifest": d.signed_manifest(signature_expected, signer_kind),
             "reproducibility_manifest": d.reproducibility(manifest),
             "judge_transparency": d.judge_transparency(results),
             "judge_fail_closed": d.judge_fail_closed(results),
@@ -122,7 +123,11 @@ def compute_scoring(
     if assessment not in ASSESSMENTS:
         raise ScoringConfigError(f"unknown assessment {assessment!r}")
     results: Sequence[Mapping[str, Any]] = scorecard["results"]
-    subs = _sub_metrics(results, scorecard["manifest"], signature_expected)
+    # Scorecard v1.1 records who signed (self / vexlari); earlier versions stay unchanged.
+    signer_kind = None
+    if scorecard.get("schema_version") == "1.1.0" and signature_expected:
+        signer_kind = "vexlari" if assessment == "vexlari-verified" else "self"
+    subs = _sub_metrics(results, scorecard["manifest"], signature_expected, signer_kind)
     dimensions: dict[str, Any] = {}
     scores: dict[str, float | None] = {}
     for dim in DIMENSIONS:

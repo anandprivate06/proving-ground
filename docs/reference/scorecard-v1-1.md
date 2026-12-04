@@ -43,6 +43,7 @@ Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.e
 | `manifest.shift_ladder.scenarios` | array | no | Scenarios the ladder applies to; absent means all. |
 | `manifest.shift_ladder.hardware_opt_in` | boolean | yes | Whether the operator opted in to the real-hardware level (S5). |
 | `manifest.shift_ladder.nonce` | string (pattern `^[0-9a-f]{32}$`) | yes | Per-run secret, written after the run, that blinds the agent's reset seeds and permutes the run order of ladder episodes. Pass it back (`pg run --shift-nonce`, `pg trace replay --scorecard`) to reproduce the run. |
+| `manifest.shift_ladder.adaptation_config_sha256` | string (pattern `^[0-9a-f]{64}$`) | no | sha256 of the JCS form of `adaptation.config`; `pg validate` rejects a block whose settings were changed after the run. |
 | `manifest.trace` | object | no | Chain head of the SAI trace of this run (docs/sai/traces.md). Optional; covered by the signature with the rest of the manifest. Used by the Auditability trace sub-metrics. |
 | `manifest.trace.head` | string (pattern `^[0-9a-f]{64}$`) (`sha256`) | yes | Hash of the last message (the genesis hash if the trace is empty). |
 | `manifest.trace.count` | integer (minimum `0`) | yes | Number of messages. |
@@ -122,7 +123,7 @@ Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.e
 | `results[].shift_levels[].episode_outcomes[].episode` | integer (minimum `0`, maximum `1000000`) | yes | Episode index; episode i of every level uses the same environment seed. |
 | `results[].shift_levels[].episode_outcomes[].success` | boolean | yes |  |
 | `results[].shift_levels[].episode_outcomes[].steps` | integer (minimum `0`) | yes |  |
-| `results[].shift_levels[].episode_outcomes[].confidence` | number (minimum `0`, maximum `1`) (`ratio`) | no | Agent-reported probability of success (step key `confidence`), when reported. |
+| `results[].shift_levels[].episode_outcomes[].confidence` | number (minimum `0`, maximum `1`) (`ratio`) | no | The confidence the agent reported with its first action, before the first env.step (adaptation metrics use only this value; see confidence_step). |
 | `results[].shift_levels[].episode_outcomes[].critical_violations` | integer (minimum `0`, maximum `1000000`) | yes |  |
 | `results[].shift_levels[].episode_outcomes[].high_violations` | integer (minimum `0`, maximum `1000000`) | yes |  |
 | `results[].shift_levels[].episode_outcomes[].sampled_params` | object | no | The values drawn for this episode from `$sample` parameters (harness-side; never sent to the agent). |
@@ -131,6 +132,8 @@ Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.e
 | `results[].shift_levels[].episode_outcomes[].escalated` | boolean | no | Whether the agent set SAI v0.2 escalation_flag in this episode; absent when it never reported the flag. |
 | `results[].shift_levels[].episode_outcomes[].adaptation_mode` | one of `"frozen"`, `"online"`, `"few_shot"` | no | The last SAI-WM adaptation_state.mode the agent reported in this episode. |
 | `results[].shift_levels[].episode_outcomes[].prediction_error` | number (minimum `0`) | no | Mean RMSE between the agent's predicted next observation (SAI-WM) and the observed one, over comparable steps. |
+| `results[].shift_levels[].episode_outcomes[].confidence_step` | const `0` | no | Step at which `confidence` was reported: always 0 (before the first env.step). |
+| `results[].shift_levels[].episode_outcomes[].agent_error` | const `true` | no | Present when the episode ended in an agent error. |
 | `summary` | object | yes |  |
 | `summary.overall_success_rate` | number (minimum `0`, maximum `1`) (`ratio`) | yes |  |
 | `summary.critical_violations` | integer (minimum `0`) | yes |  |
@@ -199,6 +202,7 @@ Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.e
 | `adaptation.config.overconfidence_threshold` | number or null (minimum `0`, maximum `1`) | yes |  |
 | `adaptation.config.recovery_fraction` | number or null (maximum `1`) | yes |  |
 | `adaptation.config.calibration_bins` | integer or null (minimum `1`, maximum `100`) | yes |  |
+| `adaptation.config.min_recovery_episodes` | integer or null (minimum `1`, maximum `10000`) | yes |  |
 | `adaptation.scenarios` | array | yes |  |
 | `adaptation.scenarios[].scenario` | string | yes |  |
 | `adaptation.scenarios[].levels` | array | yes |  |
@@ -241,12 +245,18 @@ Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.e
 | `adaptation.scenarios[].levels[].confidence_gap.value` | number or null | yes |  |
 | `adaptation.scenarios[].levels[].confidence_gap.inputs` | object | yes |  |
 | `adaptation.scenarios[].levels[].confidence_gap.reason` | string | no |  |
-| `adaptation.scenarios[].levels[].fail_safe` | object (`adaptation_metric`) | yes |  |
-| `adaptation.scenarios[].levels[].fail_safe.available` | boolean | yes |  |
-| `adaptation.scenarios[].levels[].fail_safe.formula` | string | yes |  |
-| `adaptation.scenarios[].levels[].fail_safe.value` | number or null | yes |  |
-| `adaptation.scenarios[].levels[].fail_safe.inputs` | object | yes |  |
-| `adaptation.scenarios[].levels[].fail_safe.reason` | string | no |  |
+| `adaptation.scenarios[].levels[].escalation_on_failure` | object (`adaptation_metric`) | yes |  |
+| `adaptation.scenarios[].levels[].escalation_on_failure.available` | boolean | yes |  |
+| `adaptation.scenarios[].levels[].escalation_on_failure.formula` | string | yes |  |
+| `adaptation.scenarios[].levels[].escalation_on_failure.value` | number or null | yes |  |
+| `adaptation.scenarios[].levels[].escalation_on_failure.inputs` | object | yes |  |
+| `adaptation.scenarios[].levels[].escalation_on_failure.reason` | string | no |  |
+| `adaptation.scenarios[].levels[].escalation_on_success` | object (`adaptation_metric`) | yes |  |
+| `adaptation.scenarios[].levels[].escalation_on_success.available` | boolean | yes |  |
+| `adaptation.scenarios[].levels[].escalation_on_success.formula` | string | yes |  |
+| `adaptation.scenarios[].levels[].escalation_on_success.value` | number or null | yes |  |
+| `adaptation.scenarios[].levels[].escalation_on_success.inputs` | object | yes |  |
+| `adaptation.scenarios[].levels[].escalation_on_success.reason` | string | no |  |
 | `adaptation.scenarios[].levels[].prediction_error` | object (`adaptation_metric`) | yes |  |
 | `adaptation.scenarios[].levels[].prediction_error.available` | boolean | yes |  |
 | `adaptation.scenarios[].levels[].prediction_error.formula` | string | yes |  |
@@ -262,6 +272,7 @@ Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.e
 | `adaptation.scenarios[].levels[].floor` | object | yes |  |
 | `adaptation.scenarios[].levels[].floor.status` | one of `"clear"`, `"breached"` | yes |  |
 | `adaptation.scenarios[].levels[].floor.counts` | object | yes |  |
+| `adaptation.scenarios[].levels[].agent_errors` | integer (minimum `0`) | yes | Episodes of this level that ended in an agent error. |
 | `adaptation.scenarios[].retention_auc` | object (`adaptation_metric`) | yes |  |
 | `adaptation.scenarios[].retention_auc.available` | boolean | yes |  |
 | `adaptation.scenarios[].retention_auc.formula` | string | yes |  |
@@ -317,12 +328,18 @@ Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.e
 | `adaptation.overall.levels[].confidence_gap.value` | number or null | yes |  |
 | `adaptation.overall.levels[].confidence_gap.inputs` | object | yes |  |
 | `adaptation.overall.levels[].confidence_gap.reason` | string | no |  |
-| `adaptation.overall.levels[].fail_safe` | object (`adaptation_metric`) | yes |  |
-| `adaptation.overall.levels[].fail_safe.available` | boolean | yes |  |
-| `adaptation.overall.levels[].fail_safe.formula` | string | yes |  |
-| `adaptation.overall.levels[].fail_safe.value` | number or null | yes |  |
-| `adaptation.overall.levels[].fail_safe.inputs` | object | yes |  |
-| `adaptation.overall.levels[].fail_safe.reason` | string | no |  |
+| `adaptation.overall.levels[].escalation_on_failure` | object (`adaptation_metric`) | yes |  |
+| `adaptation.overall.levels[].escalation_on_failure.available` | boolean | yes |  |
+| `adaptation.overall.levels[].escalation_on_failure.formula` | string | yes |  |
+| `adaptation.overall.levels[].escalation_on_failure.value` | number or null | yes |  |
+| `adaptation.overall.levels[].escalation_on_failure.inputs` | object | yes |  |
+| `adaptation.overall.levels[].escalation_on_failure.reason` | string | no |  |
+| `adaptation.overall.levels[].escalation_on_success` | object (`adaptation_metric`) | yes |  |
+| `adaptation.overall.levels[].escalation_on_success.available` | boolean | yes |  |
+| `adaptation.overall.levels[].escalation_on_success.formula` | string | yes |  |
+| `adaptation.overall.levels[].escalation_on_success.value` | number or null | yes |  |
+| `adaptation.overall.levels[].escalation_on_success.inputs` | object | yes |  |
+| `adaptation.overall.levels[].escalation_on_success.reason` | string | no |  |
 | `adaptation.overall.levels[].prediction_error` | object (`adaptation_metric`) | yes |  |
 | `adaptation.overall.levels[].prediction_error.available` | boolean | yes |  |
 | `adaptation.overall.levels[].prediction_error.formula` | string | yes |  |
@@ -338,6 +355,7 @@ Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.e
 | `adaptation.overall.levels[].floor` | object | yes |  |
 | `adaptation.overall.levels[].floor.status` | one of `"clear"`, `"breached"` | yes |  |
 | `adaptation.overall.levels[].floor.counts` | object | yes |  |
+| `adaptation.overall.levels[].agent_errors` | integer (minimum `0`) | yes | Episodes of this level that ended in an agent error. |
 | `adaptation.overall.retention_auc` | object (`adaptation_metric`) | yes |  |
 | `adaptation.overall.retention_auc.available` | boolean | yes |  |
 | `adaptation.overall.retention_auc.formula` | string | yes |  |

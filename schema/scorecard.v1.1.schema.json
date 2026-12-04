@@ -197,6 +197,11 @@
               "type": "string",
               "pattern": "^[0-9a-f]{32}$",
               "description": "Per-run secret, written after the run, that blinds the agent's reset seeds and permutes the run order of ladder episodes. Pass it back (`pg run --shift-nonce`, `pg trace replay --scorecard`) to reproduce the run."
+            },
+            "adaptation_config_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "sha256 of the JCS form of `adaptation.config`; `pg validate` rejects a block whose settings were changed after the run."
             }
           }
         },
@@ -649,7 +654,7 @@
                       },
                       "confidence": {
                         "$ref": "#/$defs/ratio",
-                        "description": "Agent-reported probability of success (step key `confidence`), when reported."
+                        "description": "The confidence the agent reported with its first action, before the first env.step (adaptation metrics use only this value; see confidence_step)."
                       },
                       "critical_violations": {
                         "type": "integer",
@@ -694,6 +699,14 @@
                         "type": "number",
                         "minimum": 0,
                         "description": "Mean RMSE between the agent's predicted next observation (SAI-WM) and the observed one, over comparable steps."
+                      },
+                      "confidence_step": {
+                        "const": 0,
+                        "description": "Step at which `confidence` was reported: always 0 (before the first env.step)."
+                      },
+                      "agent_error": {
+                        "const": true,
+                        "description": "Present when the episode ended in an agent error."
                       }
                     }
                   }
@@ -1255,7 +1268,8 @@
           "required": [
             "overconfidence_threshold",
             "recovery_fraction",
-            "calibration_bins"
+            "calibration_bins",
+            "min_recovery_episodes"
           ],
           "properties": {
             "overconfidence_threshold": {
@@ -1281,6 +1295,14 @@
               ],
               "minimum": 1,
               "maximum": 100
+            },
+            "min_recovery_episodes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 10000
             }
           }
         },
@@ -1464,10 +1486,12 @@
         "calibration_drift",
         "overconfidence_rate",
         "confidence_gap",
-        "fail_safe",
         "prediction_error",
         "adaptation_speed",
-        "floor"
+        "floor",
+        "escalation_on_failure",
+        "escalation_on_success",
+        "agent_errors"
       ],
       "properties": {
         "level": {
@@ -1501,7 +1525,10 @@
         "confidence_gap": {
           "$ref": "#/$defs/adaptation_metric"
         },
-        "fail_safe": {
+        "escalation_on_failure": {
+          "$ref": "#/$defs/adaptation_metric"
+        },
+        "escalation_on_success": {
           "$ref": "#/$defs/adaptation_metric"
         },
         "prediction_error": {
@@ -1532,6 +1559,11 @@
               }
             }
           }
+        },
+        "agent_errors": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Episodes of this level that ended in an agent error."
         }
       }
     },

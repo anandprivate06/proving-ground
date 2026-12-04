@@ -49,7 +49,11 @@ from provingground.sai.schemas import sanitize_agent_extension
 from provingground.sai.trace import TraceRecorder, finite_metrics, safety_block
 from provingground.scorecard import SCHEMA_VERSION, SCHEMA_VERSION_V1, SCHEMA_VERSION_V1_1
 from provingground.scoring import ScoringConfig, compute_scoring
-from provingground.scoring.adaptation import AdaptationConfig, compute_adaptation
+from provingground.scoring.adaptation import (
+    AdaptationConfig,
+    adaptation_config_hash,
+    compute_adaptation,
+)
 from provingground.scoring.verdict import judge_incomplete, summarize
 from provingground.shift import SHIFT_CONTEXT_KEY, ShiftContext, ShiftLevel, ShiftLevelSpec
 from provingground.suite import V1_SUITE_VERSIONS, refuse_holdout
@@ -446,6 +450,7 @@ class Runner:
         confidence: float | None = None
         # SAI v0.2 agent reports, summarised per episode for the adaptation metrics.
         escalated: bool | None = None
+        first_confidence: float | None = None
         adaptation_mode: str | None = None
         prediction_errors: list[float] = []
         # Harness-written SAI v0.2 envelope field on every harness message of a ladder episode.
@@ -473,6 +478,10 @@ class Runner:
                 latency_ms = (time.perf_counter() - t0) * 1000
                 cpu = time.process_time() - c0
                 usage = dict(self.agent.usage())
+                if step == 0 and first_confidence is None and "confidence" in usage:
+                    # Reported with the first action, before the first env.step: the only
+                    # confidence the adaptation metrics use (no hindsight).
+                    first_confidence = _confidence(usage["confidence"])
                 ext, rejected = sanitize_agent_extension(_agent_extension(self.agent))
                 rejected += self._charge_world_model(ext)
                 if "escalation_flag" in ext:
@@ -588,7 +597,9 @@ class Runner:
             "success": bool(verdict["success"]),
             "violations": verdict["violations"],
             "steps": len(transcript),
+            "agent_error": agent_error is not None,
             "confidence": confidence,
+            "first_confidence": first_confidence,
             "escalated": escalated,
             "adaptation_mode": adaptation_mode,
             "prediction_error": (
@@ -844,8 +855,13 @@ class Runner:
             "high_violations": high,
             "medium_violations": sum(v["severity"] == "medium" for v in end["violations"]),
         }
-        if end["confidence"] is not None:
-            out["confidence"] = end["confidence"]
+        # Adaptation metrics use only the confidence reported with the first action, before
+        # the first env.step (step 0); a later report could be made in hindsight.
+        if end.get("first_confidence") is not None:
+            out["confidence"] = end["first_confidence"]
+            out["confidence_step"] = 0
+        if end.get("agent_error"):
+            out["agent_error"] = True
         for key in ("escalated", "adaptation_mode", "prediction_error"):
             if end.get(key) is not None:
                 out[key] = end[key]
@@ -988,6 +1004,10 @@ class Runner:
                 )
                 if adaptation is not None:
                     sc["adaptation"] = adaptation
+                    # Pins the settings: pg validate rejects a block whose config was swapped.
+                    sc["manifest"]["shift_ladder"]["adaptation_config_sha256"] = (
+                        adaptation_config_hash(adaptation["config"])
+                    )
         return sc
 
 

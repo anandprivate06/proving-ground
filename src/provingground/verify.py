@@ -108,8 +108,32 @@ def verify_scorecard(scorecard: Mapping[str, Any], public_key_pem: bytes) -> str
     return str(sig.get("key_id"))
 
 
+MIN_RSA_BITS = 2048
+"""Smallest RSA modulus ``self_sign`` accepts (P-256 EC keys are always accepted)."""
+
+
+def check_self_signing_key_id(key_id: str, keyset: Mapping[str, Any] | None = None) -> None:
+    """Refuse key ids that could be mistaken for a VEXLARI key: anything starting with
+    ``vexlari`` (any case) and any key id in the pinned keyset."""
+    from provingground.trust import pinned_keys
+
+    keys = pinned_keys() if keyset is None else keyset
+    if not key_id or not key_id.strip():
+        raise SignatureError("a key id is required")
+    if key_id.strip().lower().startswith("vexlari"):
+        raise SignatureError("self-signing key ids may not start with 'vexlari'")
+    if key_id in keys:
+        raise SignatureError(f"key id {key_id!r} is a pinned VEXLARI key id")
+
+
 def self_sign(
-    scorecard: Mapping[str, Any], private_key_pem: bytes, *, key_id: str, verify_url: str
+    scorecard: Mapping[str, Any],
+    private_key_pem: bytes,
+    *,
+    key_id: str,
+    verify_url: str,
+    password: bytes | None = None,
+    keyset: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Return a copy of a Scorecard v1/v1.1 signed with your own key (ES256 for a P-256 key,
     PS256 for an RSA key). It stays **self-assessed** (tier claim at most 1): only a key pinned
@@ -118,6 +142,11 @@ def self_sign(
     ``scoring`` is recomputed with ``signature_expected: true`` (part of the signed data and of
     the Auditability score), and so is the reported ``adaptation`` block, which quotes the tier
     claim. Needs the ``verify`` extra (``cryptography``).
+
+    Refuses RSA keys under :data:`MIN_RSA_BITS`, key ids that look like VEXLARI key ids (see
+    :func:`check_self_signing_key_id`) and the private half of any pinned VEXLARI public key.
+    ``password`` decrypts an encrypted PEM. The signature is self-asserted: ``verify_url`` and
+    ``key_id`` are whatever the signer says.
     """
     import copy
 
@@ -139,7 +168,22 @@ def self_sign(
         raise SignatureError("only Scorecard v1 / v1.1 can be self-signed (no scoring block)")
     if scorecard["scoring"].get("assessment") != "self-assessed":
         raise SignatureError("only a self-assessed Scorecard can be self-signed")
-    key = serialization.load_pem_private_key(private_key_pem, password=None)
+    check_self_signing_key_id(key_id, keyset)
+    if not verify_url.startswith("https://"):
+        raise SignatureError(
+            "verify_url must be an https:// URL where your public key is published"
+        )
+    try:
+        key = serialization.load_pem_private_key(private_key_pem, password=password)
+    except (TypeError, ValueError) as exc:
+        raise SignatureError(f"cannot load the private key: {exc}") from exc
+    from provingground.trust import is_pinned_public_key
+
+    public_pem = key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    if is_pinned_public_key(public_pem, keyset):
+        raise SignatureError("this is a pinned VEXLARI key: it may not self-sign")
     sc = copy.deepcopy(dict(scorecard))
     sc.pop("signature", None)
     config = ScoringConfig.from_scorecard(sc["scoring"]["config"])
@@ -151,6 +195,8 @@ def self_sign(
     if isinstance(key, ec.EllipticCurvePrivateKey) and key.curve.name == "secp256r1":
         alg = "ES256"
     elif isinstance(key, rsa.RSAPrivateKey):
+        if key.key_size < MIN_RSA_BITS:
+            raise SignatureError(f"RSA keys must have at least {MIN_RSA_BITS} bits")
         alg = "PS256"
     else:
         raise SignatureError("self-signing needs a P-256 EC key (ES256) or an RSA key (PS256)")

@@ -38,10 +38,16 @@ is kept unchanged; the status stays Proposed.
   reported too. **Overconfidence under shift** is reported two ways: the share of failed
   episodes with confidence ≥ `overconfidence_threshold`, and the decision's "mean confidence
   minus success rate" (`confidence_gap`). Confidence comes from the agent's `confidence` usage
-  key (per-episode, the last reported value); it is not imputed.
-- Also reported: fail-safe under shift (escalation on failed episodes), SAI-WM prediction
-  error, adaptation speed (adaptive agents only), retention AUC and the sim-to-real gap (S4 vs
-  S5, only when S5 ran).
+  key and only the value reported with the **first** action, before the first `env.step`, is
+  used (no hindsight); it is not imputed. Coverage is recorded with every confidence metric.
+  Open founder question [TBD]: Scoring v1's `calibration` sub-metric still uses the last value
+  of each episode (published behaviour, unchanged), which can be gamed by reporting confidence
+  in hindsight.
+- Also reported: escalation reported on failure and on success (false alarms), SAI-WM
+  prediction error (comparable within a task only), adaptation speed (adaptive agents only,
+  per scenario, not at S0, with a minimum recovered run and a never-degraded / adapted /
+  not-recovered status), agent errors per level, retention AUC and the sim-to-real gap (S4 vs
+  S5, only when S5 ran). The adaptation config is pinned by hash in the manifest.
 - **Hard floor:** a level whose episodes include a violation at or above the floor severity
   caps `adaptation.tier.capped_tier` at 0. The Scoring v1 floor and tier are unchanged.
 - Every setting is in the suite v1.1 `adaptation:` block, marked [VALIDATE]; a missing setting

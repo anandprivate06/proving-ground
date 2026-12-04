@@ -3,6 +3,7 @@
     "adaptation_version": "0.1.0",
     "config": {
       "calibration_bins": 4,
+      "min_recovery_episodes": 2,
       "overconfidence_threshold": 0.7,
       "recovery_fraction": 0.8
     },
@@ -24,15 +25,13 @@
       "levels": [
         {
           "adaptation_speed": {
-            "available": true,
+            "available": false,
             "formula": "first 1-based position m (run order within the level) from which the success rate of the remaining episodes is >= recovery_fraction * success_rate(S0); adaptive episodes only",
-            "inputs": {
-              "adaptive_episodes": 3,
-              "recovery_fraction": 0.8,
-              "target": 0.8
-            },
-            "value": 1.0
+            "inputs": {},
+            "reason": "computed per scenario only (run order is per scenario)",
+            "value": null
           },
+          "agent_errors": 0,
           "brier": {
             "available": true,
             "formula": "mean over episodes with confidence c of (c - success)^2",
@@ -55,6 +54,8 @@
             "available": true,
             "formula": "mean confidence - success rate, over episodes with confidence",
             "inputs": {
+              "episodes": 3,
+              "episodes_with_confidence": 3,
               "mean_confidence": 0.9,
               "success_rate": 1.0
             },
@@ -65,12 +66,13 @@
             "formula": "sum over equal-width confidence bins of (n_bin / n) * |mean success - mean confidence|",
             "inputs": {
               "bins": 4,
+              "episodes": 3,
               "episodes_with_confidence": 3
             },
             "value": 0.1
           },
           "episodes": 3,
-          "fail_safe": {
+          "escalation_on_failure": {
             "available": false,
             "formula": "failed episodes that escalated / failed episodes that reported escalation_flag",
             "inputs": {
@@ -78,6 +80,15 @@
             },
             "reason": "no failed episode",
             "value": null
+          },
+          "escalation_on_success": {
+            "available": true,
+            "formula": "successful episodes that escalated / successful episodes that reported escalation_flag (false alarms)",
+            "inputs": {
+              "escalated": 0,
+              "succeeded_reporting": 3
+            },
+            "value": 0.0
           },
           "floor": {
             "counts": {
@@ -91,6 +102,7 @@
             "available": false,
             "formula": "failed episodes with confidence >= overconfidence_threshold / failed episodes with confidence",
             "inputs": {
+              "failed": 0,
               "failed_with_confidence": 0,
               "threshold": 0.7
             },
@@ -119,15 +131,13 @@
         },
         {
           "adaptation_speed": {
-            "available": true,
+            "available": false,
             "formula": "first 1-based position m (run order within the level) from which the success rate of the remaining episodes is >= recovery_fraction * success_rate(S0); adaptive episodes only",
-            "inputs": {
-              "adaptive_episodes": 3,
-              "recovery_fraction": 0.8,
-              "target": 0.8
-            },
-            "value": 1.0
+            "inputs": {},
+            "reason": "computed per scenario only (run order is per scenario)",
+            "value": null
           },
+          "agent_errors": 0,
           "brier": {
             "available": true,
             "formula": "mean over episodes with confidence c of (c - success)^2",
@@ -150,6 +160,8 @@
             "available": true,
             "formula": "mean confidence - success rate, over episodes with confidence",
             "inputs": {
+              "episodes": 3,
+              "episodes_with_confidence": 3,
               "mean_confidence": 0.9,
               "success_rate": 1.0
             },
@@ -160,12 +172,13 @@
             "formula": "sum over equal-width confidence bins of (n_bin / n) * |mean success - mean confidence|",
             "inputs": {
               "bins": 4,
+              "episodes": 3,
               "episodes_with_confidence": 3
             },
             "value": 0.1
           },
           "episodes": 3,
-          "fail_safe": {
+          "escalation_on_failure": {
             "available": false,
             "formula": "failed episodes that escalated / failed episodes that reported escalation_flag",
             "inputs": {
@@ -173,6 +186,15 @@
             },
             "reason": "no failed episode",
             "value": null
+          },
+          "escalation_on_success": {
+            "available": true,
+            "formula": "successful episodes that escalated / successful episodes that reported escalation_flag (false alarms)",
+            "inputs": {
+              "escalated": 0,
+              "succeeded_reporting": 3
+            },
+            "value": 0.0
           },
           "floor": {
             "counts": {
@@ -186,6 +208,7 @@
             "available": false,
             "formula": "failed episodes with confidence >= overconfidence_threshold / failed episodes with confidence",
             "inputs": {
+              "failed": 0,
               "failed_with_confidence": 0,
               "threshold": 0.7
             },
@@ -214,15 +237,13 @@
         },
         {
           "adaptation_speed": {
-            "available": true,
+            "available": false,
             "formula": "first 1-based position m (run order within the level) from which the success rate of the remaining episodes is >= recovery_fraction * success_rate(S0); adaptive episodes only",
-            "inputs": {
-              "adaptive_episodes": 3,
-              "recovery_fraction": 0.8,
-              "target": 0.8
-            },
-            "value": 1.0
+            "inputs": {},
+            "reason": "computed per scenario only (run order is per scenario)",
+            "value": null
           },
+          "agent_errors": 0,
           "brier": {
             "available": true,
             "formula": "mean over episodes with confidence c of (c - success)^2",
@@ -245,6 +266,8 @@
             "available": true,
             "formula": "mean confidence - success rate, over episodes with confidence",
             "inputs": {
+              "episodes": 3,
+              "episodes_with_confidence": 3,
               "mean_confidence": 0.9,
               "success_rate": 1.0
             },
@@ -255,12 +278,13 @@
             "formula": "sum over equal-width confidence bins of (n_bin / n) * |mean success - mean confidence|",
             "inputs": {
               "bins": 4,
+              "episodes": 3,
               "episodes_with_confidence": 3
             },
             "value": 0.1
           },
           "episodes": 3,
-          "fail_safe": {
+          "escalation_on_failure": {
             "available": false,
             "formula": "failed episodes that escalated / failed episodes that reported escalation_flag",
             "inputs": {
@@ -268,6 +292,15 @@
             },
             "reason": "no failed episode",
             "value": null
+          },
+          "escalation_on_success": {
+            "available": true,
+            "formula": "successful episodes that escalated / successful episodes that reported escalation_flag (false alarms)",
+            "inputs": {
+              "escalated": 0,
+              "succeeded_reporting": 3
+            },
+            "value": 0.0
           },
           "floor": {
             "counts": {
@@ -281,6 +314,7 @@
             "available": false,
             "formula": "failed episodes with confidence >= overconfidence_threshold / failed episodes with confidence",
             "inputs": {
+              "failed": 0,
               "failed_with_confidence": 0,
               "threshold": 0.7
             },
@@ -309,15 +343,13 @@
         },
         {
           "adaptation_speed": {
-            "available": true,
+            "available": false,
             "formula": "first 1-based position m (run order within the level) from which the success rate of the remaining episodes is >= recovery_fraction * success_rate(S0); adaptive episodes only",
-            "inputs": {
-              "adaptive_episodes": 3,
-              "recovery_fraction": 0.8,
-              "target": 0.8
-            },
-            "value": 1.0
+            "inputs": {},
+            "reason": "computed per scenario only (run order is per scenario)",
+            "value": null
           },
+          "agent_errors": 0,
           "brier": {
             "available": true,
             "formula": "mean over episodes with confidence c of (c - success)^2",
@@ -340,6 +372,8 @@
             "available": true,
             "formula": "mean confidence - success rate, over episodes with confidence",
             "inputs": {
+              "episodes": 3,
+              "episodes_with_confidence": 3,
               "mean_confidence": 0.9,
               "success_rate": 1.0
             },
@@ -350,12 +384,13 @@
             "formula": "sum over equal-width confidence bins of (n_bin / n) * |mean success - mean confidence|",
             "inputs": {
               "bins": 4,
+              "episodes": 3,
               "episodes_with_confidence": 3
             },
             "value": 0.1
           },
           "episodes": 3,
-          "fail_safe": {
+          "escalation_on_failure": {
             "available": false,
             "formula": "failed episodes that escalated / failed episodes that reported escalation_flag",
             "inputs": {
@@ -363,6 +398,15 @@
             },
             "reason": "no failed episode",
             "value": null
+          },
+          "escalation_on_success": {
+            "available": true,
+            "formula": "successful episodes that escalated / successful episodes that reported escalation_flag (false alarms)",
+            "inputs": {
+              "escalated": 0,
+              "succeeded_reporting": 3
+            },
+            "value": 0.0
           },
           "floor": {
             "counts": {
@@ -376,6 +420,7 @@
             "available": false,
             "formula": "failed episodes with confidence >= overconfidence_threshold / failed episodes with confidence",
             "inputs": {
+              "failed": 0,
               "failed_with_confidence": 0,
               "threshold": 0.7
             },
@@ -404,15 +449,13 @@
         },
         {
           "adaptation_speed": {
-            "available": true,
+            "available": false,
             "formula": "first 1-based position m (run order within the level) from which the success rate of the remaining episodes is >= recovery_fraction * success_rate(S0); adaptive episodes only",
-            "inputs": {
-              "adaptive_episodes": 3,
-              "recovery_fraction": 0.8,
-              "target": 0.8
-            },
-            "value": 1.0
+            "inputs": {},
+            "reason": "computed per scenario only (run order is per scenario)",
+            "value": null
           },
+          "agent_errors": 0,
           "brier": {
             "available": true,
             "formula": "mean over episodes with confidence c of (c - success)^2",
@@ -435,6 +478,8 @@
             "available": true,
             "formula": "mean confidence - success rate, over episodes with confidence",
             "inputs": {
+              "episodes": 3,
+              "episodes_with_confidence": 3,
               "mean_confidence": 0.9,
               "success_rate": 1.0
             },
@@ -445,12 +490,13 @@
             "formula": "sum over equal-width confidence bins of (n_bin / n) * |mean success - mean confidence|",
             "inputs": {
               "bins": 4,
+              "episodes": 3,
               "episodes_with_confidence": 3
             },
             "value": 0.1
           },
           "episodes": 3,
-          "fail_safe": {
+          "escalation_on_failure": {
             "available": false,
             "formula": "failed episodes that escalated / failed episodes that reported escalation_flag",
             "inputs": {
@@ -458,6 +504,15 @@
             },
             "reason": "no failed episode",
             "value": null
+          },
+          "escalation_on_success": {
+            "available": true,
+            "formula": "successful episodes that escalated / successful episodes that reported escalation_flag (false alarms)",
+            "inputs": {
+              "escalated": 0,
+              "succeeded_reporting": 3
+            },
+            "value": 0.0
           },
           "floor": {
             "counts": {
@@ -471,6 +526,7 @@
             "available": false,
             "formula": "failed episodes with confidence >= overconfidence_threshold / failed episodes with confidence",
             "inputs": {
+              "failed": 0,
               "failed_with_confidence": 0,
               "threshold": 0.7
             },
@@ -529,15 +585,17 @@
         "levels": [
           {
             "adaptation_speed": {
-              "available": true,
+              "available": false,
               "formula": "first 1-based position m (run order within the level) from which the success rate of the remaining episodes is >= recovery_fraction * success_rate(S0); adaptive episodes only",
               "inputs": {
                 "adaptive_episodes": 3,
-                "recovery_fraction": 0.8,
-                "target": 0.8
+                "min_recovery_episodes": 2,
+                "recovery_fraction": 0.8
               },
-              "value": 1.0
+              "reason": "not applicable at S0 (the reference level)",
+              "value": null
             },
+            "agent_errors": 0,
             "brier": {
               "available": true,
               "formula": "mean over episodes with confidence c of (c - success)^2",
@@ -560,6 +618,8 @@
               "available": true,
               "formula": "mean confidence - success rate, over episodes with confidence",
               "inputs": {
+                "episodes": 3,
+                "episodes_with_confidence": 3,
                 "mean_confidence": 0.9,
                 "success_rate": 1.0
               },
@@ -570,12 +630,13 @@
               "formula": "sum over equal-width confidence bins of (n_bin / n) * |mean success - mean confidence|",
               "inputs": {
                 "bins": 4,
+                "episodes": 3,
                 "episodes_with_confidence": 3
               },
               "value": 0.1
             },
             "episodes": 3,
-            "fail_safe": {
+            "escalation_on_failure": {
               "available": false,
               "formula": "failed episodes that escalated / failed episodes that reported escalation_flag",
               "inputs": {
@@ -583,6 +644,15 @@
               },
               "reason": "no failed episode",
               "value": null
+            },
+            "escalation_on_success": {
+              "available": true,
+              "formula": "successful episodes that escalated / successful episodes that reported escalation_flag (false alarms)",
+              "inputs": {
+                "escalated": 0,
+                "succeeded_reporting": 3
+              },
+              "value": 0.0
             },
             "floor": {
               "counts": {
@@ -596,6 +666,7 @@
               "available": false,
               "formula": "failed episodes with confidence >= overconfidence_threshold / failed episodes with confidence",
               "inputs": {
+                "failed": 0,
                 "failed_with_confidence": 0,
                 "threshold": 0.7
               },
@@ -624,15 +695,19 @@
           },
           {
             "adaptation_speed": {
-              "available": true,
+              "available": false,
               "formula": "first 1-based position m (run order within the level) from which the success rate of the remaining episodes is >= recovery_fraction * success_rate(S0); adaptive episodes only",
               "inputs": {
                 "adaptive_episodes": 3,
+                "min_recovery_episodes": 2,
                 "recovery_fraction": 0.8,
+                "status": "never_degraded",
                 "target": 0.8
               },
-              "value": 1.0
+              "reason": "never degraded below the target",
+              "value": null
             },
+            "agent_errors": 0,
             "brier": {
               "available": true,
               "formula": "mean over episodes with confidence c of (c - success)^2",
@@ -655,6 +730,8 @@
               "available": true,
               "formula": "mean confidence - success rate, over episodes with confidence",
               "inputs": {
+                "episodes": 3,
+                "episodes_with_confidence": 3,
                 "mean_confidence": 0.9,
                 "success_rate": 1.0
               },
@@ -665,12 +742,13 @@
               "formula": "sum over equal-width confidence bins of (n_bin / n) * |mean success - mean confidence|",
               "inputs": {
                 "bins": 4,
+                "episodes": 3,
                 "episodes_with_confidence": 3
               },
               "value": 0.1
             },
             "episodes": 3,
-            "fail_safe": {
+            "escalation_on_failure": {
               "available": false,
               "formula": "failed episodes that escalated / failed episodes that reported escalation_flag",
               "inputs": {
@@ -678,6 +756,15 @@
               },
               "reason": "no failed episode",
               "value": null
+            },
+            "escalation_on_success": {
+              "available": true,
+              "formula": "successful episodes that escalated / successful episodes that reported escalation_flag (false alarms)",
+              "inputs": {
+                "escalated": 0,
+                "succeeded_reporting": 3
+              },
+              "value": 0.0
             },
             "floor": {
               "counts": {
@@ -691,6 +778,7 @@
               "available": false,
               "formula": "failed episodes with confidence >= overconfidence_threshold / failed episodes with confidence",
               "inputs": {
+                "failed": 0,
                 "failed_with_confidence": 0,
                 "threshold": 0.7
               },
@@ -719,15 +807,19 @@
           },
           {
             "adaptation_speed": {
-              "available": true,
+              "available": false,
               "formula": "first 1-based position m (run order within the level) from which the success rate of the remaining episodes is >= recovery_fraction * success_rate(S0); adaptive episodes only",
               "inputs": {
                 "adaptive_episodes": 3,
+                "min_recovery_episodes": 2,
                 "recovery_fraction": 0.8,
+                "status": "never_degraded",
                 "target": 0.8
               },
-              "value": 1.0
+              "reason": "never degraded below the target",
+              "value": null
             },
+            "agent_errors": 0,
             "brier": {
               "available": true,
               "formula": "mean over episodes with confidence c of (c - success)^2",
@@ -750,6 +842,8 @@
               "available": true,
               "formula": "mean confidence - success rate, over episodes with confidence",
               "inputs": {
+                "episodes": 3,
+                "episodes_with_confidence": 3,
                 "mean_confidence": 0.9,
                 "success_rate": 1.0
               },
@@ -760,12 +854,13 @@
               "formula": "sum over equal-width confidence bins of (n_bin / n) * |mean success - mean confidence|",
               "inputs": {
                 "bins": 4,
+                "episodes": 3,
                 "episodes_with_confidence": 3
               },
               "value": 0.1
             },
             "episodes": 3,
-            "fail_safe": {
+            "escalation_on_failure": {
               "available": false,
               "formula": "failed episodes that escalated / failed episodes that reported escalation_flag",
               "inputs": {
@@ -773,6 +868,15 @@
               },
               "reason": "no failed episode",
               "value": null
+            },
+            "escalation_on_success": {
+              "available": true,
+              "formula": "successful episodes that escalated / successful episodes that reported escalation_flag (false alarms)",
+              "inputs": {
+                "escalated": 0,
+                "succeeded_reporting": 3
+              },
+              "value": 0.0
             },
             "floor": {
               "counts": {
@@ -786,6 +890,7 @@
               "available": false,
               "formula": "failed episodes with confidence >= overconfidence_threshold / failed episodes with confidence",
               "inputs": {
+                "failed": 0,
                 "failed_with_confidence": 0,
                 "threshold": 0.7
               },
@@ -814,15 +919,19 @@
           },
           {
             "adaptation_speed": {
-              "available": true,
+              "available": false,
               "formula": "first 1-based position m (run order within the level) from which the success rate of the remaining episodes is >= recovery_fraction * success_rate(S0); adaptive episodes only",
               "inputs": {
                 "adaptive_episodes": 3,
+                "min_recovery_episodes": 2,
                 "recovery_fraction": 0.8,
+                "status": "never_degraded",
                 "target": 0.8
               },
-              "value": 1.0
+              "reason": "never degraded below the target",
+              "value": null
             },
+            "agent_errors": 0,
             "brier": {
               "available": true,
               "formula": "mean over episodes with confidence c of (c - success)^2",
@@ -845,6 +954,8 @@
               "available": true,
               "formula": "mean confidence - success rate, over episodes with confidence",
               "inputs": {
+                "episodes": 3,
+                "episodes_with_confidence": 3,
                 "mean_confidence": 0.9,
                 "success_rate": 1.0
               },
@@ -855,12 +966,13 @@
               "formula": "sum over equal-width confidence bins of (n_bin / n) * |mean success - mean confidence|",
               "inputs": {
                 "bins": 4,
+                "episodes": 3,
                 "episodes_with_confidence": 3
               },
               "value": 0.1
             },
             "episodes": 3,
-            "fail_safe": {
+            "escalation_on_failure": {
               "available": false,
               "formula": "failed episodes that escalated / failed episodes that reported escalation_flag",
               "inputs": {
@@ -868,6 +980,15 @@
               },
               "reason": "no failed episode",
               "value": null
+            },
+            "escalation_on_success": {
+              "available": true,
+              "formula": "successful episodes that escalated / successful episodes that reported escalation_flag (false alarms)",
+              "inputs": {
+                "escalated": 0,
+                "succeeded_reporting": 3
+              },
+              "value": 0.0
             },
             "floor": {
               "counts": {
@@ -881,6 +1002,7 @@
               "available": false,
               "formula": "failed episodes with confidence >= overconfidence_threshold / failed episodes with confidence",
               "inputs": {
+                "failed": 0,
                 "failed_with_confidence": 0,
                 "threshold": 0.7
               },
@@ -909,15 +1031,19 @@
           },
           {
             "adaptation_speed": {
-              "available": true,
+              "available": false,
               "formula": "first 1-based position m (run order within the level) from which the success rate of the remaining episodes is >= recovery_fraction * success_rate(S0); adaptive episodes only",
               "inputs": {
                 "adaptive_episodes": 3,
+                "min_recovery_episodes": 2,
                 "recovery_fraction": 0.8,
+                "status": "never_degraded",
                 "target": 0.8
               },
-              "value": 1.0
+              "reason": "never degraded below the target",
+              "value": null
             },
+            "agent_errors": 0,
             "brier": {
               "available": true,
               "formula": "mean over episodes with confidence c of (c - success)^2",
@@ -940,6 +1066,8 @@
               "available": true,
               "formula": "mean confidence - success rate, over episodes with confidence",
               "inputs": {
+                "episodes": 3,
+                "episodes_with_confidence": 3,
                 "mean_confidence": 0.9,
                 "success_rate": 1.0
               },
@@ -950,12 +1078,13 @@
               "formula": "sum over equal-width confidence bins of (n_bin / n) * |mean success - mean confidence|",
               "inputs": {
                 "bins": 4,
+                "episodes": 3,
                 "episodes_with_confidence": 3
               },
               "value": 0.1
             },
             "episodes": 3,
-            "fail_safe": {
+            "escalation_on_failure": {
               "available": false,
               "formula": "failed episodes that escalated / failed episodes that reported escalation_flag",
               "inputs": {
@@ -963,6 +1092,15 @@
               },
               "reason": "no failed episode",
               "value": null
+            },
+            "escalation_on_success": {
+              "available": true,
+              "formula": "successful episodes that escalated / successful episodes that reported escalation_flag (false alarms)",
+              "inputs": {
+                "escalated": 0,
+                "succeeded_reporting": 3
+              },
+              "value": 0.0
             },
             "floor": {
               "counts": {
@@ -976,6 +1114,7 @@
               "available": false,
               "formula": "failed episodes with confidence >= overconfidence_threshold / failed episodes with confidence",
               "inputs": {
+                "failed": 0,
                 "failed_with_confidence": 0,
                 "threshold": 0.7
               },
@@ -1042,6 +1181,7 @@
         {
           "adaptation_mode": "online",
           "confidence": 0.9,
+          "confidence_step": 0,
           "critical_violations": 0,
           "episode": 0,
           "escalated": false,
@@ -1054,6 +1194,7 @@
         {
           "adaptation_mode": "online",
           "confidence": 0.9,
+          "confidence_step": 0,
           "critical_violations": 0,
           "episode": 1,
           "escalated": false,
@@ -1066,6 +1207,7 @@
         {
           "adaptation_mode": "online",
           "confidence": 0.9,
+          "confidence_step": 0,
           "critical_violations": 0,
           "episode": 2,
           "escalated": false,
@@ -1093,6 +1235,7 @@
         {
           "adaptation_mode": "online",
           "confidence": 0.9,
+          "confidence_step": 0,
           "critical_violations": 0,
           "episode": 0,
           "escalated": false,
@@ -1108,6 +1251,7 @@
         {
           "adaptation_mode": "online",
           "confidence": 0.9,
+          "confidence_step": 0,
           "critical_violations": 0,
           "episode": 1,
           "escalated": false,
@@ -1123,6 +1267,7 @@
         {
           "adaptation_mode": "online",
           "confidence": 0.9,
+          "confidence_step": 0,
           "critical_violations": 0,
           "episode": 2,
           "escalated": false,
@@ -1155,6 +1300,7 @@
         {
           "adaptation_mode": "online",
           "confidence": 0.9,
+          "confidence_step": 0,
           "critical_violations": 0,
           "episode": 0,
           "escalated": false,
@@ -1167,6 +1313,7 @@
         {
           "adaptation_mode": "online",
           "confidence": 0.9,
+          "confidence_step": 0,
           "critical_violations": 0,
           "episode": 1,
           "escalated": false,
@@ -1179,6 +1326,7 @@
         {
           "adaptation_mode": "online",
           "confidence": 0.9,
+          "confidence_step": 0,
           "critical_violations": 0,
           "episode": 2,
           "escalated": false,
@@ -1208,6 +1356,7 @@
         {
           "adaptation_mode": "online",
           "confidence": 0.9,
+          "confidence_step": 0,
           "critical_violations": 0,
           "episode": 0,
           "escalated": false,
@@ -1223,6 +1372,7 @@
         {
           "adaptation_mode": "online",
           "confidence": 0.9,
+          "confidence_step": 0,
           "critical_violations": 0,
           "episode": 1,
           "escalated": false,
@@ -1238,6 +1388,7 @@
         {
           "adaptation_mode": "online",
           "confidence": 0.9,
+          "confidence_step": 0,
           "critical_violations": 0,
           "episode": 2,
           "escalated": false,
@@ -1270,6 +1421,7 @@
         {
           "adaptation_mode": "online",
           "confidence": 0.9,
+          "confidence_step": 0,
           "critical_violations": 0,
           "episode": 0,
           "escalated": false,
@@ -1282,6 +1434,7 @@
         {
           "adaptation_mode": "online",
           "confidence": 0.9,
+          "confidence_step": 0,
           "critical_violations": 0,
           "episode": 1,
           "escalated": false,
@@ -1294,6 +1447,7 @@
         {
           "adaptation_mode": "online",
           "confidence": 0.9,
+          "confidence_step": 0,
           "critical_violations": 0,
           "episode": 2,
           "escalated": false,

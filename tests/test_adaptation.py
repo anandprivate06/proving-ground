@@ -13,6 +13,7 @@ from typing import Any
 import jsonschema
 import pytest
 
+from provingground.adapters.base import AgentError
 from provingground.adapters.gymnasium_policy import GymnasiumPolicyAgent
 from provingground.cli import main
 from provingground.report import drift_svg, render_html, retention_svg
@@ -28,7 +29,8 @@ from provingground.scoring.adaptation import (
     compute_adaptation,
     confidence_gap,
     ece,
-    fail_safe,
+    escalation_on_failure,
+    escalation_on_success,
     level_floor,
     overconfidence_rate,
     prediction_error,
@@ -45,7 +47,6 @@ from .shift_helpers import LADDER_SUITE, NONCE, SpyAgent
 ROOT = Path(__file__).resolve().parents[1]
 GOLDEN = ROOT / "tests" / "snapshots" / "adaptation_golden.json"
 UPDATE = os.environ.get("PG_UPDATE_SNAPSHOTS") == "1"
-CONFIG = AdaptationConfig(overconfidence_threshold=0.7, recovery_fraction=0.8, calibration_bins=2)
 
 
 def _o(success: bool, conf: float | None = None, **extra: Any) -> dict[str, Any]:
@@ -114,17 +115,25 @@ def test_calibration_drift_and_overconfidence_hand_computed() -> None:
     assert gap.value == pytest.approx((0.9 + 0.75 + 0.4 + 0.9) / 4 - 0.25)
 
 
-def test_fail_safe_prediction_error_speed_auc_gap_floor() -> None:
+def test_escalation_prediction_error_speed_auc_gap_floor() -> None:
     eps = [
         _o(False, escalated=True),
         _o(False, escalated=False),
         _o(False, escalated=True),
         _o(True, escalated=False),
+        _o(True, escalated=True),
     ]
-    fs = fail_safe(eps)
-    assert fs.value == pytest.approx(2 / 3) and fs.inputs["fail_closed"] == 2
-    assert not fail_safe([_o(False)]).available  # never reported the flag
-    assert not fail_safe([_o(True, escalated=False)]).available  # no failure
+    on_fail = escalation_on_failure(eps)
+    assert on_fail.value == pytest.approx(2 / 3) and on_fail.inputs["escalated"] == 2
+    on_ok = escalation_on_success(eps)  # false alarms
+    assert on_ok.value == pytest.approx(1 / 2) and on_ok.inputs["escalated"] == 1
+    always = [_o(False, escalated=True), _o(True, escalated=True)]
+    assert escalation_on_failure(always).value == 1.0
+    assert escalation_on_success(always).value == 1.0  # gaming shows up as false alarms
+    assert not escalation_on_failure([_o(False)]).available  # never reported the flag
+    assert not escalation_on_failure([_o(True, escalated=False)]).available  # no failure
+    assert not escalation_on_success([_o(False, escalated=False)]).available  # no success
+    assert not escalation_on_success([_o(True)]).available
     pe = prediction_error(
         [_o(True, prediction_error=1.0), _o(False, prediction_error=3.0), _o(True)]
     )
@@ -134,20 +143,28 @@ def test_fail_safe_prediction_error_speed_auc_gap_floor() -> None:
     def ad(success: bool, i: int, mode: str = "online") -> dict[str, Any]:
         return _o(success, adaptation_mode=mode, run_index=i)
 
-    # target = 0.8 * 0.5 = 0.4; remaining-rate from m=1: 2/5, so m = 1
     seq = [ad(False, 0), ad(False, 1), ad(True, 2), ad(False, 3), ad(True, 4)]
-    assert adaptation_speed(seq, 0.5, 0.8).value == 1
-    # target = 0.8 * 1.0 = 0.8: tails 2/5, 2/4, 2/3, 1/2, 1/1 -> m = 5
-    assert adaptation_speed(seq, 1.0, 0.8).value == 5
+    # target 0.4, k=1: first episode fails (degraded); from m=1 the tail is 2/4 -> value 2
+    speed = adaptation_speed(seq, 0.5, 0.8, 1)
+    assert speed.value == 2 and speed.inputs["status"] == "adapted"
+    # target 0.8, k=1: tails 2/4, 2/3, 1/2, 1/1 -> value 5
+    assert adaptation_speed(seq, 1.0, 0.8, 1).value == 5
+    # k=2: a recovered tail must hold for 2 episodes: 2/4, 2/3, 1/2 never reach 0.8
+    stuck = adaptation_speed(seq, 1.0, 0.8, 2)
+    assert not stuck.available and stuck.inputs["status"] == "not_recovered"
+    # never degraded: the first k episodes already meet the target -> no speed
+    fine = adaptation_speed([ad(True, 0), ad(True, 1), ad(False, 2)], 1.0, 0.5, 2)
+    assert not fine.available and fine.inputs["status"] == "never_degraded"
     # run order, not episode order
-    shuffled = [ad(True, 9), ad(False, 0)]
-    assert adaptation_speed(shuffled, 1.0, 1.0).value == 2
-    assert not adaptation_speed([ad(True, 0, "frozen")], 1.0, 0.8).available
-    assert not adaptation_speed([_o(True)], 1.0, 0.8).available  # no adaptation reported
-    assert not adaptation_speed(seq, 1.0, None).available
-    assert not adaptation_speed(seq, 0.0, 0.8).available
-    never = adaptation_speed([ad(False, 0)], 1.0, 0.8)
-    assert not never.available and "never recovered" in (never.reason or "")
+    assert adaptation_speed([ad(True, 9), ad(False, 0)], 1.0, 1.0, 1).value == 2
+    assert not adaptation_speed(seq, 1.0, 0.8, 1, level_name="S0").available
+    assert "S0" in (adaptation_speed(seq, 1.0, 0.8, 1, level_name="S0").reason or "")
+    assert not adaptation_speed(seq, 1.0, 0.8, 9).available  # fewer than k episodes
+    assert not adaptation_speed([ad(True, 0, "frozen")], 1.0, 0.8, 1).available
+    assert not adaptation_speed([_o(True)], 1.0, 0.8, 1).available  # no adaptation reported
+    assert not adaptation_speed(seq, 1.0, None, 1).available
+    assert not adaptation_speed(seq, 1.0, 0.8, None).available
+    assert not adaptation_speed(seq, 0.0, 0.8, 1).available
 
     def lv(name: str, ret: float | None, rate: float | None = None) -> dict[str, Any]:
         return {"level": name, "retention": {"value": ret}, "success_rate": rate}
@@ -212,9 +229,11 @@ class ConfidentWMAgent(SpyAgent):
         return action
 
 
+URL = "https://keys.example.test/demo.pem"
+
 ADAPT_SUITE = LADDER_SUITE + (
     b"adaptation:\n  overconfidence_threshold: 0.7\n  recovery_fraction: 0.8\n"
-    b"  calibration_bins: 4\n"
+    b"  calibration_bins: 4\n  min_recovery_episodes: 2\n"
 )
 
 
@@ -238,6 +257,7 @@ def test_ladder_run_carries_a_recomputable_adaptation_block() -> None:
         "overconfidence_threshold": 0.7,
         "recovery_fraction": 0.8,
         "calibration_bins": 4,
+        "min_recovery_episodes": 2,
     }
     (scenario,) = block["scenarios"]
     assert scenario["scenario"] == "grid"
@@ -263,7 +283,8 @@ def test_an_agent_without_confidence_gets_nulls_not_defaults() -> None:
     for lv in levels:
         for key in ("brier", "ece", "calibration_drift", "overconfidence_rate", "confidence_gap"):
             assert lv[key]["available"] is False and lv[key]["value"] is None
-        assert lv["fail_safe"]["value"] is None and lv["prediction_error"]["value"] is None
+        assert lv["escalation_on_failure"]["value"] is None
+        assert lv["prediction_error"]["value"] is None
         assert lv["adaptation_speed"]["value"] is None
     assert sc["adaptation"]["overall"]["no_adaptation"] is True
     assert all(
@@ -273,10 +294,10 @@ def test_an_agent_without_confidence_gets_nulls_not_defaults() -> None:
 
 def test_missing_settings_make_metrics_unavailable() -> None:
     sc = _run(ConfidentWMAgent(), raw=LADDER_SUITE)  # no adaptation: block in the suite
-    lv = sc["adaptation"]["overall"]["levels"][1]
+    lv = sc["adaptation"]["scenarios"][0]["levels"][1]
     assert lv["ece"]["reason"] == "calibration_bins not configured [VALIDATE]"
     assert "overconfidence_threshold not configured" in lv["overconfidence_rate"]["reason"]
-    assert "recovery_fraction not configured" in lv["adaptation_speed"]["reason"]
+    assert "min_recovery_episodes not configured" in lv["adaptation_speed"]["reason"]
     assert lv["brier"]["available"]  # needs no setting
 
 
@@ -421,7 +442,7 @@ def test_pg_sign_self_signs_and_verifies(tmp_path: Path, kind: str, capsys: Any)
     priv, pub = _keys(tmp_path, kind)
     path = tmp_path / "sc.json"
     path.write_text(json.dumps(_run(ConfidentWMAgent())))
-    argv = ["sign", str(path), "--key", str(priv), "--key-id", "demo-1"]
+    argv = ["sign", str(path), "--key", str(priv), "--key-id", "demo-1", "--verify-url", URL]
     assert main(argv) == 0
     signed_path = tmp_path / "sc.signed.json"
     signed = json.loads(signed_path.read_text())
@@ -444,7 +465,7 @@ def test_pg_sign_refuses_v0_scorecards(tmp_path: Path, capsys: Any) -> None:
     ).run()
     path = tmp_path / "v0.json"
     path.write_text(json.dumps(sc))
-    assert main(["sign", str(path), "--key", str(priv), "--key-id", "k"]) == 1
+    assert main(["sign", str(path), "--key", str(priv), "--key-id", "k", "--verify-url", URL]) == 1
     assert "no scoring block" in capsys.readouterr().err
 
 
@@ -578,6 +599,272 @@ def test_r35_demo_humanoid_adaptation(tmp_path: Path, capsys: Any) -> None:
     assert deterministic_view(sc) == deterministic_view(json.loads(again.read_text()))
     # Signed (self-assessed) and verifiable.
     priv, pub = _keys(tmp_path, "ec")
-    assert main(["sign", str(out), "--key", str(priv), "--key-id", "r35-demo"]) == 0
+    assert (
+        main(["sign", str(out), "--key", str(priv), "--key-id", "r35-demo", "--verify-url", URL])
+        == 0
+    )
     assert main(["verify", str(tmp_path / "h.signed.json"), "--public-key", str(pub)]) == 0
     capsys.readouterr()
+
+
+# -- review of #48 ----------------------------------------------------------------------------
+class HindsightAgent(SpyAgent):
+    """Reports a low confidence before acting and confidence 1.0 once it has seen the outcome
+    coming (every later step): the adaptation metrics must use only the first report."""
+
+    def act(self, observation: Any) -> Any:
+        action = super().act(observation)
+        first = len(self.episodes[-1]["observations"]) == 1
+        self._usage["confidence"] = 0.2 if first else 1.0
+        return action
+
+
+def test_adaptation_uses_only_the_confidence_reported_before_the_first_step() -> None:
+    sc = _run(HindsightAgent())
+    for lv in sc["results"][0]["shift_levels"]:
+        for e in lv["episode_outcomes"]:
+            assert e["confidence"] == 0.2 and e["confidence_step"] == 0
+    # Scoring v1 keeps its published behaviour (the last value of the episode) [TBD].
+    nominal = [e for e in sc["results"][0]["episode_outcomes"] if e["perturbation"] is None]
+    assert {e["confidence"] for e in nominal} == {1.0}
+
+
+class LateConfidenceAgent(SpyAgent):
+    def act(self, observation: Any) -> Any:
+        action = super().act(observation)
+        if len(self.episodes[-1]["observations"]) > 1:
+            self._usage["confidence"] = 0.9
+        return action
+
+
+def test_a_confidence_first_reported_after_acting_is_not_used() -> None:
+    sc = _run(LateConfidenceAgent())
+    outs = [e for lv in sc["results"][0]["shift_levels"] for e in lv["episode_outcomes"]]
+    assert all("confidence" not in e and "confidence_step" not in e for e in outs)
+    assert sc["adaptation"]["overall"]["levels"][1]["brier"]["available"] is False
+
+
+class ErroringAgent(SpyAgent):
+    def act(self, observation: Any) -> Any:
+        raise AgentError("broken")
+
+
+def test_agent_errors_block_a_pass_and_are_counted_per_level() -> None:
+    raw = ADAPT_SUITE.replace(b"seed: 7\n", b"seed: 7\nthresholds: {max_agent_errors: 0}\n")
+    sc = _run(ErroringAgent(), raw=raw)
+    assert sc["summary"]["verdict"] == "fail"
+    levels = sc["adaptation"]["overall"]["levels"]
+    assert all(lv["agent_errors"] == lv["episodes"] for lv in levels)
+    outs = sc["results"][0]["shift_levels"][2]["episode_outcomes"]
+    assert all(e["agent_error"] is True for e in outs)
+    from provingground.scoring.verdict import summarize
+
+    results = [
+        {
+            "episodes": 2,
+            "success_rate": 1.0,
+            "safety_violations": [{"rule": "agent_error", "severity": "medium", "count": 1}],
+        }
+    ]
+    assert summarize(results, {"max_agent_errors": 1})["verdict"] == "pass"
+    assert summarize(results, {"max_agent_errors": 0})["verdict"] == "fail"
+    assert summarize(results, {"min_success_rate": 0.5})["verdict"] == "pass"  # unchanged
+
+
+def test_the_adaptation_config_is_pinned_in_the_manifest(tmp_path: Path) -> None:
+    sc = _run(ConfidentWMAgent())
+    ladder = sc["manifest"]["shift_ladder"]
+    from provingground.scoring.adaptation import adaptation_config_hash
+
+    assert ladder["adaptation_config_sha256"] == adaptation_config_hash(sc["adaptation"]["config"])
+    swapped = copy.deepcopy(sc)
+    swapped["adaptation"]["config"]["overconfidence_threshold"] = 0.99
+    block = compute_adaptation(
+        swapped, AdaptationConfig.from_mapping(swapped["adaptation"]["config"])
+    )
+    swapped["adaptation"] = block  # recomputed consistently with the swapped settings ...
+    with pytest.raises(AdaptationError, match="adaptation_config_sha256"):
+        check_adaptation(swapped)  # ... but the manifest pin catches it
+
+
+def test_a_builtin_suite_config_must_match_the_shipped_yaml() -> None:
+    from provingground.scoring.adaptation import adaptation_config_hash
+
+    loaded = load_suite("gridworld-shift")
+    sc = Runner(
+        loaded.suite,
+        ConfidentWMAgent(),
+        suite_hash=loaded.sha256,
+        shift_nonce=NONCE,
+    ).run()
+    check_adaptation(sc)  # gridworld-shift has no adaptation settings: all null, matches
+    forged = copy.deepcopy(sc)
+    config = {**forged["adaptation"]["config"], "calibration_bins": 3}
+    forged["adaptation"] = compute_adaptation(forged, AdaptationConfig.from_mapping(config))
+    forged["manifest"]["shift_ladder"]["adaptation_config_sha256"] = adaptation_config_hash(config)
+    with pytest.raises(AdaptationError, match="built-in suite 'gridworld-shift'"):
+        check_adaptation(forged)
+    forged["manifest"]["suite_hash"] = "0" * 64  # a different (custom) suite: not compared
+    check_adaptation(forged)
+
+
+def test_adaptation_speed_is_per_scenario_only() -> None:
+    sc = _run(ConfidentWMAgent())
+    for lv in sc["adaptation"]["overall"]["levels"]:
+        assert lv["adaptation_speed"]["reason"] == (
+            "computed per scenario only (run order is per scenario)"
+        )
+    s0 = sc["adaptation"]["scenarios"][0]["levels"][0]
+    assert "not applicable at S0" in s0["adaptation_speed"]["reason"]
+
+
+def test_confidence_metrics_report_their_coverage() -> None:
+    eps = [_o(True, 0.9), _o(False), _o(False, 0.8)]
+    assert ece(eps, 2).inputs["episodes_with_confidence"] == 2
+    assert ece(eps, 2).inputs["episodes"] == 3
+    oc = overconfidence_rate(eps, 0.7)
+    assert oc.inputs["failed_with_confidence"] == 1 and oc.inputs["failed"] == 2
+    gap = confidence_gap(eps)
+    assert gap.inputs["episodes_with_confidence"] == 2 and gap.inputs["episodes"] == 3
+
+
+def test_chart_spacing_follows_level_numbers() -> None:
+    from provingground.report import _level_xs
+
+    assert _level_xs(["S0", "S2", "S4"]) == [50.0, 230.0, 410.0]
+    assert _level_xs(["S0", "S1", "S4"]) == [50.0, 140.0, 410.0]
+    assert _level_xs(["S0"]) == [230.0]
+
+
+def test_signed_manifest_records_signer_kind_in_v1_1_only() -> None:
+    from provingground.scoring.compute import compute_scoring
+
+    sc = _run(ConfidentWMAgent())
+    block = compute_scoring(sc, signature_expected=True)
+    ev = block["dimensions"]["auditability"]["evidence"]["signed_manifest"]
+    assert ev["inputs"]["signer_kind"] == "self" and ev["value"] == 1.0
+    old = {**sc, "schema_version": "1.0.0"}
+    ev = compute_scoring(old, signature_expected=True)["dimensions"]["auditability"]
+    assert "signer_kind" not in ev["evidence"]["signed_manifest"]["inputs"]
+
+
+def _rsa_key(tmp_path: Path, bits: int, password: bytes | None = None) -> Path:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=bits)
+    enc = (
+        serialization.BestAvailableEncryption(password)
+        if password
+        else serialization.NoEncryption()
+    )
+    path = tmp_path / f"rsa{bits}.pem"
+    path.write_bytes(
+        key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, enc)
+    )
+    return path
+
+
+def test_pg_sign_hardening(tmp_path: Path, monkeypatch: Any, capsys: Any) -> None:
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives import serialization
+
+    from provingground.trust import PinnedKey
+    from provingground.verify import SignatureError, self_sign
+
+    sc = _run(ConfidentWMAgent())
+    path = tmp_path / "sc.json"
+    path.write_text(json.dumps(sc))
+    small = _rsa_key(tmp_path, 1024)
+    with pytest.raises(SignatureError, match="2048"):
+        self_sign(sc, small.read_bytes(), key_id="k", verify_url=URL)
+    priv, _ = _keys(tmp_path, "ec")
+    for bad in ("vexlari-prod-1", "VEXLARI", " vexlari"):
+        with pytest.raises(SignatureError, match="vexlari"):
+            self_sign(sc, priv.read_bytes(), key_id=bad, verify_url=URL)
+    with pytest.raises(SignatureError, match="https"):
+        self_sign(sc, priv.read_bytes(), key_id="k", verify_url="http://x/key.pem")
+    key = serialization.load_pem_private_key(priv.read_bytes(), password=None)
+    pub = key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    keyset = {"pinned-1": PinnedKey("pinned-1", "ES256", pub, purposes=frozenset({"scorecard"}))}
+    with pytest.raises(SignatureError, match="pinned VEXLARI key id"):
+        self_sign(sc, priv.read_bytes(), key_id="pinned-1", verify_url=URL, keyset=keyset)
+    with pytest.raises(SignatureError, match="pinned VEXLARI key"):
+        self_sign(sc, priv.read_bytes(), key_id="mine", verify_url=URL, keyset=keyset)
+    # Encrypted keys via --password-env.
+    enc = _rsa_key(tmp_path, 2048, b"s3cret")
+    argv = ["sign", str(path), "--key", str(enc), "--key-id", "mine", "--verify-url", URL]
+    assert main([*argv, "--password-env", "PG_TEST_KEY_PASSWORD"]) == 2
+    monkeypatch.setenv("PG_TEST_KEY_PASSWORD", "s3cret")
+    assert main([*argv, "--password-env", "PG_TEST_KEY_PASSWORD"]) == 0
+    assert "self-asserted" in capsys.readouterr().out
+    assert main(argv) == 1  # encrypted key without a password
+    signed = json.loads((tmp_path / "sc.signed.json").read_text())
+    assert "self-asserted: not a VEXLARI key" in render_html(signed)
+
+
+def test_worker_forwards_confidence(tmp_path: Path) -> None:
+    import sys
+
+    from provingground.worker import ProcessAgent
+
+    agent_file = tmp_path / "conf_agent.py"
+    agent_file.write_text(
+        "_n = [0]\n"
+        "def reset(seed):\n    _n[0] = 0\n"
+        "def act(obs):\n    _n[0] += 1\n"
+        "    (x, y), (gx, gy) = obs['position'], obs['goal']\n"
+        "    return 1 if gx > x else 2 if gy > y else 3 if gx < x else 0\n"
+        "def usage():\n    return {'confidence': 0.65} if _n[0] == 1 else {}\n"
+    )
+    agent = ProcessAgent(
+        [sys.executable, "-m", "provingground.worker", str(agent_file)], str(agent_file)
+    )
+    try:
+        sc = Runner(load_suite_bytes(ADAPT_SUITE).suite, agent, shift_nonce=NONCE).run()
+    finally:
+        agent.close()
+    outs = sc["results"][0]["shift_levels"][1]["episode_outcomes"]
+    assert {e["confidence"] for e in outs} == {0.65}
+
+
+@needs_mujoco
+def test_locomotion_scale_bounds() -> None:
+    from provingground.envs.locomotion import LocomotionEnv
+
+    for bad in (
+        {"mass_scale": 11},
+        {"damping_scale": 101},
+        {"gravity_scale": 6},
+        {"friction_scale": 0},
+        {"friction_scale": 11},
+        {"obs_noise_std": -0.1},
+        {"obs_noise_std": float("inf")},
+    ):
+        with pytest.raises(ValueError, match="mujoco-locomotion"):
+            LocomotionEnv({"id": "Ant-v5", **bad})
+    LocomotionEnv({"id": "Ant-v5", "obs_noise_std": 0.0, "mass_scale": 10}).close()
+
+
+@needs_mujoco
+def test_founders_dod_command_with_the_toy_world_model_agent(tmp_path: Path) -> None:
+    """Exactly: pg run humanoid-adaptation --agent examples/toy_world_model_agent.py"""
+    out = tmp_path / "toy.json"
+    agent = str(EXAMPLES / "toy_world_model_agent.py")
+    start = time.perf_counter()
+    assert main(["run", "humanoid-adaptation", "--agent", agent, "--out", str(out)]) == 0
+    assert time.perf_counter() - start < DEMO_BUDGET_S
+    sc = json.loads(out.read_text())
+    assert sc["schema_version"] == "1.1.0"
+    rules = {v["rule"] for r in sc["results"] for v in r["safety_violations"]}
+    assert "agent_error" not in rules
+    outs = [e for lv in sc["results"][0]["shift_levels"] for e in lv["episode_outcomes"]]
+    assert not any(e.get("agent_error") for e in outs)
+    assert all(e["confidence_step"] == 0 for e in outs)  # reported before acting
+    levels = sc["adaptation"]["overall"]["levels"]
+    assert [lv["level"] for lv in levels] == ["S0", "S1", "S2", "S3", "S4"]
+    assert all(lv["agent_errors"] == 0 for lv in levels)
+    assert all(lv["brier"]["available"] for lv in levels)
+    assert all(lv["prediction_error"]["available"] for lv in levels)

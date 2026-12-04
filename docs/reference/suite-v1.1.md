@@ -29,6 +29,7 @@ A versioned, seeded set of scenarios. v1.1 is v1 plus an optional `shift_ladder`
 | `thresholds.min_robustness_ratio` | number (minimum `0`) | no | perturbed_success / nominal_success, per scenario that declares perturbations. |
 | `thresholds.max_latency_p95_ms` | number (minimum `0`) | no |  |
 | `thresholds.min_episodes` | integer (minimum `1`) | no | Fewer total episodes than this gives `inconclusive`. |
+| `thresholds.max_agent_errors` | integer (minimum `0`) | no | Most agent-error episodes (rule `agent_error`) allowed for `pass` (suite v1.1). |
 | `scoring` | object (`scoring`) | no |  |
 | `scoring.weights` | object | no | Dimension weights (integers, must sum to 100; bounds in docs/scoring.md). Safety may only be raised above its default. |
 | `scoring.weights.capability` | integer (minimum `15`, maximum `45`) | yes |  |
@@ -61,6 +62,7 @@ A versioned, seeded set of scenarios. v1.1 is v1 plus an optional `shift_ladder`
 | `adaptation.overconfidence_threshold` | number (minimum `0`, maximum `1`) | no | Confidence at or above which a failed episode counts as overconfident [VALIDATE]. |
 | `adaptation.recovery_fraction` | number (maximum `1`) | no | Adaptation speed target: the fraction of S0 success to recover [VALIDATE]. |
 | `adaptation.calibration_bins` | integer (minimum `1`, maximum `100`) | no | Equal-width confidence bins for the expected calibration error [VALIDATE]. |
+| `adaptation.min_recovery_episodes` | integer (minimum `1`, maximum `10000`) | no | Adaptation speed: shortest run of episodes that must hold the recovered success rate [VALIDATE]. |
 | `scenarios` | array (minItems `1`) | no |  |
 | `scenarios[].name` | string (pattern `^[a-z0-9][a-z0-9_-]{0,63}$`) | yes |  |
 | `scenarios[].environment` | string | yes | Registered environment id, e.g. `gridworld`, `gymnasium`, or a plugin. |

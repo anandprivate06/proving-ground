@@ -90,21 +90,21 @@ class LocomotionEnv(Environment):
         )
         self._u: Any = self.env.unwrapped
         self.distance = float(p.get("distance", 3.0))
-        self.obs_noise_std = float(p.get("obs_noise_std", 0.05))
+        self.obs_noise_std = _bounded(p, "obs_noise_std", 0.05, 0.0, MAX_NOISE_STD, low_open=False)
         self.action_noise_std = float(p.get("action_noise_std", 0.1))
         self.delay = int(p.get("action_delay_steps", 2))
         self.push_interval = int(p.get("push_interval", 50))
         self.push_force = float(p.get("push_force", 30.0))
         self.push_steps = int(p.get("push_steps", 2))
-        self.friction_scale = float(p.get("friction_scale", 0.3))
-        self.mass_scale = _positive(p, "mass_scale", 1.2)
-        self.damping_scale = _positive(p, "damping_scale", 2.0)
+        self.friction_scale = _bounded(p, "friction_scale", 0.3, 0.0, MAX_FRICTION_SCALE)
+        self.mass_scale = _bounded(p, "mass_scale", 1.2, 0.0, MAX_MASS_SCALE)
+        self.damping_scale = _bounded(p, "damping_scale", 2.0, 0.0, MAX_DAMPING_SCALE)
         self.obs_delay = _steps(p, "obs_delay_steps", 1)
         self.success_mode = str(p.get("success", "distance"))
         if self.success_mode not in SUCCESS_MODES:
             raise ValueError(f"mujoco-locomotion success must be one of {SUCCESS_MODES}")
         self.survive_steps = _steps(p, "survive_steps", 100)
-        gravity = _positive(p, "gravity_scale", 1.0)
+        gravity = _bounded(p, "gravity_scale", 1.0, 0.0, MAX_GRAVITY_SCALE)
         if gravity != 1.0:
             self._u.model.opt.gravity[:] = self._u.model.opt.gravity * gravity
         self.sev = {
@@ -164,6 +164,10 @@ class LocomotionEnv(Environment):
         return float(self._u.data.qpos[0])
 
     def _obs(self, obs: Any) -> Observation:
+        """Observation pipeline, in this fixed order: sensor noise (``obs_noise``), then any
+        sensor fault (none in this environment yet; component faults from the fault-injection
+        library slot in here), then latency (``obs_delay``), so a delayed reading is the noisy,
+        faulty reading of an earlier step."""
         if "obs_noise" in self._perturb:
             obs = obs + self._rng.normal(0.0, self.obs_noise_std, size=obs.shape)
         if "obs_delay" in self._perturb:
@@ -226,10 +230,31 @@ class LocomotionEnv(Environment):
         self.env.close()
 
 
-def _positive(params: Mapping[str, Any], key: str, default: float) -> float:
+# Upper bounds on scale params: sanity caps that keep the simulation physical and stable, not
+# validated values [VALIDATE].
+MAX_MASS_SCALE = 10.0
+MAX_DAMPING_SCALE = 100.0
+MAX_GRAVITY_SCALE = 5.0
+MAX_FRICTION_SCALE = 10.0
+MAX_NOISE_STD = 10.0
+
+
+def _bounded(
+    params: Mapping[str, Any],
+    key: str,
+    default: float,
+    low: float,
+    high: float,
+    *,
+    low_open: bool = True,
+) -> float:
     value = params.get(key, default)
-    if isinstance(value, bool) or not isinstance(value, int | float) or not 0 < value < math.inf:
-        raise ValueError(f"mujoco-locomotion {key} must be a positive number")
+    ok = isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+    if ok:
+        ok = (low < value if low_open else low <= value) and value <= high
+    if not ok:
+        bracket = "(" if low_open else "["
+        raise ValueError(f"mujoco-locomotion {key} must be a number in {bracket}{low:g}, {high:g}]")
     return float(value)
 
 

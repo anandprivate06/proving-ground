@@ -44,6 +44,15 @@ def summarize(
         failed = True
     if "max_high_violations" in t and high > t["max_high_violations"]:
         failed = True
+    if "max_agent_errors" in t:  # suite v1.1: agent errors block a pass
+        errors = sum(
+            int(v["count"])
+            for r in results
+            for v in r.get("safety_violations", ())
+            if v["rule"] == "agent_error"
+        )
+        if errors > t["max_agent_errors"]:
+            failed = True
     if "min_robustness_ratio" in t:
         for r in results:
             rob = r.get("robustness")

@@ -223,6 +223,7 @@ def test_suite_v1_1_is_v1_plus_the_ladder() -> None:
             ("$defs", "shift_perturbation"),
             ("properties", "adaptation"),
             ("$defs", "adaptation_config"),
+            ("properties", "thresholds", "properties", "max_agent_errors"),
             ("$defs", "sample_value"),
             ("$defs", "sample_spec"),
         ],
@@ -274,6 +275,8 @@ def test_runner_records_per_level_results() -> None:
     validate(sc)
     check_scoring(sc)
     assert sc["schema_version"] == "1.1.0" and schema_label(sc) == "v1"
+    pinned = sc["manifest"]["shift_ladder"].pop("adaptation_config_sha256")
+    assert len(pinned) == 64
     assert sc["manifest"]["shift_ladder"] == {
         "levels": ALL,
         "hardware_opt_in": False,

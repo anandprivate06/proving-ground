@@ -224,8 +224,14 @@ ADAPT_CSS = (
 )
 
 
-def _level_x(i: int, n: int, left: float = 50.0, width: float = 360.0) -> float:
-    return left + (width * i / (n - 1) if n > 1 else width / 2)
+def _level_xs(names: Sequence[str], left: float = 50.0, width: float = 360.0) -> list[float]:
+    """x positions spaced by level number (S0..S5), the same spacing the retention AUC uses, so
+    a missing level leaves a gap instead of squeezing the curve."""
+    ranks = [int(n[1:]) if n[1:].isdigit() else i for i, n in enumerate(names)]
+    lo, hi = min(ranks, default=0), max(ranks, default=0)
+    if hi == lo:
+        return [left + width / 2 for _ in ranks]
+    return [left + width * (r - lo) / (hi - lo) for r in ranks]
 
 
 def retention_svg(levels: Sequence[Mapping[str, Any]], ident: str = "ret") -> str:
@@ -247,7 +253,8 @@ def retention_svg(levels: Sequence[Mapping[str, Any]], ident: str = "ret") -> st
         for g in (0.0, 0.5, 1.0)
         if g <= top
     )
-    pts = [(_level_x(i, len(names)), y(float(v))) for i, v in enumerate(values) if v is not None]
+    xs = _level_xs(names)
+    pts = [(xs[i], y(float(v))) for i, v in enumerate(values) if v is not None]
     line = (
         '<polyline class="line" points="' + " ".join(f"{a:.1f},{b:.1f}" for a, b in pts) + '"/>'
         if len(pts) > 1
@@ -255,7 +262,7 @@ def retention_svg(levels: Sequence[Mapping[str, Any]], ident: str = "ret") -> st
     )
     dots = "".join(f'<circle class="dot" cx="{a:.1f}" cy="{b:.1f}" r="4"/>' for a, b in pts)
     ticks = "".join(
-        f'<text x="{_level_x(i, len(names)):.1f}" y="218" text-anchor="middle">{escape(n)}</text>'
+        f'<text x="{xs[i]:.1f}" y="218" text-anchor="middle">{escape(n)}</text>'
         for i, n in enumerate(names)
     )
     desc = "; ".join(
@@ -279,9 +286,10 @@ def drift_svg(levels: Sequence[Mapping[str, Any]], ident: str = "drift") -> str:
     values = [lv["calibration_drift"]["value"] for lv in levels]
     span = max([0.1, *(abs(float(v)) for v in values if v is not None)]) * 1.1
     mid, half = 115.0, 90.0
+    xs = _level_xs(names)
     bars = ""
     for i, v in enumerate(values):
-        x = _level_x(i, len(names)) - 14
+        x = xs[i] - 14
         if v is None:
             bars += f'<text x="{x + 14:.1f}" y="{mid - 6:.1f}" text-anchor="middle">n/a</text>'
             continue
@@ -291,7 +299,7 @@ def drift_svg(levels: Sequence[Mapping[str, Any]], ident: str = "drift") -> str:
             f'<rect class="{cls}" x="{x:.1f}" y="{top_y:.1f}" width="28" height="{max(h, 1):.1f}"/>'
         )
     ticks = "".join(
-        f'<text x="{_level_x(i, len(names)):.1f}" y="222" text-anchor="middle">{escape(n)}</text>'
+        f'<text x="{xs[i]:.1f}" y="222" text-anchor="middle">{escape(n)}</text>'
         for i, n in enumerate(names)
     )
     desc = "; ".join(
@@ -331,7 +339,9 @@ def _adaptation_section(sc: Mapping[str, Any]) -> str:
         f"<td>{_pct(lv['success_rate'])}</td><td>{_metric(lv['retention'])}</td>"
         f"<td>{_metric(lv['ece'])}</td><td>{_metric(lv['calibration_drift'])}</td>"
         f"<td>{_metric(lv['overconfidence_rate'], pct=True)}</td>"
-        f"<td>{_metric(lv['fail_safe'], pct=True)}</td><td>{_metric(lv['prediction_error'])}</td>"
+        f"<td>{_metric(lv['escalation_on_failure'], pct=True)} / "
+        f"{_metric(lv['escalation_on_success'], pct=True)}</td>"
+        f"<td>{_metric(lv['prediction_error'])}</td>"
         f"<td>{_metric(lv['adaptation_speed'])}</td><td>{_e(lv['floor']['status'])}</td></tr>"
         for lv in levels
     )
@@ -345,7 +355,7 @@ def _adaptation_section(sc: Mapping[str, Any]) -> str:
             "ECE",
             "Calibration drift",
             "Overconfident failures",
-            "Fail-safe (escalated failures)",
+            "Escalation reported on failure / on success (false alarms)",
             "Prediction error",
             "Adaptation speed",
             "Hard floor",
@@ -441,6 +451,12 @@ def render_html(sc: Mapping[str, Any], *, keyset: Keyset | None = None) -> str:
         if "signature" in sc
         else "unsigned (local run)"
     )
+    sig = sc.get("signature")
+    if isinstance(sig, Mapping) and (sc.get("scoring") or {}).get("assessment") == "self-assessed":
+        signed = (
+            f"self-signed with key <code>{_e(sig.get('key_id'))}</code> (self-asserted: not a "
+            "VEXLARI key; verify with <code>pg verify --public-key</code>)"
+        )
     title = f"Scorecard: {suite['name']} {suite['version']}"
     raw = escape(json.dumps(sc, indent=2, sort_keys=True))
     return f"""<!doctype html>

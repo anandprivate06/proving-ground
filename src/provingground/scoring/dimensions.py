@@ -216,9 +216,15 @@ def calibration(results: Sequence[Result]) -> Evidence:
 
 
 # -- Auditability --------------------------------------------------------------------------
-def signed_manifest(signature_expected: bool) -> Evidence:
+def signed_manifest(signature_expected: bool, signer_kind: str | None = None) -> Evidence:
+    """``signer_kind`` (Scorecard v1.1 only): ``self`` for a self-assessed signature, ``vexlari``
+    for a VEXLARI-verified one. Recorded as evidence; the credit is the same for both, and
+    whether self-signatures should earn it is an open founder decision [TBD]."""
     f = "1 if the Scorecard is issued with a signature over its JCS form, else 0"
-    return _ok(f, 1.0 if signature_expected else 0.0, signature_expected=signature_expected)
+    value = 1.0 if signature_expected else 0.0
+    if signer_kind is None:
+        return _ok(f, value, signature_expected=signature_expected)
+    return _ok(f, value, signature_expected=signature_expected, signer_kind=signer_kind)
 
 
 REPRO_FIELDS = (
