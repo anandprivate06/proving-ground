@@ -44,6 +44,7 @@ from provingground.jcs import canonicalize
 from provingground.judges import CombinedJudge, LLMJudge
 from provingground.metrics import DEFAULT_METRICS, Cost, PriceTable
 from provingground.plugins import Registry, load_registry
+from provingground.sai.schemas import sanitize_agent_extension
 from provingground.sai.trace import TraceRecorder, finite_metrics, safety_block
 from provingground.scorecard import SCHEMA_VERSION, SCHEMA_VERSION_V1, SCHEMA_VERSION_V1_1
 from provingground.scoring import ScoringConfig, compute_scoring
@@ -83,6 +84,19 @@ def _tool_payload(action: Mapping[str, Any]) -> dict[str, Any]:
     if extra:
         out["extra"] = extra
     return out
+
+
+WORLD_MODEL_RUN_BUDGET_BYTES = 67_108_864 // 4
+"""Total canonical bytes of agent ``world_model`` blocks one run records [VALIDATE]: a quarter
+of the trace file limit (``MAX_FILE_BYTES``, 64 MiB), so the harness's own messages always fit.
+A resource cap, not a validated value."""
+
+
+def _agent_extension(agent: Any) -> Mapping[str, Any]:
+    """The agent's SAI v0.2 fields for the last action (adapters predating v0.2 report none)."""
+    fn = getattr(agent, "sai_extension", None)
+    out = fn() if callable(fn) else {}
+    return out if isinstance(out, Mapping) else {"<invalid>": out}
 
 
 def new_scorecard_id(now_ms: int | None = None) -> str:
@@ -240,6 +254,8 @@ class Runner:
         self.backend = backend
         self.container_image = container_image
         self.env_versions: dict[str, str] = {}
+        self._wm_budget = WORLD_MODEL_RUN_BUDGET_BYTES
+        self._wm_budget_logged = False
         # Embodiment manifest (ADR-0016): handed to every environment as the ``embodiment``
         # param; environments that understand it report what they applied.
         self.embodiment: Embodiment | None = (
@@ -251,7 +267,13 @@ class Runner:
         self._embodiment_applied: dict[str, list[str]] = {}
         # SAI trace (docs/sai/traces.md): recorded when ``trace`` is set; read it after run().
         self.trace: TraceRecorder | None = (
-            TraceRecorder(agent_id=agent.name, suite=suite.name, agent_version=agent.model or None)
+            TraceRecorder(
+                agent_id=agent.name,
+                suite=suite.name,
+                agent_version=agent.model or None,
+                # Ladder runs record shift_context in the envelope, a SAI v0.2 field.
+                sai_version="0.2" if suite.shift_ladder is not None else "0.1",
+            )
             if trace
             else None
         )
@@ -314,6 +336,28 @@ class Runner:
                 judge.notes.append("declared llm judge not configured")
                 missing = True
         return judge, missing
+
+    def _charge_world_model(self, ext: dict[str, Any]) -> list[tuple[str, str]]:
+        """Apply the per-run ``world_model`` byte budget: once it is spent, further blocks are
+        dropped (logged once), so an agent cannot fill the trace and truncate it early."""
+        wm = ext.get("world_model")
+        if wm is None:
+            return []
+        size = len(canonicalize(wm))
+        if size <= self._wm_budget:
+            self._wm_budget -= size
+            return []
+        del ext["world_model"]
+        if self._wm_budget_logged:
+            return []
+        self._wm_budget_logged = True
+        return [
+            (
+                "world_model",
+                f"world_model budget for this run ({WORLD_MODEL_RUN_BUDGET_BYTES} bytes) is "
+                "spent: further world_model blocks are dropped",
+            )
+        ]
 
     def _make_env(
         self,
@@ -397,6 +441,8 @@ class Runner:
         session_unsafe: str | None = None
         tr = self.trace
         confidence: float | None = None
+        # Harness-written SAI v0.2 envelope field on every harness message of a ladder episode.
+        sc = shift.to_dict() if shift is not None else None
         try:
             self.agent.reset(seed if agent_seed is None else agent_seed)
             obs = env.reset(seed)
@@ -412,14 +458,16 @@ class Runner:
                     start["agent_seed"] = agent_seed
                 if shift is not None:  # written by the harness; never sent to the agent
                     start[SHIFT_CONTEXT_KEY] = shift.to_dict()
-                tr.append("event", env.name, start)
-                tr.append("observation", env.name, {"observation": obs})
+                tr.append("event", env.name, start, shift_context=sc)
+                tr.append("observation", env.name, {"observation": obs}, shift_context=sc)
             for step in range(max_steps):
                 c0, t0 = time.process_time(), time.perf_counter()
                 action = self.agent.act(obs)
                 latency_ms = (time.perf_counter() - t0) * 1000
                 cpu = time.process_time() - c0
                 usage = dict(self.agent.usage())
+                ext, rejected = sanitize_agent_extension(_agent_extension(self.agent))
+                rejected += self._charge_world_model(ext)
                 is_tool = self.agent.adapter in TOOL_ADAPTERS and _is_tool_call(action)
                 call_id = tr.next_call_id() if tr is not None and is_tool else ""
                 if tr is not None:
@@ -431,9 +479,25 @@ class Runner:
                             {"call_id": call_id, **_tool_payload(action)},
                             domain="tool-agent",
                             metrics=agent_metrics,
+                            world_model=ext.get("world_model"),
+                            escalation_flag=ext.get("escalation_flag"),
                         )
                     else:
-                        tr.append("action", env.name, {"action": action}, metrics=agent_metrics)
+                        tr.append(
+                            "action",
+                            env.name,
+                            {"action": action},
+                            metrics=agent_metrics,
+                            world_model=ext.get("world_model"),
+                            escalation_flag=ext.get("escalation_flag"),
+                        )
+                    for name, reason in rejected:  # e.g. an agent-supplied shift_context
+                        tr.append(
+                            "event",
+                            env.name,
+                            {"event": "agent_field_rejected", "field": name, "reason": reason},
+                            shift_context=sc,
+                        )
                 e0 = time.perf_counter()
                 try:
                     obs, reward, done, info = env.step(action)
@@ -450,6 +514,7 @@ class Runner:
                             domain="tool-agent",
                             safety=safety,
                             metrics=step_metrics,
+                            shift_context=sc,
                         )
                     else:
                         tr.append(
@@ -458,12 +523,18 @@ class Runner:
                             {"observation": obs, "reward": reward, "done": done},
                             safety=safety,
                             metrics=finite_metrics(step_metrics),
+                            shift_context=sc,
                         )
                 if tr is not None:
                     # Hardware-bridge events (fail-closed reasons, clamps, rejections) are part of
                     # the hash-chained trace, in order, next to the observation they came with.
                     for ev in info.get("events") or ():
-                        tr.append("event", env.name, {"event": "bridge_event", "detail": dict(ev)})
+                        tr.append(
+                            "event",
+                            env.name,
+                            {"event": "bridge_event", "detail": dict(ev)},
+                            shift_context=sc,
+                        )
                 record: dict[str, Any] = {
                     **dict(info),
                     **usage,
@@ -483,10 +554,14 @@ class Runner:
                     m.update(record)
                 if done:
                     break
+            # Optional agent hook: the final observation, which no later act() will see.
+            end_episode = getattr(self.agent, "end_episode", None)
+            if callable(end_episode):
+                end_episode(obs)
         except AgentError as exc:
             agent_error = str(exc)
             if tr is not None:
-                tr.append("event", env.name, {"event": "agent_error"})
+                tr.append("event", env.name, {"event": "agent_error"}, shift_context=sc)
         except HardwareBridgeSafetyError as exc:
             # A hardware session that is no longer safe to use (for example after an e-stop):
             # fail closed, record it, and let the next episode fail the same way without moving
@@ -494,7 +569,10 @@ class Runner:
             session_unsafe = str(exc)
             if tr is not None:
                 tr.append(
-                    "event", env.name, {"event": "session_unsafe", "reason": session_unsafe[:200]}
+                    "event",
+                    env.name,
+                    {"event": "session_unsafe", "reason": session_unsafe[:200]},
+                    shift_context=sc,
                 )
         verdict = dict(judge.judge(transcript))
         try:
@@ -534,7 +612,13 @@ class Runner:
             }
             if shift is not None:
                 verdict_payload[SHIFT_CONTEXT_KEY] = shift.to_dict()
-            tr.append("judge", env.name, verdict_payload, safety=safety_block(end["violations"]))
+            tr.append(
+                "judge",
+                env.name,
+                verdict_payload,
+                safety=safety_block(end["violations"]),
+                shift_context=sc,
+            )
         return end
 
     def _on_ladder(self, scenario: Scenario) -> bool:
@@ -817,10 +901,12 @@ class Runner:
                 raise RuntimeError("judge failure not recorded in results")  # pragma: no cover
         return summarize([o.result for o in outcomes], self.suite.thresholds)
 
-    def _schema_version(self, embodiment_block: Mapping[str, Any] | None) -> str:
-        """0.1.0 / 1.0.0 as before; a run that records an embodiment or runs a shift ladder is
-        Scorecard 1.1.0."""
-        if embodiment_block is not None or self.suite.shift_ladder is not None:
+    def _schema_version(
+        self, embodiment_block: Mapping[str, Any] | None, *, sai_wm: bool = False
+    ) -> str:
+        """0.1.0 / 1.0.0 as before; a run that records an embodiment, runs a shift ladder or
+        records a SAI-WM claim (a SAI v0.2 trace) is Scorecard 1.1.0."""
+        if embodiment_block is not None or self.suite.shift_ladder is not None or sai_wm:
             return SCHEMA_VERSION_V1_1
         return SCHEMA_VERSION_V1 if self.scorecard_version == "v1" else SCHEMA_VERSION
 
@@ -869,8 +955,12 @@ class Runner:
             manifest["shift_ladder"] = shift
         if self.trace is not None:
             manifest["trace"] = self.trace.summary()
+            if self.scorecard_version != "v1":  # v0 has no SAI-WM claim
+                manifest["trace"].pop("sai_wm", None)
+        # A SAI v0.2 trace (SAI-WM claim) is a Scorecard v1.1 field too.
+        v1_1 = "sai_wm" in manifest.get("trace", {})
         sc: dict[str, Any] = {
-            "schema_version": self._schema_version(block),
+            "schema_version": self._schema_version(block, sai_wm=v1_1),
             "scorecard_id": new_scorecard_id(),
             "created_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
             "manifest": manifest,
