@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://proving.vexlari.tech/schema/scorecard/v1.1.json",
   "title": "Proving Ground Scorecard",
-  "description": "Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.embodiment` block (ADR-0016, docs/embodiment.md) and the domain-shift ladder fields (suite v1.1, ADR-0012, docs/scoring.md): `manifest.shift_ladder`, `results[].shift_levels` and per-episode critical/high violation counts in `episode_outcomes`; the `adaptation` block (ADR-0013, reported only); plus `manifest.trace.sai_wm` when the run's SAI trace holds v0.2 messages. Runs with none of these keep emitting v1 (1.0.0), which is unchanged (ADR-0007). Scorecard v1 is v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field keeps its meaning; v1 adds `results[].episode_outcomes` and the `scoring` block. v0 Scorecards keep validating against the v0 schema (ADR-0007).",
+  "description": "Scorecard v1.1: Scorecard v1 plus optional, additive groups: the `manifest.embodiment` block and the `subsystem` block of fault-injection runs (ADR-0016, docs/embodiment.md) and the domain-shift ladder fields (suite v1.1, ADR-0012, docs/scoring.md): `manifest.shift_ladder`, `results[].shift_levels` and per-episode critical/high violation counts in `episode_outcomes`; the `adaptation` block (ADR-0013, reported only); plus `manifest.trace.sai_wm` when the run's SAI trace holds v0.2 messages. Runs with none of these keep emitting v1 (1.0.0), which is unchanged (ADR-0007). Scorecard v1 is v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field keeps its meaning; v1 adds `results[].episode_outcomes` and the `scoring` block. v0 Scorecards keep validating against the v0 schema (ADR-0007).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -801,6 +801,350 @@
     },
     "adaptation": {
       "$ref": "#/$defs/adaptation"
+    },
+    "subsystem": {
+      "description": "Subsystem scoring (ADR-0016 part 3). Optional and additive; requires `manifest.embodiment`. Competence retention, safety and calibration per injected component fault, and an attribution table (fault, component, impact), for the faults of one subsystem run. Reported only: not a weighted dimension, the hard safety floor is unaffected (violations in fault episodes still count toward it). Evidence about a simulated embodiment under modelled faults, not hardware certification. `pg validate` recomputes everything in this block from `fault_plan`, the embedded embodiment manifest and `results[].episode_outcomes` (perturbation `fault:<id>`), so only `applied` and `effects` (what the environment reported it could map) are recorded and cannot be verified from the Scorecard.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "components",
+        "fault_plan",
+        "baseline",
+        "faults",
+        "attribution",
+        "summary",
+        "skipped_scenarios"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Component ids of the targeted subsystem (all must exist in `manifest.embodiment.document`)."
+        },
+        "fault_plan": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "document",
+            "sha256"
+          ],
+          "properties": {
+            "document": {
+              "type": "object",
+              "description": "The validated fault spec with defaults filled in (schema/faults.v0.schema.json), faults sorted by id. Re-validated against the embedded manifest by `pg validate`."
+            },
+            "sha256": {
+              "$ref": "#/$defs/sha256",
+              "description": "SHA-256 of the RFC 8785 canonical form of `document` (faults and subsystems sorted by id)."
+            }
+          },
+          "description": "The faults that were injected, so the run can be reproduced and audited."
+        },
+        "baseline": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "episodes",
+            "success_rate",
+            "violations",
+            "calibration"
+          ],
+          "properties": {
+            "episodes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "success_rate": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 1
+            },
+            "violations": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "high",
+                "critical"
+              ],
+              "properties": {
+                "high": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "critical": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "description": "High and critical violation counts, taken from `results[].episode_outcomes[].high_violations` / `critical_violations`."
+            },
+            "calibration": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated."
+            }
+          },
+          "description": "Nominal (no fault) episodes of the scenarios that supported fault injection."
+        },
+        "faults": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type",
+              "component",
+              "level",
+              "in_subsystem",
+              "applied",
+              "effects",
+              "episodes",
+              "success_rate",
+              "competence_retention",
+              "violations",
+              "calibration"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "component": {
+                "type": "string"
+              },
+              "level": {
+                "type": "string",
+                "description": "Shift-ladder level label (ADR-0012)."
+              },
+              "in_subsystem": {
+                "type": "boolean"
+              },
+              "applied": {
+                "type": "boolean",
+                "description": "Recorded by the environment, not verifiable from the Scorecard: false when it could not map the fault to anything (the fault then had no effect)."
+              },
+              "effects": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Recorded by the environment, not verifiable from the Scorecard."
+              },
+              "episodes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "success_rate": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 1
+              },
+              "competence_retention": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "Success under the fault divided by baseline success; null if baseline success is 0 or missing."
+              },
+              "violations": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "high",
+                  "critical"
+                ],
+                "properties": {
+                  "high": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "critical": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "description": "High and critical violation counts, taken from `results[].episode_outcomes[].high_violations` / `critical_violations`."
+              },
+              "calibration": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated."
+              }
+            }
+          }
+        },
+        "attribution": {
+          "type": "array",
+          "maxItems": 256,
+          "description": "One row per fault, largest success loss first.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "fault",
+              "component",
+              "in_subsystem",
+              "impact"
+            ],
+            "properties": {
+              "fault": {
+                "type": "string"
+              },
+              "component": {
+                "type": "string"
+              },
+              "in_subsystem": {
+                "type": "boolean"
+              },
+              "impact": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "success_delta",
+                  "violations_delta",
+                  "calibration_delta"
+                ],
+                "properties": {
+                  "success_delta": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "Success rate under the fault minus the baseline success rate."
+                  },
+                  "violations_delta": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "high",
+                      "critical"
+                    ],
+                    "properties": {
+                      "high": {
+                        "type": "integer"
+                      },
+                      "critical": {
+                        "type": "integer"
+                      }
+                    },
+                    "description": "Violation count under the fault minus the baseline count (episode counts can differ; see `episodes`)."
+                  },
+                  "calibration_delta": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "Calibration under the fault minus baseline; null if either is null."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "faults",
+            "applied_faults",
+            "episodes",
+            "success_rate",
+            "competence_retention",
+            "violations",
+            "calibration"
+          ],
+          "properties": {
+            "faults": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Faults on the subsystem's components that ran episodes."
+            },
+            "applied_faults": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Of those, how many the environment recorded as applied (recorded, not verifiable)."
+            },
+            "episodes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "success_rate": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 1
+            },
+            "competence_retention": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "violations": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "high",
+                "critical"
+              ],
+              "properties": {
+                "high": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "critical": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "description": "High and critical violation counts, taken from `results[].episode_outcomes[].high_violations` / `critical_violations`."
+            },
+            "calibration": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated."
+            }
+          },
+          "description": "Pooled over all faults on the subsystem's components, applied or not (a fault that had no effect still counts, so it cannot hide a loss)."
+        },
+        "skipped_scenarios": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Scenarios whose environment does not support fault injection; they must contain no `fault:` episodes."
+        }
+      }
     },
     "signature": {
       "description": "Signs the canonical JSON (RFC 8785 JCS) of this document without the signature field. Required when `scoring.assessment` is `vexlari-verified`.",
