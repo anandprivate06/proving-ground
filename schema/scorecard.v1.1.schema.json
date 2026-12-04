@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://proving.vexlari.tech/schema/scorecard/v1.1.json",
   "title": "Proving Ground Scorecard",
-  "description": "Scorecard v1.1: Scorecard v1 plus the domain-shift ladder (suite v1.1): `manifest.shift_ladder`, `results[].shift_levels` and per-episode critical/high violation counts in `episode_outcomes`. Additive: every v1 field keeps its meaning; runs without a ladder keep producing Scorecard v1 (1.0.0), which keeps validating against the v1 schema.",
+  "description": "Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.embodiment` block (ADR-0016, docs/embodiment.md) and the domain-shift ladder fields (suite v1.1, ADR-0012, docs/scoring.md): `manifest.shift_ladder`, `results[].shift_levels` and per-episode critical/high violation counts in `episode_outcomes`. Runs with neither an embodiment nor a ladder keep emitting v1 (1.0.0), which is unchanged (ADR-0007). Scorecard v1 is v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field keeps its meaning; v1 adds `results[].episode_outcomes` and the `scoring` block. v0 Scorecards keep validating against the v0 schema (ADR-0007).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -112,6 +112,56 @@
         },
         "platform": {
           "type": "string"
+        },
+        "embodiment": {
+          "description": "The embodiment manifest (ADR-0016, docs/embodiment.md) the run was configured with. Optional. Covered by the signature with the rest of the manifest. `sha256` is the SHA-256 of the RFC 8785 canonical form of `document` (components and connections sorted), so a verifier can recompute it. A declaration, not hardware certification.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "version",
+            "sha256",
+            "document"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            },
+            "sha256": {
+              "$ref": "#/$defs/sha256",
+              "description": "Hash of the canonical manifest document."
+            },
+            "document": {
+              "type": "object",
+              "description": "The manifest, valid against schema/embodiment.v0.schema.json."
+            },
+            "applied_to": {
+              "type": "array",
+              "description": "Environments that consumed the manifest and what they applied. An empty `effects` list means the environment accepts a manifest but nothing in it mapped to the simulation.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "environment",
+                  "effects"
+                ],
+                "properties": {
+                  "environment": {
+                    "type": "string"
+                  },
+                  "effects": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
         },
         "shift_ladder": {
           "description": "The domain-shift ladder of the run (suite v1.1 `shift_ladder`). Optional, additive; present only when the suite has a ladder.",
@@ -460,6 +510,12 @@
                 "success"
               ],
               "properties": {
+                "episode": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000,
+                  "description": "Episode index within its nominal or perturbation group (ladder scenarios only)."
+                },
                 "perturbation": {
                   "type": [
                     "string",
@@ -494,7 +550,7 @@
             }
           },
           "shift_levels": {
-            "description": "Per-level results of the domain-shift ladder (suite v1.1), in ladder order. S0 is the nominal run of this scenario (its outcomes equal the nominal `episode_outcomes`); every level runs the nominal environment seeds. Episodes of all levels run in a nonce-permuted order with blinded agent seeds; `episode_outcomes` are in run order. Evidence only: not used by Scoring v1, the verdict or tiers [TBD]. Recomputed from `episode_outcomes` by `pg validate`.",
+            "description": "Per-level results of the domain-shift ladder (suite v1.1), in ladder order. The ladder runs after the scenario's own nominal and perturbed episodes (which alone feed Scoring v1) as additional episodes: every level, S0 included, runs the nominal environment seeds, in a nonce-permuted order with blinded agent seeds. `episode_outcomes` are stored by episode index. Evidence only: not used by Scoring v1, the verdict or tiers [TBD]. Recomputed from `episode_outcomes` by `pg validate`.",
             "type": "array",
             "minItems": 2,
             "maxItems": 6,

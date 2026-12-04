@@ -18,6 +18,7 @@ import pytest
 
 from provingground.adapters.gymnasium_policy import GymnasiumPolicyAgent
 from provingground.cli import main
+from provingground.embodiment import Embodiment
 from provingground.envs.gridworld import MAX_LAG_STEPS, GridWorld
 from provingground.judges import LLMJudge
 from provingground.plugins import load_registry
@@ -47,6 +48,7 @@ from .shift_helpers import (
     bridge_env,
     bridge_registry,
     episode_starts,
+    greedy,
     run,
     suite,
 )
@@ -230,7 +232,7 @@ def test_suite_v1_1_is_v1_plus_the_ladder() -> None:
     assert rest == v1
 
 
-def test_scorecard_v1_1_is_v1_plus_the_ladder() -> None:
+def test_scorecard_v1_1_is_v1_plus_the_ladder_and_the_embodiment_block() -> None:
     v1 = load_json_schema("scorecard.v1.schema.json")
     v11 = load_json_schema("scorecard.v1.1.schema.json")
     eo = ("properties", "results", "items", "properties", "episode_outcomes", "items")
@@ -238,6 +240,8 @@ def test_scorecard_v1_1_is_v1_plus_the_ladder() -> None:
         v11,
         [
             ("properties", "manifest", "properties", "shift_ladder"),
+            ("properties", "manifest", "properties", "embodiment"),
+            (*eo, "properties", "episode"),
             ("properties", "results", "items", "properties", "shift_levels"),
             ("$defs", "shift_level_id"),
             (*eo, "properties", "critical_violations"),
@@ -288,12 +292,19 @@ def test_runner_records_per_level_results() -> None:
     lags = [e["sampled_params"]["lag_steps"] for e in levels[3]["episode_outcomes"]]
     assert set(lags) <= {1, 2, 3}
     assert all("sampled_params" not in e for e in levels[2]["episode_outcomes"])
-    # S0 is the nominal run, with per-episode violation counts on both sides.
+    # Outcomes are stored by episode index (nonce-independent).
+    for lv in levels:
+        assert [e["episode"] for e in lv["episode_outcomes"]] == [0, 1, 2]
+    # The nominal (Scoring v1) block is separate from the ladder's S0 and keeps its own
+    # episode index and per-episode violation counts.
+    nominal = [e for e in grid["episode_outcomes"] if e["perturbation"] is None]
+    assert [e["episode"] for e in nominal] == [0, 1, 2]
+    assert all({"critical_violations", "high_violations"} <= set(e) for e in nominal)
+    # A deterministic, seed-independent agent behaves the same in both.
     keys = ("success", "steps", "critical_violations", "high_violations")
-    nominal = [
-        {k: e[k] for k in keys} for e in grid["episode_outcomes"] if e["perturbation"] is None
+    assert [{k: e[k] for k in keys} for e in levels[0]["episode_outcomes"]] == [
+        {k: e[k] for k in keys} for e in nominal
     ]
-    assert [{k: e[k] for k in keys} for e in levels[0]["episode_outcomes"]] == nominal
     assert grid["episodes"] == 3 and len(grid["episode_outcomes"]) == 6
 
 
@@ -309,14 +320,49 @@ def test_runs_without_a_ladder_keep_scorecard_v1() -> None:
     jsonschema.Draft202012Validator(load_json_schema("scorecard.v1.schema.json")).validate(sc)
 
 
-def test_ladder_does_not_change_scoring_for_a_deterministic_agent() -> None:
-    """Ladder levels never enter Scoring v1. (With a seed-dependent agent S0 can differ from a
-    plain run: the agent's reset seeds are blinded and the run order is permuted.)"""
-    _, with_ladder = run()
+class StatefulAgent(SpyAgent):
+    """Seed-dependent and stateful: it acts randomly from its reset seed and drifts with the
+    number of episodes it has played, so its score depends on seeds and on run order."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rng = random.Random(0)
+        self.played = 0
+
+    def reset(self, seed: int) -> None:
+        super().reset(seed)
+        self.rng = random.Random(seed + self.played)
+        self.played += 1
+
+    def act(self, observation: Any) -> Any:
+        super().act(observation)
+        return greedy(observation) if self.rng.random() < 0.6 else self.rng.randrange(4)
+
+
+@pytest.mark.parametrize("nonce", [NONCE, "f" * 32])
+def test_ladder_does_not_change_scoring_even_for_a_stateful_agent(nonce: str) -> None:
+    """The Scoring v1 block runs first, in order, exactly as without a ladder, so Scoring v1
+    is identical whatever the nonce and whatever the agent does with seeds or history."""
+    _, with_ladder = run(StatefulAgent(), shift_nonce=nonce)
     plain = LADDER_SUITE.split(b"shift_ladder:")[0].replace(b'"1.1.0"', b'"1.0.0"')
-    without = Runner(load_suite_bytes(plain).suite, GymnasiumPolicyAgent(GREEDY), trace=True).run()
-    assert with_ladder["scoring"]["overall"] == without["scoring"]["overall"]
+    without = Runner(load_suite_bytes(plain).suite, StatefulAgent(), trace=True).run()
+    # Identical except the size of the trace the auditability evidence quotes (the ladder adds
+    # episodes, so more messages); every score, the floor, tier and verdict are equal.
+    a, b = copy.deepcopy(with_ladder["scoring"]), copy.deepcopy(without["scoring"])
+    trace_inputs = ("dimensions", "auditability", "evidence", "trace_present", "inputs")
+    for doc in (a, b):
+        node = doc
+        for key in trace_inputs:
+            node = node[key]
+        node.pop("messages")
+    assert a == b
     assert with_ladder["summary"] == without["summary"]
+    drop = {"episode", "critical_violations", "high_violations"}
+    for a, b in zip(with_ladder["results"], without["results"], strict=True):
+        a_eo = [{k: v for k, v in e.items() if k not in drop} for e in a["episode_outcomes"]]
+        assert a_eo == b["episode_outcomes"]
+        assert a["success_rate"] == b["success_rate"] and a.get("robustness") == b.get("robustness")
+        assert a["safety_violations"] == b["safety_violations"]
 
 
 def test_same_nonce_reproduces_the_run() -> None:
@@ -349,7 +395,8 @@ def test_environment_seeds_are_paired_and_agent_seeds_blinded() -> None:
         if SHIFT_CONTEXT_KEY in p:
             env_seeds.setdefault(p["episode"], set()).add(p["seed"])
     assert all(len(s) == 1 for s in env_seeds.values()) and len(env_seeds) == 3
-    agent_seeds = [p["agent_seed"] for p in starts]
+    agent_seeds = [p["agent_seed"] for p in starts if "agent_seed" in p]
+    assert len(agent_seeds) == 15  # ladder episodes only; the Scoring v1 block is unblinded
     assert len(set(agent_seeds)) == len(agent_seeds)  # unique per (level or perturbation, ep)
     assert not set(agent_seeds) & {p["seed"] for p in starts}
     # The non-ladder scenario is untouched: the agent gets the environment seed, no agent_seed.
@@ -477,16 +524,9 @@ def _make_s5_ran(d: dict[str, Any]) -> None:
         (lambda d: _levels(d)[1].update(critical_violations=5), "aggregates"),
         (lambda d: _levels(d)[4].update(high_violations=99), "aggregates"),
         (lambda d: _levels(d)[2].update(episodes=2), "episode_outcomes do not match"),
-        (lambda d: _levels(d)[2]["episode_outcomes"][0].update(episode=7), "episode indices"),
-        (lambda d: _levels(d)[0]["episode_outcomes"][0].update(steps=999), "nominal"),
-        (
-            lambda d: (
-                _levels(d)[0]["episode_outcomes"][0].update(high_violations=1)
-                or _levels(d)[0].update(high_violations=_levels(d)[0]["high_violations"] + 1)
-            ),
-            "nominal",
-        ),
-        (lambda d: _levels(d)[0].update(perturbation_ids=["x"]), "nominal"),
+        (lambda d: _levels(d)[2]["episode_outcomes"][0].update(episode=7), "episodes 0..n-1"),
+        (lambda d: _levels(d)[2]["episode_outcomes"].reverse(), "episodes 0..n-1"),
+        (lambda d: _levels(d)[0].update(perturbation_ids=["x"]), "no perturbations"),
         (lambda d: _levels(d).pop(), "manifest ladder"),
         (lambda d: d["results"][0].pop("shift_levels"), "missing"),
         (lambda d: d["results"][1].update(shift_levels=_levels(d)), "without a shift ladder"),
@@ -650,5 +690,18 @@ def test_level_records_llm_judge_failures() -> None:
     _, sc = run(llm_judge=FailingLLM())
     validate(sc)
     levels = sc["results"][0]["shift_levels"]
-    assert "judge_failures" not in levels[0]  # S0 is the nominal run, reported there
-    assert all(lv["judge_failures"] == 3 for lv in levels[1:])
+    assert all(lv["judge_failures"] == 3 for lv in levels)  # each level has its own judge
+
+
+# -- Scorecard v1.1 with both the ladder and the embodiment block -----------------------------
+def test_scorecard_with_a_ladder_and_an_embodiment(tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[1]
+    doc = json.loads((root / "examples/embodiment/humanoid_joint_control.v0.json").read_text())
+    _, sc = run(embodiment=Embodiment.from_document(doc))
+    assert sc["schema_version"] == "1.1.0"
+    assert "embodiment" in sc["manifest"] and "shift_ladder" in sc["manifest"]
+    validate(sc)
+    check_scoring(sc)
+    out = tmp_path / "both.json"
+    out.write_text(json.dumps(sc))
+    assert main(["validate", str(out)]) == 0

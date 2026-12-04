@@ -47,7 +47,9 @@ and the conditions it is run in (physics parameters, sensing, embodiment, scene)
 
 **Embodiment manifest.** A declared description of a robot's components, limits and fault modes
 that the harness can use for fault injection and per-subsystem scoring
-([ADR-0016](adr/0016-embodiment-manifest-and-fault-injection.md)). Draft.
+([ADR-0016](adr/0016-embodiment-manifest-and-fault-injection.md)). Format, import and
+run-manifest hashing are implemented as v0 (see [Embodiment manifest](embodiment.md));
+fault injection and subsystem scoring are not yet.
 
 **Overconfidence under shift.** Confidence that stays high while competence falls as the shift
 level rises; a form of calibration drift.
