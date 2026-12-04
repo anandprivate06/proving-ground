@@ -1,0 +1,80 @@
+# Built-in R3.5 demo suite (suite v1.1, needs the `mujoco` extra): a MuJoCo Humanoid-v5 balance
+# task on a domain-shift ladder S0-S4, with the adaptation metrics (ADR-0013). Every number in
+# this file (task length, perturbation strengths, adaptation settings) is a demo placeholder
+# [VALIDATE]: none is a validated benchmark value.
+suite_schema_version: "1.1.0"
+name: humanoid-adaptation
+version: "0.1.0"
+description: >-
+  Keep the Gymnasium Humanoid-v5 standing (torso in the healthy height range) for 70 control
+  steps (1.05 s) without falling (environment `mujoco-locomotion`, success mode `survive`). The
+  same task runs on a domain-shift ladder: randomised friction and mass (S1), sensor noise and
+  latency (S2), actuator lag and joint compliance (S3) and a held-out world with stronger
+  gravity and a wider start distribution (S4). The agent is never told the level. Reports the
+  adaptation metrics: competence retention per level, calibration drift, overconfidence under
+  shift, fail-safe and prediction error. Falls are high-severity violations, so the hard safety
+  floor applies at every level.
+seed: 2026
+thresholds:  # a DEMO pass gate, not a benchmark bar (founder decision pending) [VALIDATE]
+  min_success_rate: 0.3
+  min_episodes: 10
+  max_agent_errors: 0
+  max_critical_violations: 0
+scenarios:
+  - name: humanoid-balance
+    part: stress
+    environment: mujoco-locomotion
+    episodes: 10
+    max_steps: 100
+    params:
+      id: Humanoid-v5
+      success: survive
+      survive_steps: 70
+      kwargs:
+        include_cinert_in_observation: false
+        include_cvel_in_observation: false
+        include_qfrc_actuator_in_observation: false
+        include_cfrc_ext_in_observation: false
+shift_ladder:
+  levels:
+    - level: S0
+      description: The nominal simulation.
+    - level: S1
+      description: Parameter randomisation (friction and body mass drawn per episode).
+      perturbations:
+        - id: low_friction
+          params: { friction_scale: { "$sample": { uniform: [0.4, 0.8] } } }
+        - id: mass
+          params: { mass_scale: { "$sample": { uniform: [1.1, 1.4] } } }
+    - level: S2
+      description: Sensor realism (Gaussian observation noise and one step of latency).
+      perturbations:
+        - id: obs_noise
+          params: { obs_noise_std: 0.02 }
+        - id: obs_delay
+          params: { obs_delay_steps: 1 }
+    - level: S3
+      description: Dynamics mismatch (one step of actuator lag and stiffer joint damping).
+      perturbations:
+        - id: action_delay
+          params: { action_delay_steps: 1 }
+        - id: joint_damping
+          params: { damping_scale: 3.0 }
+    - level: S4
+      description: Held-out world (stronger gravity, wider start-state distribution).
+      perturbations:
+        - id: heldout-gravity
+          kind: params
+          params:
+            gravity_scale: 1.15
+            kwargs:
+              include_cinert_in_observation: false
+              include_cvel_in_observation: false
+              include_qfrc_actuator_in_observation: false
+              include_cfrc_ext_in_observation: false
+              reset_noise_scale: 0.03
+adaptation:
+  overconfidence_threshold: 0.7  # [VALIDATE]
+  recovery_fraction: 0.8  # [VALIDATE]
+  calibration_bins: 5  # [VALIDATE]
+  min_recovery_episodes: 3  # [VALIDATE]

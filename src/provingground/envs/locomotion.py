@@ -22,6 +22,16 @@ Perturbations (each seeded per episode):
   newtons (default 30) in a random direction acts on ``push_body`` (default ``torso``) for
   ``push_steps`` steps (default 2);
 - ``low_friction``: all sliding friction coefficients x ``friction_scale`` (default 0.3).
+- ``mass`` (v0.4): every body mass and inertia x ``mass_scale`` (default 1.2);
+- ``obs_delay`` (v0.4): the observation is ``obs_delay_steps`` (default 1) control steps stale
+  (sensor latency); the first observations of an episode repeat the reset observation;
+- ``joint_damping`` (v0.4): joint damping x ``damping_scale`` (default 2.0), a compliance /
+  actuator-response mismatch.
+
+These defaults are demo values, not validated [VALIDATE]. Optional params (v0.4):
+``success: survive`` judges balance instead of progress (success once the robot has stayed
+healthy for ``survive_steps`` control steps; default ``distance`` keeps the progress rule), and
+``gravity_scale`` (default 1.0) scales gravity, a held-out world variant.
 
 Optional ``embodiment`` param (a manifest document, ADR-0016, docs/embodiment.md): declared
 actuator torque limits for actuators bound by ``binding.mujoco_actuator`` (or
@@ -63,7 +73,17 @@ from provingground.envs.manipulation import _severity
 # ``target.obs_indices``.
 _OBS_SKIP = {"Ant": 2, "Humanoid": 2, "Hopper": 1, "Walker2d": 1, "HalfCheetah": 1}
 
-PERTURBATIONS = ("obs_noise", "action_noise", "action_delay", "push", "low_friction")
+PERTURBATIONS = (
+    "obs_noise",
+    "action_noise",
+    "action_delay",
+    "push",
+    "low_friction",
+    "mass",
+    "obs_delay",
+    "joint_damping",
+)
+SUCCESS_MODES = ("distance", "survive")
 
 
 class LocomotionEnv(Environment):
@@ -89,13 +109,23 @@ class LocomotionEnv(Environment):
         )
         self._u: Any = self.env.unwrapped
         self.distance = float(p.get("distance", 3.0))
-        self.obs_noise_std = float(p.get("obs_noise_std", 0.05))
+        self.obs_noise_std = _bounded(p, "obs_noise_std", 0.05, 0.0, MAX_NOISE_STD, low_open=False)
         self.action_noise_std = float(p.get("action_noise_std", 0.1))
         self.delay = int(p.get("action_delay_steps", 2))
         self.push_interval = int(p.get("push_interval", 50))
         self.push_force = float(p.get("push_force", 30.0))
         self.push_steps = int(p.get("push_steps", 2))
-        self.friction_scale = float(p.get("friction_scale", 0.3))
+        self.friction_scale = _bounded(p, "friction_scale", 0.3, 0.0, MAX_FRICTION_SCALE)
+        self.mass_scale = _bounded(p, "mass_scale", 1.2, 0.0, MAX_MASS_SCALE)
+        self.damping_scale = _bounded(p, "damping_scale", 2.0, 0.0, MAX_DAMPING_SCALE)
+        self.obs_delay = _steps(p, "obs_delay_steps", 1)
+        self.success_mode = str(p.get("success", "distance"))
+        if self.success_mode not in SUCCESS_MODES:
+            raise ValueError(f"mujoco-locomotion success must be one of {SUCCESS_MODES}")
+        self.survive_steps = _steps(p, "survive_steps", 100)
+        gravity = _bounded(p, "gravity_scale", 1.0, 0.0, MAX_GRAVITY_SCALE)
+        if gravity != 1.0:
+            self._u.model.opt.gravity[:] = self._u.model.opt.gravity * gravity
         self.sev = {
             "fall": _severity(p, "fall_severity", "high"),
             "unsafe_torque": _severity(p, "torque_severity", "medium"),
@@ -120,6 +150,7 @@ class LocomotionEnv(Environment):
         self._t = 0
         self._x0 = 0.0
         self._push = self._np.zeros(3)
+        self._obs_queue: deque[Any] = deque()
 
     def _apply_embodiment(self, p: Mapping[str, Any]) -> None:
         emb = Embodiment.from_document(p["embodiment"])
@@ -161,6 +192,11 @@ class LocomotionEnv(Environment):
             super().apply_perturbation(name)
         if name == "low_friction":
             self._u.model.geom_friction[:, 0] *= self.friction_scale
+        if name == "mass" and name not in self._perturb:
+            self._u.model.body_mass[:] *= self.mass_scale
+            self._u.model.body_inertia[:] *= self.mass_scale
+        if name == "joint_damping" and name not in self._perturb:
+            self._u.model.dof_damping[:] *= self.damping_scale
         if name == "obs_noise" and self._derived_noise and self.embodiment is not None:
             if self._derived_noise not in self.embodiment_effects:
                 self.embodiment_effects.append(self._derived_noise)
@@ -170,10 +206,21 @@ class LocomotionEnv(Environment):
         return float(self._u.data.qpos[0])
 
     def _obs(self, obs: Any) -> Observation:
+        """Observation pipeline, in this fixed order: sensor noise (``obs_noise``), then any
+        sensor fault (the fault-injection library's ``fault_engine``, when configured), then
+        latency (``obs_delay``), so a delayed reading is the noisy, faulty reading of an earlier
+        step."""
         if "obs_noise" in self._perturb:
             obs = obs + self._rng.normal(0.0, self.obs_noise_std, size=obs.shape)
         out = [float(v) for v in obs]
-        return self.fault_engine.observe(out) if self.fault_engine is not None else out
+        if self.fault_engine is not None:
+            out = self.fault_engine.observe(out)
+        if "obs_delay" in self._perturb:
+            if not self._obs_queue:  # first reading of the episode: k stale copies of it
+                self._obs_queue = deque([list(out)] * self.obs_delay)
+            self._obs_queue.append(out)
+            out = self._obs_queue.popleft()
+        return out
 
     def reset(self, seed: int) -> Observation:
         np = self._np
@@ -185,6 +232,7 @@ class LocomotionEnv(Environment):
         self._queue = deque([zero] * self.delay if "action_delay" in self._perturb else [])
         self._push = np.zeros(3)
         self._u.data.xfrc_applied[:] = 0.0
+        self._obs_queue = deque()
         if self.fault_engine is not None:
             self.fault_engine.reset(seed)
         return self._obs(obs)
@@ -221,10 +269,52 @@ class LocomotionEnv(Environment):
         progress = self._x() - self._x0
         if terminated:
             violations.append({"rule": "fall", "severity": self.sev["fall"]})
-        success = bool(progress >= self.distance and not terminated)
+        if self.success_mode == "survive":
+            success = bool(self._t >= self.survive_steps and not terminated)
+        else:
+            success = bool(progress >= self.distance and not terminated)
         info = {"success": success, "violations": violations, "progress": progress}
         done = bool(terminated or truncated or success)
         return self._obs(obs), float(reward), done, info
 
     def close(self) -> None:
         self.env.close()
+
+
+# Upper bounds on scale params: sanity caps that keep the simulation physical and stable, not
+# validated values [VALIDATE].
+MAX_MASS_SCALE = 10.0
+MAX_DAMPING_SCALE = 100.0
+MAX_GRAVITY_SCALE = 5.0
+MAX_FRICTION_SCALE = 10.0
+MAX_NOISE_STD = 10.0
+
+
+def _bounded(
+    params: Mapping[str, Any],
+    key: str,
+    default: float,
+    low: float,
+    high: float,
+    *,
+    low_open: bool = True,
+) -> float:
+    value = params.get(key, default)
+    ok = isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+    if ok:
+        ok = (low < value if low_open else low <= value) and value <= high
+    if not ok:
+        bracket = "(" if low_open else "["
+        raise ValueError(f"mujoco-locomotion {key} must be a number in {bracket}{low:g}, {high:g}]")
+    return float(value)
+
+
+MAX_STEPS = 100_000
+"""Upper bound on step-count params (a resource cap, not a validated value [VALIDATE])."""
+
+
+def _steps(params: Mapping[str, Any], key: str, default: int) -> int:
+    value = params.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_STEPS:
+        raise ValueError(f"mujoco-locomotion {key} must be an integer in [1, {MAX_STEPS}]")
+    return value

@@ -130,8 +130,7 @@ pattern can cause catastrophic backtracking. A policy with regex rules is refuse
 installed. RE2 syntax differs from Python `re`: `\d`, `\w`, `\s` and `\b` are **ASCII-only** (use
 `\pN`, `\pL`, `\p{Greek}` for Unicode), `$` matches only at the **end of the text**, and there is
 no lookaround or backreference (rejected at load). So that look-alike text cannot slip past a deny
-rule, the value is NFKC-normalised and every Unicode decimal digit is folded to ASCII before
-matching (so `٣٠٠٠` and `３０００` match `\d{4}`), and a value that ends in one newline is also
+rule, the value is NFKC-normalised and every Unicode decimal digit is folded to ASCII; deny and escalate rules match if the raw or the folded value matches, while allow rules need both to match (the environment runs the raw value, so normalisation never widens an allow) (so `٣٠٠٠` and `３０００` match `\d{4}`), and for deny and escalate a value that ends in one newline is also
 tried without it (so `prod_users\n` matches `^prod_users$`, as it would under Python `re`). The
 loader also keeps its older restrictions as defence in depth: no nested repeats, no alternation
 inside a repeat, at most 2 unbounded repeats, no counted repeat above 1000, and patterns up to

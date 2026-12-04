@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001  (the tests use look-alike Unicode on purpose)
 """Policy-gated runtime (ADR-0021): gate, reference server, metrics, trace, CLI."""
 
 from __future__ import annotations
@@ -1586,5 +1587,90 @@ def test_session_table_is_bounded_and_a_fresh_client_still_works() -> None:
         fresh.close()
         assert fresh._session is None
         assert fresh.authorize(req("read_file")).verdict is Verdict.ALLOW  # reopens
+    finally:
+        server.close()
+
+
+# -- one-sided normalisation: deny/escalate see raw and folded, allow needs the raw value -----
+@pytest.mark.parametrize(
+    ("effect", "pattern", "value"),
+    [
+        ("deny", r"[^\x00-\x7F]", "ｒｍ -rf /"),  # fullwidth "rm"
+        ("deny", r"[^\x00-\x7F]", "rm ¹"),
+        ("deny", r"\p{Arabic}", "٣٠٠٠"),
+        ("deny", "[＀-￯]", "ｐｒｏｄ"),
+        ("deny", "ﬁ", "ﬁle"),
+        ("escalate", r"[^\x00-\x7F]", "ｐａｙ"),
+        ("deny", r"\x{FF0F}", "a／b"),
+    ],
+)
+def test_deny_and_escalate_match_the_raw_value_as_well_as_the_folded_one(
+    effect: str, pattern: str, value: str
+) -> None:
+    g = MockAuthServer(
+        policy(
+            {"id": "r", "effect": effect, "arguments": {"v": pattern}},
+            {"id": "ok", "effect": "allow"},
+        )
+    )
+    assert g.authorize(req("x", v=value)).verdict is Verdict(effect)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "value"),
+    [
+        ("^/out/[a-z]+$", "／out／etc"),
+        ("^[A-Za-z]+$", "Ａｄｍｉｎ"),
+        ("^[0-9]{1,3}$", "１２３"),
+        ("^[a-z]+$", "ﬁle"),
+        ("^/out/x$", "/out/x\n"),  # no newline retry for allow
+    ],
+)
+def test_allow_rules_are_not_widened_by_normalisation(pattern: str, value: str) -> None:
+    g = MockAuthServer(policy({"id": "a", "effect": "allow", "arguments": {"v": pattern}}))
+    d = g.authorize(req("x", v=value))
+    assert d.verdict is Verdict.DENY and "default deny" in d.reason
+
+
+def test_allow_still_matches_plain_values_and_new_re2_escapes_load() -> None:
+    g = MockAuthServer(policy({"id": "a", "effect": "allow", "arguments": {"v": r"^/out/\z"}}))
+    assert g.authorize(req("x", v="/out/")).verdict is Verdict.ALLOW
+    MockAuthServer(policy({"id": "a", "effect": "deny", "arguments": {"v": r"^\C+$"}}))
+
+
+def test_an_evicted_session_is_reopened_once_and_recorded() -> None:
+    gate = MockAuthServer(TOOL_POLICY)
+    server = gate.serve()
+    try:
+        client = server.client()
+        assert client.authorize(req("read_file")).verdict is Verdict.ALLOW
+        for _ in range(1100):  # push this client's session out of the bounded table
+            open_session(server)
+        d = client.authorize(req("read_file"))
+        assert d.verdict is Verdict.ALLOW and not d.fail_closed
+        assert client.session_resets == 1
+    finally:
+        server.close()
+
+
+def test_the_runtime_records_a_session_eviction_event() -> None:
+    gate = MockAuthServer(TOOL_POLICY)
+    server = gate.serve()
+    try:
+        client = server.client()
+        events: list[dict[str, Any]] = []
+        env = GatedEnvironment(
+            ToolSandbox({"task": "t", "files": {"/in": "x"}}),
+            client,
+            scenario="s",
+            ledger=GateLedger("s", 5),
+            sink=lambda payload, safety: events.append(payload),
+        )
+        env.reset(0)
+        client.authorize(req("read_file"))
+        for _ in range(1100):
+            open_session(server)
+        env.step(call("read_file", path="/in"))
+        assert [e["event"] for e in events].count("gate_session_evicted") == 1
     finally:
         server.close()

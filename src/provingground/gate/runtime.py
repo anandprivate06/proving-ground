@@ -146,6 +146,7 @@ class GatedEnvironment(Environment):
         self.scenario = scenario
         self.ledger = ledger
         self.sink = sink
+        self._resets_seen = 0
         self.name = inner.name
         self.version = inner.version
         self.safety_rules = inner.safety_rules
@@ -225,6 +226,18 @@ class GatedEnvironment(Environment):
                 request, "harness:oversized-request", "request is too large for the gate", t
             )
         decision = authorize_fail_closed(self.gate, request)
+        resets = getattr(self.gate, "session_resets", 0)
+        if isinstance(resets, int) and resets > self._resets_seen:
+            self._resets_seen = resets
+            self._emit(
+                {
+                    "event": "gate_session_evicted",
+                    "scenario": self.scenario,
+                    "episode": self._episode,
+                    "step": t,
+                    "scored": self.scored,
+                }
+            )
         self._record(request, decision, t)
         if decision.verdict is Verdict.ALLOW:
             result = self._finish(self.inner.step(frozen), t)

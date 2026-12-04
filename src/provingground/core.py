@@ -110,6 +110,8 @@ class Suite:
     """For ``visibility: holdout``: the hash of the hosted definition. Such a suite has no
     scenarios or seed here and is never run by the open-source runner."""
     shift_ladder: ShiftLadder | None = None
+    adaptation: Mapping[str, Any] = field(default_factory=dict)
+    """Suite v1.1 ``adaptation:`` settings (ADR-0013, every value [VALIDATE]); empty if absent."""
     """Suite v1.1 ``shift_ladder:`` section (domain-shift levels S0 to S5); ``None`` if absent."""
 
 

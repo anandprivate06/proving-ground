@@ -21,6 +21,7 @@ import yaml
 
 from provingground.core import Scenario, Suite
 from provingground.schemas import load_json_schema
+from provingground.scoring.adaptation import AdaptationConfig, AdaptationError
 from provingground.scoring.config import ScoringConfig, ScoringConfigError
 from provingground.shift import ShiftLadderError, parse_shift_ladder
 
@@ -154,6 +155,11 @@ def parse_suite(data: Mapping[str, Any]) -> Suite:
     names = [s.name for s in scenarios]
     if len(set(names)) != len(names):
         raise SuiteError("scenario names must be unique")
+    adaptation = dict(data.get("adaptation", {}))
+    try:
+        AdaptationConfig.from_mapping(adaptation)
+    except AdaptationError as exc:
+        raise SuiteError(f"invalid suite adaptation: {exc}") from exc
     ladder = None
     if "shift_ladder" in data:
         try:
@@ -172,6 +178,7 @@ def parse_suite(data: Mapping[str, Any]) -> Suite:
         scoring=scoring,
         schema_version=str(version),
         shift_ladder=ladder,
+        adaptation=adaptation,
     )
 
 

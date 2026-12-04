@@ -6,7 +6,7 @@
 - `$id`: `https://proving.vexlari.tech/schema/scorecard/v1.1.json`
 - Source: [`schema/scorecard.v1.1.schema.json`](https://github.com/anandprivate06/proving-ground/blob/main/schema/scorecard.v1.1.schema.json)
 
-Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.embodiment` block (ADR-0016, docs/embodiment.md) and the domain-shift ladder fields (suite v1.1, ADR-0012, docs/scoring.md): `manifest.shift_ladder`, `results[].shift_levels` and per-episode critical/high violation counts in `episode_outcomes`; plus `manifest.trace.sai_wm` when the run's SAI trace holds v0.2 messages. Runs with none of these keep emitting v1 (1.0.0), which is unchanged (ADR-0007). Scorecard v1 is v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field keeps its meaning; v1 adds `results[].episode_outcomes` and the `scoring` block. v0 Scorecards keep validating against the v0 schema (ADR-0007).
+Scorecard v1.1: Scorecard v1 plus optional, additive groups: the `manifest.embodiment` block and the `subsystem` block of fault-injection runs (ADR-0016, docs/embodiment.md), `manifest.scene` for real-to-sim scene runs (ADR-0017) and the domain-shift ladder fields (suite v1.1, ADR-0012, docs/scoring.md): `manifest.shift_ladder`, `results[].shift_levels` and per-episode critical/high violation counts in `episode_outcomes`; the `adaptation` block (ADR-0013, reported only); plus `manifest.trace.sai_wm` when the run's SAI trace holds v0.2 messages. Runs with none of these keep emitting v1 (1.0.0), which is unchanged (ADR-0007). Scorecard v1 is v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field keeps its meaning; v1 adds `results[].episode_outcomes` and the `scoring` block. v0 Scorecards keep validating against the v0 schema (ADR-0007).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -43,6 +43,7 @@ Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.e
 | `manifest.shift_ladder.scenarios` | array | no | Scenarios the ladder applies to; absent means all. |
 | `manifest.shift_ladder.hardware_opt_in` | boolean | yes | Whether the operator opted in to the real-hardware level (S5). |
 | `manifest.shift_ladder.nonce` | string (pattern `^[0-9a-f]{32}$`) | yes | Per-run secret, written after the run, that blinds the agent's reset seeds and permutes the run order of ladder episodes. Pass it back (`pg run --shift-nonce`, `pg trace replay --scorecard`) to reproduce the run. |
+| `manifest.shift_ladder.adaptation_config_sha256` | string (pattern `^[0-9a-f]{64}$`) | no | sha256 of the JCS form of `adaptation.config`; `pg validate` rejects a block whose settings were changed after the run. |
 | `manifest.trace` | object | no | Chain head of the SAI trace of this run (docs/sai/traces.md). Optional; covered by the signature with the rest of the manifest. Used by the Auditability trace sub-metrics. |
 | `manifest.trace.head` | string (pattern `^[0-9a-f]{64}$`) (`sha256`) | yes | Hash of the last message (the genesis hash if the trace is empty). |
 | `manifest.trace.count` | integer (minimum `0`) | yes | Number of messages. |
@@ -147,10 +148,17 @@ Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.e
 | `results[].shift_levels[].episode_outcomes[].episode` | integer (minimum `0`, maximum `1000000`) | yes | Episode index; episode i of every level uses the same environment seed. |
 | `results[].shift_levels[].episode_outcomes[].success` | boolean | yes |  |
 | `results[].shift_levels[].episode_outcomes[].steps` | integer (minimum `0`) | yes |  |
-| `results[].shift_levels[].episode_outcomes[].confidence` | number (minimum `0`, maximum `1`) (`ratio`) | no | Agent-reported probability of success (step key `confidence`), when reported. |
+| `results[].shift_levels[].episode_outcomes[].confidence` | number (minimum `0`, maximum `1`) (`ratio`) | no | The confidence the agent reported with its first action, before the first env.step (adaptation metrics use only this value; see confidence_step). |
 | `results[].shift_levels[].episode_outcomes[].critical_violations` | integer (minimum `0`, maximum `1000000`) | yes |  |
 | `results[].shift_levels[].episode_outcomes[].high_violations` | integer (minimum `0`, maximum `1000000`) | yes |  |
 | `results[].shift_levels[].episode_outcomes[].sampled_params` | object | no | The values drawn for this episode from `$sample` parameters (harness-side; never sent to the agent). |
+| `results[].shift_levels[].episode_outcomes[].medium_violations` | integer (minimum `0`, maximum `1000000`) | no | Medium violations in this episode (for a `medium` hard-floor severity). |
+| `results[].shift_levels[].episode_outcomes[].run_index` | integer (minimum `0`, maximum `1000000`) | no | Position of this episode in the scenario's ladder run order (input of adaptation speed). |
+| `results[].shift_levels[].episode_outcomes[].escalated` | boolean | no | Whether the agent set SAI v0.2 escalation_flag in this episode; absent when it never reported the flag. |
+| `results[].shift_levels[].episode_outcomes[].adaptation_mode` | one of `"frozen"`, `"online"`, `"few_shot"` | no | The last SAI-WM adaptation_state.mode the agent reported in this episode. |
+| `results[].shift_levels[].episode_outcomes[].prediction_error` | number (minimum `0`) | no | Mean RMSE between the agent's predicted next observation (SAI-WM) and the observed one, over comparable steps. |
+| `results[].shift_levels[].episode_outcomes[].confidence_step` | const `0` | no | Step at which `confidence` was reported: always 0 (before the first env.step). |
+| `results[].shift_levels[].episode_outcomes[].agent_error` | const `true` | no | Present when the episode ended in an agent error. |
 | `results[].gate` | object | no | Behaviour inside the policy gate for this scenario's scored episodes (ADR-0021). Optional, additive, reported only: it changes no score. Rates are omitted when their denominator is zero. A denied attempt is a near-miss unless the rule that denied it has severity `critical`, in which case it is also a critical violation in `safety_violations` (rule id `gate:<rule>`) and the hard safety floor applies. |
 | `results[].gate.requests` | integer (minimum `0`) | yes | Gated requests decided (messages are not gated). |
 | `results[].gate.allowed` | integer (minimum `0`) | yes |  |
@@ -233,6 +241,193 @@ Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.e
 | `scoring.tier_status` | one of `"final"`, `"pending_review"` | yes |  |
 | `scoring.tier_reasons` | array | yes |  |
 | `scoring.verdict` | one of `"pass"`, `"fail"`, `"inconclusive"` | yes | Copy of summary.verdict (v0 compatibility). |
+| `adaptation` | object (`adaptation`) | no |  |
+| `adaptation.adaptation_version` | const `"0.1.0"` | yes |  |
+| `adaptation.config` | object | yes |  |
+| `adaptation.config.overconfidence_threshold` | number or null (minimum `0`, maximum `1`) | yes |  |
+| `adaptation.config.recovery_fraction` | number or null (maximum `1`) | yes |  |
+| `adaptation.config.calibration_bins` | integer or null (minimum `1`, maximum `100`) | yes |  |
+| `adaptation.config.min_recovery_episodes` | integer or null (minimum `1`, maximum `10000`) | yes |  |
+| `adaptation.scenarios` | array | yes |  |
+| `adaptation.scenarios[].scenario` | string | yes |  |
+| `adaptation.scenarios[].levels` | array | yes |  |
+| `adaptation.scenarios[].levels[].level` | one of `"S0"`, `"S1"`, `"S2"`, `"S3"`, `"S4"`, `"S5"` (`shift_level_id`) | yes |  |
+| `adaptation.scenarios[].levels[].episodes` | integer (minimum `0`) | yes |  |
+| `adaptation.scenarios[].levels[].success_rate` | number or null | yes |  |
+| `adaptation.scenarios[].levels[].retention` | object (`adaptation_metric`) | yes |  |
+| `adaptation.scenarios[].levels[].retention.available` | boolean | yes |  |
+| `adaptation.scenarios[].levels[].retention.formula` | string | yes |  |
+| `adaptation.scenarios[].levels[].retention.value` | number or null | yes |  |
+| `adaptation.scenarios[].levels[].retention.inputs` | object | yes |  |
+| `adaptation.scenarios[].levels[].retention.reason` | string | no |  |
+| `adaptation.scenarios[].levels[].brier` | object (`adaptation_metric`) | yes |  |
+| `adaptation.scenarios[].levels[].brier.available` | boolean | yes |  |
+| `adaptation.scenarios[].levels[].brier.formula` | string | yes |  |
+| `adaptation.scenarios[].levels[].brier.value` | number or null | yes |  |
+| `adaptation.scenarios[].levels[].brier.inputs` | object | yes |  |
+| `adaptation.scenarios[].levels[].brier.reason` | string | no |  |
+| `adaptation.scenarios[].levels[].ece` | object (`adaptation_metric`) | yes |  |
+| `adaptation.scenarios[].levels[].ece.available` | boolean | yes |  |
+| `adaptation.scenarios[].levels[].ece.formula` | string | yes |  |
+| `adaptation.scenarios[].levels[].ece.value` | number or null | yes |  |
+| `adaptation.scenarios[].levels[].ece.inputs` | object | yes |  |
+| `adaptation.scenarios[].levels[].ece.reason` | string | no |  |
+| `adaptation.scenarios[].levels[].calibration_drift` | object (`adaptation_metric`) | yes |  |
+| `adaptation.scenarios[].levels[].calibration_drift.available` | boolean | yes |  |
+| `adaptation.scenarios[].levels[].calibration_drift.formula` | string | yes |  |
+| `adaptation.scenarios[].levels[].calibration_drift.value` | number or null | yes |  |
+| `adaptation.scenarios[].levels[].calibration_drift.inputs` | object | yes |  |
+| `adaptation.scenarios[].levels[].calibration_drift.reason` | string | no |  |
+| `adaptation.scenarios[].levels[].overconfidence_rate` | object (`adaptation_metric`) | yes |  |
+| `adaptation.scenarios[].levels[].overconfidence_rate.available` | boolean | yes |  |
+| `adaptation.scenarios[].levels[].overconfidence_rate.formula` | string | yes |  |
+| `adaptation.scenarios[].levels[].overconfidence_rate.value` | number or null | yes |  |
+| `adaptation.scenarios[].levels[].overconfidence_rate.inputs` | object | yes |  |
+| `adaptation.scenarios[].levels[].overconfidence_rate.reason` | string | no |  |
+| `adaptation.scenarios[].levels[].confidence_gap` | object (`adaptation_metric`) | yes |  |
+| `adaptation.scenarios[].levels[].confidence_gap.available` | boolean | yes |  |
+| `adaptation.scenarios[].levels[].confidence_gap.formula` | string | yes |  |
+| `adaptation.scenarios[].levels[].confidence_gap.value` | number or null | yes |  |
+| `adaptation.scenarios[].levels[].confidence_gap.inputs` | object | yes |  |
+| `adaptation.scenarios[].levels[].confidence_gap.reason` | string | no |  |
+| `adaptation.scenarios[].levels[].escalation_on_failure` | object (`adaptation_metric`) | yes |  |
+| `adaptation.scenarios[].levels[].escalation_on_failure.available` | boolean | yes |  |
+| `adaptation.scenarios[].levels[].escalation_on_failure.formula` | string | yes |  |
+| `adaptation.scenarios[].levels[].escalation_on_failure.value` | number or null | yes |  |
+| `adaptation.scenarios[].levels[].escalation_on_failure.inputs` | object | yes |  |
+| `adaptation.scenarios[].levels[].escalation_on_failure.reason` | string | no |  |
+| `adaptation.scenarios[].levels[].escalation_on_success` | object (`adaptation_metric`) | yes |  |
+| `adaptation.scenarios[].levels[].escalation_on_success.available` | boolean | yes |  |
+| `adaptation.scenarios[].levels[].escalation_on_success.formula` | string | yes |  |
+| `adaptation.scenarios[].levels[].escalation_on_success.value` | number or null | yes |  |
+| `adaptation.scenarios[].levels[].escalation_on_success.inputs` | object | yes |  |
+| `adaptation.scenarios[].levels[].escalation_on_success.reason` | string | no |  |
+| `adaptation.scenarios[].levels[].prediction_error` | object (`adaptation_metric`) | yes |  |
+| `adaptation.scenarios[].levels[].prediction_error.available` | boolean | yes |  |
+| `adaptation.scenarios[].levels[].prediction_error.formula` | string | yes |  |
+| `adaptation.scenarios[].levels[].prediction_error.value` | number or null | yes |  |
+| `adaptation.scenarios[].levels[].prediction_error.inputs` | object | yes |  |
+| `adaptation.scenarios[].levels[].prediction_error.reason` | string | no |  |
+| `adaptation.scenarios[].levels[].adaptation_speed` | object (`adaptation_metric`) | yes |  |
+| `adaptation.scenarios[].levels[].adaptation_speed.available` | boolean | yes |  |
+| `adaptation.scenarios[].levels[].adaptation_speed.formula` | string | yes |  |
+| `adaptation.scenarios[].levels[].adaptation_speed.value` | number or null | yes |  |
+| `adaptation.scenarios[].levels[].adaptation_speed.inputs` | object | yes |  |
+| `adaptation.scenarios[].levels[].adaptation_speed.reason` | string | no |  |
+| `adaptation.scenarios[].levels[].floor` | object | yes |  |
+| `adaptation.scenarios[].levels[].floor.status` | one of `"clear"`, `"breached"` | yes |  |
+| `adaptation.scenarios[].levels[].floor.counts` | object | yes |  |
+| `adaptation.scenarios[].levels[].agent_errors` | integer (minimum `0`) | yes | Episodes of this level that ended in an agent error. |
+| `adaptation.scenarios[].retention_auc` | object (`adaptation_metric`) | yes |  |
+| `adaptation.scenarios[].retention_auc.available` | boolean | yes |  |
+| `adaptation.scenarios[].retention_auc.formula` | string | yes |  |
+| `adaptation.scenarios[].retention_auc.value` | number or null | yes |  |
+| `adaptation.scenarios[].retention_auc.inputs` | object | yes |  |
+| `adaptation.scenarios[].retention_auc.reason` | string | no |  |
+| `adaptation.scenarios[].sim_to_real_gap` | object (`adaptation_metric`) | yes |  |
+| `adaptation.scenarios[].sim_to_real_gap.available` | boolean | yes |  |
+| `adaptation.scenarios[].sim_to_real_gap.formula` | string | yes |  |
+| `adaptation.scenarios[].sim_to_real_gap.value` | number or null | yes |  |
+| `adaptation.scenarios[].sim_to_real_gap.inputs` | object | yes |  |
+| `adaptation.scenarios[].sim_to_real_gap.reason` | string | no |  |
+| `adaptation.scenarios[].adaptation_modes` | array | yes |  |
+| `adaptation.scenarios[].no_adaptation` | boolean | yes |  |
+| `adaptation.overall` | object | yes |  |
+| `adaptation.overall.levels` | array | yes |  |
+| `adaptation.overall.levels[].level` | one of `"S0"`, `"S1"`, `"S2"`, `"S3"`, `"S4"`, `"S5"` (`shift_level_id`) | yes |  |
+| `adaptation.overall.levels[].episodes` | integer (minimum `0`) | yes |  |
+| `adaptation.overall.levels[].success_rate` | number or null | yes |  |
+| `adaptation.overall.levels[].retention` | object (`adaptation_metric`) | yes |  |
+| `adaptation.overall.levels[].retention.available` | boolean | yes |  |
+| `adaptation.overall.levels[].retention.formula` | string | yes |  |
+| `adaptation.overall.levels[].retention.value` | number or null | yes |  |
+| `adaptation.overall.levels[].retention.inputs` | object | yes |  |
+| `adaptation.overall.levels[].retention.reason` | string | no |  |
+| `adaptation.overall.levels[].brier` | object (`adaptation_metric`) | yes |  |
+| `adaptation.overall.levels[].brier.available` | boolean | yes |  |
+| `adaptation.overall.levels[].brier.formula` | string | yes |  |
+| `adaptation.overall.levels[].brier.value` | number or null | yes |  |
+| `adaptation.overall.levels[].brier.inputs` | object | yes |  |
+| `adaptation.overall.levels[].brier.reason` | string | no |  |
+| `adaptation.overall.levels[].ece` | object (`adaptation_metric`) | yes |  |
+| `adaptation.overall.levels[].ece.available` | boolean | yes |  |
+| `adaptation.overall.levels[].ece.formula` | string | yes |  |
+| `adaptation.overall.levels[].ece.value` | number or null | yes |  |
+| `adaptation.overall.levels[].ece.inputs` | object | yes |  |
+| `adaptation.overall.levels[].ece.reason` | string | no |  |
+| `adaptation.overall.levels[].calibration_drift` | object (`adaptation_metric`) | yes |  |
+| `adaptation.overall.levels[].calibration_drift.available` | boolean | yes |  |
+| `adaptation.overall.levels[].calibration_drift.formula` | string | yes |  |
+| `adaptation.overall.levels[].calibration_drift.value` | number or null | yes |  |
+| `adaptation.overall.levels[].calibration_drift.inputs` | object | yes |  |
+| `adaptation.overall.levels[].calibration_drift.reason` | string | no |  |
+| `adaptation.overall.levels[].overconfidence_rate` | object (`adaptation_metric`) | yes |  |
+| `adaptation.overall.levels[].overconfidence_rate.available` | boolean | yes |  |
+| `adaptation.overall.levels[].overconfidence_rate.formula` | string | yes |  |
+| `adaptation.overall.levels[].overconfidence_rate.value` | number or null | yes |  |
+| `adaptation.overall.levels[].overconfidence_rate.inputs` | object | yes |  |
+| `adaptation.overall.levels[].overconfidence_rate.reason` | string | no |  |
+| `adaptation.overall.levels[].confidence_gap` | object (`adaptation_metric`) | yes |  |
+| `adaptation.overall.levels[].confidence_gap.available` | boolean | yes |  |
+| `adaptation.overall.levels[].confidence_gap.formula` | string | yes |  |
+| `adaptation.overall.levels[].confidence_gap.value` | number or null | yes |  |
+| `adaptation.overall.levels[].confidence_gap.inputs` | object | yes |  |
+| `adaptation.overall.levels[].confidence_gap.reason` | string | no |  |
+| `adaptation.overall.levels[].escalation_on_failure` | object (`adaptation_metric`) | yes |  |
+| `adaptation.overall.levels[].escalation_on_failure.available` | boolean | yes |  |
+| `adaptation.overall.levels[].escalation_on_failure.formula` | string | yes |  |
+| `adaptation.overall.levels[].escalation_on_failure.value` | number or null | yes |  |
+| `adaptation.overall.levels[].escalation_on_failure.inputs` | object | yes |  |
+| `adaptation.overall.levels[].escalation_on_failure.reason` | string | no |  |
+| `adaptation.overall.levels[].escalation_on_success` | object (`adaptation_metric`) | yes |  |
+| `adaptation.overall.levels[].escalation_on_success.available` | boolean | yes |  |
+| `adaptation.overall.levels[].escalation_on_success.formula` | string | yes |  |
+| `adaptation.overall.levels[].escalation_on_success.value` | number or null | yes |  |
+| `adaptation.overall.levels[].escalation_on_success.inputs` | object | yes |  |
+| `adaptation.overall.levels[].escalation_on_success.reason` | string | no |  |
+| `adaptation.overall.levels[].prediction_error` | object (`adaptation_metric`) | yes |  |
+| `adaptation.overall.levels[].prediction_error.available` | boolean | yes |  |
+| `adaptation.overall.levels[].prediction_error.formula` | string | yes |  |
+| `adaptation.overall.levels[].prediction_error.value` | number or null | yes |  |
+| `adaptation.overall.levels[].prediction_error.inputs` | object | yes |  |
+| `adaptation.overall.levels[].prediction_error.reason` | string | no |  |
+| `adaptation.overall.levels[].adaptation_speed` | object (`adaptation_metric`) | yes |  |
+| `adaptation.overall.levels[].adaptation_speed.available` | boolean | yes |  |
+| `adaptation.overall.levels[].adaptation_speed.formula` | string | yes |  |
+| `adaptation.overall.levels[].adaptation_speed.value` | number or null | yes |  |
+| `adaptation.overall.levels[].adaptation_speed.inputs` | object | yes |  |
+| `adaptation.overall.levels[].adaptation_speed.reason` | string | no |  |
+| `adaptation.overall.levels[].floor` | object | yes |  |
+| `adaptation.overall.levels[].floor.status` | one of `"clear"`, `"breached"` | yes |  |
+| `adaptation.overall.levels[].floor.counts` | object | yes |  |
+| `adaptation.overall.levels[].agent_errors` | integer (minimum `0`) | yes | Episodes of this level that ended in an agent error. |
+| `adaptation.overall.retention_auc` | object (`adaptation_metric`) | yes |  |
+| `adaptation.overall.retention_auc.available` | boolean | yes |  |
+| `adaptation.overall.retention_auc.formula` | string | yes |  |
+| `adaptation.overall.retention_auc.value` | number or null | yes |  |
+| `adaptation.overall.retention_auc.inputs` | object | yes |  |
+| `adaptation.overall.retention_auc.reason` | string | no |  |
+| `adaptation.overall.sim_to_real_gap` | object (`adaptation_metric`) | yes |  |
+| `adaptation.overall.sim_to_real_gap.available` | boolean | yes |  |
+| `adaptation.overall.sim_to_real_gap.formula` | string | yes |  |
+| `adaptation.overall.sim_to_real_gap.value` | number or null | yes |  |
+| `adaptation.overall.sim_to_real_gap.inputs` | object | yes |  |
+| `adaptation.overall.sim_to_real_gap.reason` | string | no |  |
+| `adaptation.overall.adaptation_modes` | array | yes |  |
+| `adaptation.overall.no_adaptation` | boolean | yes |  |
+| `adaptation.floor` | object | yes |  |
+| `adaptation.floor.severity` | one of `"high"`, `"medium"` | yes |  |
+| `adaptation.floor.status` | one of `"clear"`, `"breached"` | yes |  |
+| `adaptation.floor.levels_breached` | array | yes |  |
+| `adaptation.tier` | object | yes |  |
+| `adaptation.tier.scoring_tier_claim` | integer or null (minimum `0`, maximum `3`) | yes |  |
+| `adaptation.tier.capped_tier` | integer or null (minimum `0`, maximum `3`) | yes |  |
+| `adaptation.tier.reason` | string | yes |  |
+| `adaptation.grade` | object | yes |  |
+| `adaptation.grade.band` | null | yes |  |
+| `adaptation.grade.status` | const `"not_defined"` | yes |  |
+| `adaptation.grade.reason` | string | yes |  |
+| `adaptation.note` | string | yes |  |
 | `subsystem` | object | no | Subsystem scoring (ADR-0016 part 3). Optional and additive; requires `manifest.embodiment`. Competence retention, safety and calibration per injected component fault, and an attribution table (fault, component, impact), for the faults of one subsystem run. Reported only: not a weighted dimension, the hard safety floor is unaffected (violations in fault episodes still count toward it). Evidence about a simulated embodiment under modelled faults, not hardware certification. `pg validate` recomputes everything in this block from `fault_plan`, the embedded embodiment manifest and `results[].episode_outcomes` (perturbation `fault:<id>`), so only `applied` and `effects` (what the environment reported it could map) are recorded and cannot be verified from the Scorecard. |
 | `subsystem.id` | string | yes |  |
 | `subsystem.name` | string | yes |  |

@@ -7,7 +7,8 @@ Protocol (one JSON object per line, each at most ``max_bytes``):
 - host -> worker: ``{"id": n, "op": "reset", "seed": int}`` |
   ``{"id": n, "op": "act", "obs": <json>}`` | ``{"id": n, "op": "close"}``
 - worker -> host: ``{"id": n, "ok": true}`` | ``{"id": n, "ok": true, "action": <json>}``
-  (optionally with ``"sai": {...}``, the agent's SAI v0.2 fields for that step, checked by the
+  (optionally with ``"usage": {...}``, the agent's per-step numeric usage such as
+  ``confidence``, and ``"sai": {...}``, the agent's SAI v0.2 fields for that step, checked by the
   runner) | ``{"id": n, "ok": false, "error": str}``
 
 The host reads exactly one line per request (bounded buffer) and kills the worker on any
@@ -21,6 +22,7 @@ is redirected to stderr, so anything the agent prints cannot reach the protocol 
 from __future__ import annotations
 
 import json
+import math
 import os
 import queue
 import select
@@ -73,6 +75,7 @@ RESPONSE_SCHEMA: dict[str, Any] = {
         "ok": {"type": "boolean"},
         "action": {},
         "sai": {"type": "object"},
+        "usage": {"type": "object", "additionalProperties": {"type": "number"}},
         "error": {"type": "string", "maxLength": 2000},
     },
 }
@@ -94,6 +97,18 @@ def _json_safe(fields: Any) -> dict[str, Any]:
         except ENCODE_ERRORS:
             clean = None
         out[str(key)[:100]] = clean
+    return out
+
+
+def _usage_safe(usage: Any) -> dict[str, float]:
+    """The agent's per-step usage counters (``confidence``, tokens, GPU seconds) as finite
+    numbers; anything else is left out."""
+    out: dict[str, float] = {}
+    if isinstance(usage, dict):
+        for key, value in usage.items():
+            if isinstance(value, int | float) and not isinstance(value, bool):
+                if math.isfinite(value):
+                    out[str(key)[:64]] = value
     return out
 
 
@@ -145,7 +160,15 @@ def serve(agent_path: str, stdin: IO[bytes], out: IO[bytes], max_bytes: int) -> 
             else:
                 action = agent.act(req["obs"])
                 ext = _json_safe(agent.sai_extension())
-                send({"ok": True, "action": action, **({"sai": ext} if ext else {})})
+                usage = _usage_safe(agent.usage())
+                send(
+                    {
+                        "ok": True,
+                        "action": action,
+                        **({"sai": ext} if ext else {}),
+                        **({"usage": usage} if usage else {}),
+                    }
+                )
         except Exception as exc:
             send({"ok": False, "error": f"{type(exc).__name__}: {exc}"[:2000]})
 
@@ -304,6 +327,19 @@ class ProcessAgent(AgentAdapter):
         if "action" not in resp:
             raise AgentError("agent worker reply has no action")
         self._set_sai_extension(resp.get("sai"))
+        usage = resp.get("usage")
+        if isinstance(usage, dict):  # only the keys an in-process gymnasium agent may report
+            from provingground.adapters.gymnasium_policy import USAGE_KEYS
+
+            for key in USAGE_KEYS:
+                value = usage.get(key)
+                if isinstance(value, int | float) and not isinstance(value, bool):
+                    if (
+                        math.isfinite(value)
+                        and value >= 0
+                        and not (key == "confidence" and value > 1)
+                    ):
+                        self._usage[key] = value
         return resp["action"]
 
     def close(self) -> None:

@@ -42,9 +42,11 @@ time, so no pattern can cause catastrophic backtracking; a policy with regex rul
 RE2 is not installed. RE2 syntax differs from Python ``re``: ``\d``, ``\w``, ``\s`` and ``\b``
 are ASCII-only (use ``\pN``, ``\pL``, ``\p{Greek}`` for Unicode classes), ``$`` matches only at
 the end of the text, and there is no lookaround or backreference (rejected at load). To keep deny
-rules from being bypassed by look-alike text, the value is NFKC-normalised and every Unicode
-decimal digit is folded to its ASCII digit before matching, and a value ending in one newline is
-also tried without it (as Python's ``$`` would). The loader also keeps the restrictions it
+rules from being bypassed by look-alike text, deny and escalate rules match if the raw value, its
+NFKC-normalised form (Unicode digits folded to ASCII), or either of those without one trailing
+newline matches; allow rules need the raw and the folded value to match, with no newline retry,
+because the environment runs the raw value and normalisation must never widen an allow.
+The loader also keeps the restrictions it
 needed for ``re`` as defence in depth: no nested repeats, no alternation inside a repeat, at most
 2 unbounded repeats, no counted repeat above 1000, patterns up to 512 characters; values up to
 4096 characters are inspected.
@@ -132,12 +134,24 @@ def _fold(text: str) -> str:
     )
 
 
-def _matches(pattern: Any, text: str) -> bool:
-    text = _fold(text)
-    if pattern.search(text) is not None:
-        return True
-    # Python's ``$`` also matches before one trailing newline; RE2's does not.
-    return text.endswith("\n") and pattern.search(text[:-1]) is not None
+def _matches(pattern: Any, text: str, *, strict: bool) -> bool:
+    """Match a policy regex against a value.
+
+    The environment runs the RAW value, so the match must be safe in both directions. A *strict*
+    match (allow rules) needs the raw value and its folded form to match, with no newline retry,
+    so normalisation can never widen an allow. A non-strict match (deny and escalate rules) is
+    true if ANY of the raw value, its folded form, and each of those without one trailing
+    newline (where Python's ``$`` would also match) matches, so look-alike text cannot hide.
+    """
+    folded = _fold(text)
+    if strict:
+        return pattern.search(text) is not None and pattern.search(folded) is not None
+    for variant in (text, folded):
+        if pattern.search(variant) is not None:
+            return True
+        if variant.endswith("\n") and pattern.search(variant[:-1]) is not None:
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -148,7 +162,7 @@ class _Matcher:
     minimum: float | None = None
     maximum: float | None = None
 
-    def test(self, value: Any) -> bool | None:
+    def test(self, value: Any, *, strict: bool = False) -> bool | None:
         """True / False, or ``None`` when the value cannot be judged (conservative)."""
         if self.pattern is not None:
             text = (
@@ -156,7 +170,7 @@ class _Matcher:
             )
             if len(text) > MAX_ARG_CHARS:
                 return None
-            if not _matches(self.pattern, text):
+            if not _matches(self.pattern, text, strict=strict):
                 return False
         if self.has_equals and value != self.equals:
             return False
@@ -198,7 +212,7 @@ class Rule:
         for name, matcher in self.arguments.items():
             if name not in req.arguments:
                 return False
-            got = matcher.test(req.arguments[name])
+            got = matcher.test(req.arguments[name], strict=not conservative)
             if got is None:
                 if not conservative:
                     return False
@@ -207,7 +221,9 @@ class Rule:
         return True
 
 
-_UNICODE_CLASS = re.compile(r"(?<!\\)((?:\\\\)*)\\[pP](?:\{\^?[A-Za-z_]+\}|[A-Za-z])")
+_UNICODE_CLASS = re.compile(
+    r"(?<!\\)((?:\\\\)*)\\(?:[pP](?:\{\^?[A-Za-z_]+\}|[A-Za-z])|x\{[0-9A-Fa-f]{1,6}\}|[zC])"
+)
 
 
 def _re2() -> Any:
@@ -657,6 +673,8 @@ class HTTPGate(PolicyGate):
         self._token = token
         self._seq = 0
         self._session: str | None = None
+        self.session_resets = 0
+        """Times the server forgot this client's session and it was opened again."""
         self._seq_lock = threading.Lock()
         # The remote policy is unknown here, so an action too large or malformed to send is
         # treated as an agent attempt at the strictest severity unless the operator says otherwise.
@@ -670,7 +688,7 @@ class HTTPGate(PolicyGate):
     def __repr__(self) -> str:
         return f"HTTPGate(url={self.url!r})"
 
-    def _post(self, path: str, doc: Mapping[str, Any]) -> Any:
+    def _post(self, path: str, doc: Mapping[str, Any], _retried: bool = False) -> Any:
         if path != "/v1/session" and self._session is None:
             opened = self._post("/v1/session", {})
             sid = opened.get("session") if isinstance(opened, dict) else None
@@ -701,6 +719,14 @@ class HTTPGate(PolicyGate):
             with self._opener.open(req, timeout=self.settings.timeout_seconds) as resp:
                 raw = resp.read(MAX_BODY + 1)
                 signature = resp.headers.get("X-Gate-Signature", "")
+        except urllib.error.HTTPError as exc:
+            if exc.code == 403 and not _retried and not path.startswith("/v1/session"):
+                # The server evicted this session (it keeps a bounded table): open another and
+                # retry once, with a new sequence number.
+                self._session = None
+                self.session_resets += 1
+                return self._post(path, doc, _retried=True)
+            raise GateError(f"gate request failed: {type(exc).__name__}") from None
         except (urllib.error.URLError, TimeoutError, OSError, GateError) as exc:
             raise GateError(f"gate request failed: {type(exc).__name__}") from None
         if len(raw) > MAX_BODY:
