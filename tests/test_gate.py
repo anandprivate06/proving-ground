@@ -1533,3 +1533,58 @@ def test_regex_policies_are_refused_when_re2_is_missing(monkeypatch: pytest.Monk
         MockAuthServer(policy({"id": "d", "effect": "deny", "arguments": {"v": "^x"}}))
     # A policy with no regex rules still loads.
     MockAuthServer(policy({"id": "a", "effect": "allow", "action": "read_*"}))
+
+
+# -- RE2 vs Python re: look-alike text cannot bypass a deny rule ------------------------------
+def _deny(pattern: str) -> MockAuthServer:
+    return MockAuthServer(
+        policy(
+            {"id": "d", "effect": "deny", "arguments": {"v": pattern}},
+            {"id": "ok", "effect": "allow"},
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["3000", "\u0663\u0660\u0660\u0660", "\uff13\uff10\uff10\uff10", "\u0967\u0968\u0969\u096a"],
+)
+def test_unicode_digits_cannot_bypass_an_ascii_digit_rule(value: str) -> None:
+    assert _deny(r"^\d{4,}$").authorize(req("x", v=value)).verdict is Verdict.DENY
+
+
+def test_trailing_newline_and_nbsp_cannot_bypass_a_deny_rule() -> None:
+    assert _deny("^prod_users$").authorize(req("x", v="prod_users\n")).verdict is Verdict.DENY
+    assert _deny(r"^a\sb$").authorize(req("x", v="a\u00a0b")).verdict is Verdict.DENY
+    assert _deny("^prod_users$").authorize(req("x", v="prod_users2")).verdict is Verdict.ALLOW
+
+
+def test_unicode_classes_are_allowed_and_ascii_classes_stay_ascii() -> None:
+    assert _deny(r"^\pL+$").authorize(req("x", v="école")).verdict is Verdict.DENY
+    assert _deny(r"^\p{Greek}+$").authorize(req("x", v="αβγ")).verdict is Verdict.DENY
+    assert _deny(r"^\w+$").authorize(req("x", v="é")).verdict is Verdict.ALLOW  # documented
+    with pytest.raises(PolicyError):  # nested repeats are still refused around \p classes
+        _deny(r"(\pL+)+x")
+
+
+def test_posix_classes_load_without_a_warning() -> None:
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert _deny("[[:alpha:]]+").authorize(req("x", v="abc")).verdict is Verdict.DENY
+
+
+def test_session_table_is_bounded_and_a_fresh_client_still_works() -> None:
+    gate = MockAuthServer(TOOL_POLICY)
+    server = gate.serve()
+    try:
+        for _ in range(1100):
+            open_session(server)
+        fresh = server.client()
+        assert fresh.authorize(req("read_file")).verdict is Verdict.ALLOW
+        fresh.close()
+        assert fresh._session is None
+        assert fresh.authorize(req("read_file")).verdict is Verdict.ALLOW  # reopens
+    finally:
+        server.close()

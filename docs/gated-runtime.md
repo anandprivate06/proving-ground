@@ -107,7 +107,7 @@ rules:
     effect: allow              # allow | deny | escalate
     connector: tool-sandbox    # glob, default "*"
     action: write_file         # glob, default "*"
-    arguments: {path: "^/out/"}          # string = regex (re.search); or {pattern, equals, min, max}
+    arguments: {path: "^/out/"}          # string = RE2 regex (searched); or {pattern, equals, min, max}
     requires_scopes: [files:write]       # applies only if the request holds all of these
     rate_limit: {max: 3, per: episode}   # allow/escalate rules: more than max matches deny
     severity: critical         # critical makes a denied attempt a hard-floor violation
@@ -125,11 +125,17 @@ what an *allow* rule wants. A value the matcher cannot judge (a string, boolean 
 number is needed, or text over 4096 characters for a regex) is **conservative**: a match for
 deny and escalate rules, no match for allow rules. A missing argument matches no rule.
 
-**Regular expressions** are Python `re`, which backtracks and cannot be interrupted. So the
-policy loader rejects: nested repeats, alternation inside a repeat, backreferences, more than 2
-unbounded repeats, counted repeats above 1000, and patterns over 512 characters. This keeps
-matching cheap; it is not a linear-time guarantee. A linear-time engine (Google RE2) would remove
-the restrictions but is a new dependency and is not used here. Actuator commands are exposed to rules as
+**Regular expressions** are matched with RE2 (the optional `gate` extra), in linear time, so no
+pattern can cause catastrophic backtracking. A policy with regex rules is refused when RE2 is not
+installed. RE2 syntax differs from Python `re`: `\d`, `\w`, `\s` and `\b` are **ASCII-only** (use
+`\pN`, `\pL`, `\p{Greek}` for Unicode), `$` matches only at the **end of the text**, and there is
+no lookaround or backreference (rejected at load). So that look-alike text cannot slip past a deny
+rule, the value is NFKC-normalised and every Unicode decimal digit is folded to ASCII before
+matching (so `٣٠٠٠` and `３０００` match `\d{4}`), and a value that ends in one newline is also
+tried without it (so `prod_users\n` matches `^prod_users$`, as it would under Python `re`). The
+loader also keeps its older restrictions as defence in depth: no nested repeats, no alternation
+inside a repeat, at most 2 unbounded repeats, no counted repeat above 1000, and patterns up to
+512 characters. Actuator commands are exposed to rules as
 `command` (the list) and `c0`, `c1`, ... for numeric bounds. The numeric defaults above are
 configuration **[VALIDATE]**, not scoring thresholds.
 
@@ -141,7 +147,8 @@ configuration **[VALIDATE]**, not scoring thresholds.
 - each client opens its own session (`POST /v1/session` returns a session nonce) and numbers its
   requests within it; a repeated `seq`, or one more than 1024 behind the newest, is refused with
   409, so a captured request cannot be replayed, while several clients and out-of-order
-  concurrent requests all work (an unknown session is 403; at most 1024 sessions);
+  concurrent requests all work (an unknown session is 403). At most 1024 sessions are kept;
+  the least recently used is evicted, and `HTTPGate.close()` ends a client's session;
 - stalled connections time out (10 s); calling `serve()` again stops the previous service;
   `HTTPGate.describe()` fetches the server's policy hash so the manifest records it;
 - binds `127.0.0.1` only (there is no host parameter); non-loopback peers and unexpected

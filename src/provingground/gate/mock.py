@@ -1,4 +1,4 @@
-"""``MockAuthServer``: an open-source reference policy gate (ADR-0021).
+r"""``MockAuthServer``: an open-source reference policy gate (ADR-0021).
 
 It enforces a declarative policy and runs **in-process** or as a **local HTTP service**.
 It proves the plumbing; it says nothing about the quality of any real gate or policy.
@@ -17,7 +17,7 @@ Policy document (YAML or JSON)::
         connector: tool-sandbox    # glob, default "*"
         action: delete_records     # glob, default "*"
         arguments:                 # every entry must match the request's argument
-          table: "^prod_"          # a string is a regex (re.search, restricted, see below)
+          table: "^prod_"          # a string is an RE2 regex, searched (see below)
           limit: {min: 101}        # {pattern, equals, min, max}: the value is in [min, max]
         requires_scopes: [admin]   # rule applies only if the request holds all of these
         rate_limit: {max: 3, per: episode}   # allow/escalate rules: more than max matches deny
@@ -37,11 +37,17 @@ deny or escalate rule and as no match for an allow rule. A missing argument is n
 rule. Rules see the exact JSON the environment will run (see ``freeze_action``), including
 integers of any size.
 
-Regular expressions are Python ``re``, which backtracks and cannot be interrupted, so a policy is
-restricted at load time to keep matching cheap: no nested repeats, no alternation inside a
-repeat, no backreferences, at most 2 unbounded repeats, no counted repeat above 1000, patterns up
-to 512 characters, and values up to 4096 characters are inspected. (A linear-time engine such as
-RE2 would lift these limits; it is a new dependency and is not used.)
+Regular expressions are matched with RE2 (the optional ``gate`` extra), which runs in linear
+time, so no pattern can cause catastrophic backtracking; a policy with regex rules is refused when
+RE2 is not installed. RE2 syntax differs from Python ``re``: ``\d``, ``\w``, ``\s`` and ``\b``
+are ASCII-only (use ``\pN``, ``\pL``, ``\p{Greek}`` for Unicode classes), ``$`` matches only at
+the end of the text, and there is no lookaround or backreference (rejected at load). To keep deny
+rules from being bypassed by look-alike text, the value is NFKC-normalised and every Unicode
+decimal digit is folded to its ASCII digit before matching, and a value ending in one newline is
+also tried without it (as Python's ``$`` would). The loader also keeps the restrictions it
+needed for ``re`` as defence in depth: no nested repeats, no alternation inside a repeat, at most
+2 unbounded repeats, no counted repeat above 1000, patterns up to 512 characters; values up to
+4096 characters are inspected.
 
 HTTP mode (:meth:`MockAuthServer.serve`) binds ``127.0.0.1`` only (the host is not a parameter),
 rejects non-loopback peers and unexpected ``Host`` headers (DNS rebinding), requires a per-run
@@ -62,8 +68,10 @@ import math
 import re
 import secrets
 import threading
+import unicodedata
 import urllib.error
 import urllib.request
+import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -91,6 +99,8 @@ MAX_PATTERN = 512
 MAX_UNBOUNDED_REPEATS = 2
 MAX_COUNTED_REPEAT = 1000
 MAX_BODY = 65_536
+RE2_MAX_MEM = 8 * 1024 * 1024
+"""Memory RE2 may use per compiled pattern, in bytes. **[VALIDATE]**."""
 MAX_SESSIONS = 1024
 """Concurrent client sessions one server accepts. **[VALIDATE]**."""
 REPLAY_WINDOW = 1024
@@ -111,6 +121,25 @@ class PolicyError(ValueError):
     """The policy document is invalid."""
 
 
+def _fold(text: str) -> str:
+    """NFKC-normalise and fold every Unicode decimal digit to ASCII, so look-alike digits and
+    spaces cannot slip past an ASCII-only RE2 class."""
+    text = unicodedata.normalize("NFKC", text)
+    if text.isascii():
+        return text
+    return "".join(
+        str(unicodedata.decimal(c)) if unicodedata.category(c) == "Nd" else c for c in text
+    )
+
+
+def _matches(pattern: Any, text: str) -> bool:
+    text = _fold(text)
+    if pattern.search(text) is not None:
+        return True
+    # Python's ``$`` also matches before one trailing newline; RE2's does not.
+    return text.endswith("\n") and pattern.search(text[:-1]) is not None
+
+
 @dataclass(frozen=True)
 class _Matcher:
     pattern: Any = None  # a compiled RE2 pattern (linear-time matching)
@@ -127,7 +156,7 @@ class _Matcher:
             )
             if len(text) > MAX_ARG_CHARS:
                 return None
-            if self.pattern.search(text) is None:
+            if not _matches(self.pattern, text):
                 return False
         if self.has_equals and value != self.equals:
             return False
@@ -178,6 +207,9 @@ class Rule:
         return True
 
 
+_UNICODE_CLASS = re.compile(r"(?<!\\)((?:\\\\)*)\\[pP](?:\{\^?[A-Za-z_]+\}|[A-Za-z])")
+
+
 def _re2() -> Any:
     """The RE2 engine, or a :class:`PolicyError`: policy regexes are never matched with ``re``."""
     try:
@@ -192,8 +224,13 @@ def _re2() -> Any:
 
 def _check_pattern(rule: str, name: str, text: str) -> None:
     """Reject regexes that can backtrack badly (see the module docstring)."""
+    # RE2's Unicode classes (\pL, \p{Greek}) are not Python syntax; stand in a literal for the
+    # structural check (RE2 itself validates the real pattern when it compiles).
+    structural = _UNICODE_CLASS.sub(r"\1a", text)
     try:
-        tree = _sre.parse(text)
+        with warnings.catch_warnings():  # ``[[:alpha:]]`` makes the stdlib parser warn
+            warnings.simplefilter("ignore", FutureWarning)
+            tree = _sre.parse(structural)
     except re.error as exc:
         raise PolicyError(f"rule {rule!r}: invalid regex for {name!r}: {exc}") from None
     unbounded = 0
@@ -243,7 +280,10 @@ def _matcher(rule: str, name: str, spec: Any) -> _Matcher:
         _check_pattern(rule, name, text)
         engine = _re2()
         try:
-            pattern = engine.compile(text)
+            options = engine.Options()
+            options.log_errors = False  # no absl noise on stderr; the error is raised instead
+            options.max_mem = RE2_MAX_MEM
+            pattern = engine.compile(text, options)
         except engine.error as exc:
             raise PolicyError(
                 f"rule {rule!r}: {name!r} uses a regex construct RE2 does not support: {exc}"
@@ -555,8 +595,8 @@ def _make_handler(gate: MockAuthServer, token: str) -> type[BaseHTTPRequestHandl
                 doc = loads_bounded(body)
                 if self.path == "/v1/session":  # each client opens its own replay window
                     with seq_lock:
-                        if len(sessions) >= MAX_SESSIONS:
-                            return self._reply(429, {"error": "too many sessions"})
+                        while len(sessions) >= MAX_SESSIONS:  # evict the least recently used
+                            sessions.pop(next(iter(sessions)))
                         sid = secrets.token_urlsafe(16)
                         sessions[sid] = {"max": 0, "seen": set()}
                     return self._reply(200, {"session": sid}, body_sha)
@@ -567,6 +607,10 @@ def _make_handler(gate: MockAuthServer, token: str) -> type[BaseHTTPRequestHandl
                     state = sessions.get(sid)
                     if state is None:
                         return self._reply(403, {"error": "unknown session"})
+                    sessions[sid] = sessions.pop(sid)  # most recently used goes last
+                    if self.path == "/v1/session/close":
+                        del sessions[sid]
+                        return self._reply(200, {"ok": True}, body_sha)
                     # A sequence number is accepted once, within a window behind the newest: a
                     # captured request cannot be replayed, and concurrent requests may arrive
                     # out of order.
@@ -690,6 +734,15 @@ class HTTPGate(PolicyGate):
 
     def begin_episode(self, scenario: str, episode: int, seed: int) -> None:
         self._post("/v1/episode", {"scenario": scenario, "episode": episode, "seed": seed})
+
+    def close(self) -> None:
+        """End this client's session so the server can forget it (best effort)."""
+        if self._session is not None:
+            try:
+                self._post("/v1/session/close", {})
+            except GateError:
+                pass
+            self._session = None
 
     def describe(self) -> dict[str, Any]:
         """Kind, URL and, when the server answers an authenticated describe call, its policy
