@@ -33,8 +33,9 @@ is the single place to map a fault to whatever level object #39 defines.
 
 from __future__ import annotations
 
-import copy
+import hashlib
 import json
+import math
 import random
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
@@ -44,7 +45,9 @@ from typing import Any
 
 import jsonschema
 
+from provingground._json import JSONLimitError, check_depth, loads_bounded
 from provingground.embodiment.sim import ActuatorLimit, derive_sim_params, find_mujoco_actuator
+from provingground.jcs import canonicalize
 from provingground.schemas import load_json_schema
 
 FAULT_SCHEMA_VERSION = "0.1.0"
@@ -52,6 +55,8 @@ FAULT_SCHEMA_FILE = "faults.v0.schema.json"
 DEFAULTS_FILE = Path(__file__).with_name("fault_defaults.json")
 PERTURBATION_PREFIX = "fault:"
 MAX_REPORTED_ERRORS = 20
+MAX_SPEC_BYTES = 1_048_576  # engineering limit [VALIDATE]
+MAX_DEPTH = 16
 
 
 class FaultError(ValueError):
@@ -77,12 +82,12 @@ class FaultType:
 
 
 _CHECKS: dict[str, tuple[Callable[[float], bool], str]] = {
-    "prob": (lambda v: 0.0 <= v <= 1.0, "a number in [0, 1]"),
-    "pos": (lambda v: v > 0.0, "a number > 0"),
-    "nonneg": (lambda v: v >= 0.0, "a number >= 0"),
-    "number": (lambda v: True, "a number"),
-    "posint": (lambda v: float(v).is_integer() and v >= 1, "an integer >= 1"),
-    "nonnegint": (lambda v: float(v).is_integer() and v >= 0, "an integer >= 0"),
+    "prob": (lambda v: 0.0 <= v <= 1.0, "a finite number in [0, 1]"),
+    "pos": (lambda v: v > 0.0, "a finite number > 0"),
+    "nonneg": (lambda v: v >= 0.0, "a finite number >= 0"),
+    "number": (lambda v: True, "a finite number"),
+    "posint": (lambda v: float(v).is_integer() and v >= 1, "a finite integer >= 1"),
+    "nonnegint": (lambda v: float(v).is_integer() and v >= 0, "a finite integer >= 0"),
 }
 
 _T = FaultType
@@ -201,6 +206,12 @@ class FaultPlan:
         defaults = defaults or load_defaults()
         if not isinstance(spec, dict):
             raise FaultError(["a fault spec must be a JSON object"])
+        try:
+            check_depth(spec, MAX_DEPTH)
+        except JSONLimitError as exc:
+            raise FaultError([str(exc)]) from exc
+        if _has_non_finite(spec):
+            raise FaultError(["NaN and Infinity are not allowed anywhere in a fault spec"])
         validator = jsonschema.Draft202012Validator(load_json_schema(FAULT_SCHEMA_FILE))
         errors = [
             f"{_path(e.absolute_path)}: {e.message[:200]}"
@@ -226,7 +237,56 @@ class FaultPlan:
         subsystems = _subsystems(spec, embodiment, comps, errors)
         if errors:
             raise FaultError(errors)
-        return cls(tuple(faults), subsystems, copy.deepcopy(spec), embodiment)
+        faults.sort(key=lambda f: f.id)
+        plan = cls(tuple(faults), subsystems, {}, embodiment)
+        return cls(plan.faults, subsystems, plan.resolved_document(), embodiment)
+
+    def resolved_document(self) -> dict[str, Any]:
+        """The validated spec with every default filled in; faults sorted by id.
+
+        This, not the file the user wrote, is what a Scorecard records: it is complete, so it does
+        not depend on the config defaults of whoever re-checks it.
+        """
+        faults: list[dict[str, Any]] = []
+        for f in self.faults:
+            row: dict[str, Any] = {
+                "id": f.id,
+                "type": f.type,
+                "component": f.component,
+                "params": {k: f.params[k] for k in sorted(f.params)},
+                "schedule": {"onset_step": f.onset_step, "duration_steps": f.duration_steps},
+                "level": f.level,
+            }
+            if f.obs_indices is not None:
+                row["target"] = {"obs_indices": list(f.obs_indices)}
+            faults.append(row)
+        return {
+            "faults_schema_version": FAULT_SCHEMA_VERSION,
+            "faults": faults,
+            "subsystems": [
+                {"id": s.id, "name": s.name, "components": list(s.components)}
+                for s in self.subsystems
+            ],
+        }
+
+    def sha256(self) -> str:
+        """SHA-256 of the JCS canonical form (faults and subsystems sorted by id)."""
+        doc = self.resolved_document()
+        doc["subsystems"] = sorted(doc["subsystems"], key=lambda s: s["id"])
+        return hashlib.sha256(canonicalize(doc)).hexdigest()
+
+
+def _has_non_finite(value: Any) -> bool:
+    stack = [value]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, float) and not math.isfinite(node):
+            return True
+        if isinstance(node, dict):
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return False
 
 
 def _path(parts: Any) -> str:
@@ -266,7 +326,10 @@ def _build_fault(
             continue
         value = params[name]
         pred, text = _CHECKS[check]
-        if isinstance(value, bool) or not isinstance(value, int | float) or not pred(value):
+        finite = (
+            not isinstance(value, bool) and isinstance(value, int | float) and math.isfinite(value)
+        )
+        if not finite or not pred(value):
             errors.append(f"{where}.params.{name}: must be {text}, got {value!r}")
     sched = {**defaults.get("schedule", {}), **raw.get("schedule", {})}
     onset, duration = sched.get("onset_step"), sched.get("duration_steps")
@@ -318,11 +381,11 @@ def _subsystems(
 def load_fault_plan(path: str | Path, embodiment: Mapping[str, Any]) -> FaultPlan:
     """Read a fault spec file (size-capped JSON) and validate it against the manifest."""
     with Path(path).open("rb") as fh:
-        raw = fh.read(1_048_577)
-    if len(raw) > 1_048_576:
-        raise FaultError(["fault spec exceeds 1048576 bytes"])
+        raw = fh.read(MAX_SPEC_BYTES + 1)
     try:
-        spec = json.loads(raw)
+        spec = loads_bounded(raw, max_bytes=MAX_SPEC_BYTES, max_depth=MAX_DEPTH, finite_only=True)
+    except JSONLimitError as exc:
+        raise FaultError([str(exc)]) from exc
     except ValueError as exc:
         raise FaultError([f"not valid JSON: {str(exc)[:200]}"]) from exc
     return FaultPlan.from_document(spec, embodiment)
@@ -542,6 +605,9 @@ class FaultEngine:
             f = b.fault
             if f.type in SENSOR_FAULTS and f.active(self._t):
                 _SENSOR[f.type](f, b, self._states[f.id], out, self._t)
+            elif f.type == "encoder_dropout":  # remember readings so the first active step can drop
+                for i in b.obs_idx:
+                    self._states[f.id].last[i] = out[i]
         return out
 
     def act(self, action: Sequence[float]) -> list[float]:

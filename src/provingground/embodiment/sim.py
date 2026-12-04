@@ -150,6 +150,10 @@ def find_mujoco_actuator(model: Any, a: ActuatorLimit) -> int | None:
     return hits[0] if len(hits) == 1 else None
 
 
+# Kept for callers of the pre-release private name (additive-only rule).
+_find_actuator = find_mujoco_actuator
+
+
 def apply_to_mujoco(model: Any, params: SimParams) -> tuple[dict[int, float], list[str]]:
     """Tighten MuJoCo actuator force limits from declared torque limits.
 

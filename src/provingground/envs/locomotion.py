@@ -61,7 +61,7 @@ from provingground.envs.manipulation import _severity
 # Observation entries omitted before the joint positions in Gymnasium MuJoCo locomotion
 # (``exclude_current_positions_from_observation``). Unknown ids: encoder faults need explicit
 # ``target.obs_indices``.
-_OBS_SKIP = {"Ant": 2, "Hopper": 1, "Walker2d": 1, "HalfCheetah": 1}
+_OBS_SKIP = {"Ant": 2, "Humanoid": 2, "Hopper": 1, "Walker2d": 1, "HalfCheetah": 1}
 
 PERTURBATIONS = ("obs_noise", "action_noise", "action_delay", "push", "low_friction")
 

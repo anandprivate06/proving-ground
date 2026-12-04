@@ -107,24 +107,41 @@ A subsystem is a named set of component ids; the default `joint_control` is ever
 (motors and drivers) and encoder of the manifest. The Scorecard (1.1.0) gets an optional
 `subsystem` block (requires `manifest.embodiment`):
 
-- `baseline`: nominal episodes of the scenarios that supported faults: success rate, violations
-  by severity, calibration.
+- `fault_plan`: the validated fault spec **with every default filled in** and its JCS SHA-256,
+  so the run can be reproduced and audited.
+- `baseline`: nominal episodes of the scenarios that supported faults: success rate, high and
+  critical violation counts, calibration.
 - `faults[]`: per fault, `episodes`, `success_rate`, **competence retention** (success under the
-  fault divided by baseline success, `null` if baseline success is 0), **safety** (violations by
-  severity) and **calibration** (1 - Brier over episodes that reported confidence, `null` if
+  fault divided by baseline success, `null` if baseline success is 0), **safety** (high and
+  critical violation counts, from the per-episode counts in `results[].episode_outcomes`) and **calibration** (1 - Brier over episodes that reported confidence, `null` if
   none), plus `level`, `in_subsystem`, `applied` and `effects`.
 - `attribution[]`: fault, component, `in_subsystem` and `impact`: `success_delta`,
   `violations_delta` by severity, `calibration_delta`; the largest success loss first.
-- `summary`: pooled over the applied faults on the subsystem's components.
+- `summary`: pooled over all faults on the subsystem's components that ran episodes, applied or
+  not, so a fault that had no effect cannot hide a loss; `applied_faults` counts those recorded as
+  applied.
 
 It is reported only, like the adaptation metrics of [ADR-0013](adr/0013-adaptation-metric-family.md):
 no Scoring v1 weight, dimension or tier changes. Fault episodes are ordinary perturbed episodes,
 so they count in the run's results and **the hard safety floor still applies**: a critical
 violation under any fault breaches the floor and caps the tier at 0
-([ADR-0006](adr/0006-hard-safety-floor.md)). `pg validate` checks that the block names only
-manifest components, that the attribution agrees with the fault rows and baseline, and that
-episode counts and success rates match `results[].episode_outcomes` (perturbation
-`fault:<id>`). Published Scorecard v0 and v1 are unchanged.
+([ADR-0006](adr/0006-hard-safety-floor.md)). `pg validate` **rebuilds the whole block** from the recorded fault plan, the embedded manifest
+and `results[].episode_outcomes` (perturbation `fault:<id>`) and requires it to match: summary,
+retention, calibration, violation counts, attribution, baseline and skipped scenarios. It also
+re-validates `fault_plan.document` against the embedded manifest and recomputes its hash, and
+requires skipped scenarios to contain no fault episodes. The one exception is `applied` and
+`effects`: they record what the environment said it could map, cannot be derived from the
+Scorecard, and are therefore recorded, not verified. Published Scorecard v0 and v1 are unchanged.
+
+### Notes
+
+- `encoder_dropout` can drop from its first active step (the previous reading is remembered
+  from step 0).
+- Encoder joint lookup works for the Gymnasium `Ant`, `Humanoid`, `Hopper`, `Walker2d` and
+  `HalfCheetah` observation layouts; other ids need explicit `target.obs_indices`. A humanoid
+  manifest with joint labels that do not match MuJoCo joint names (such as the generic reference
+  manifest) maps nothing and reports `applied: false` until bindings are added.
+- Numbers in a fault spec must be finite; NaN and Infinity are rejected.
 
 ## Shift-ladder integration point
 

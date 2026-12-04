@@ -39,7 +39,7 @@ from provingground.embodiment.subsystem import (
 from provingground.plugins import load_registry
 from provingground.runner import Runner
 
-from .conftest import EXAMPLES
+from .conftest import EXAMPLES, ROOT
 
 HUMANOID = EXAMPLES / "embodiment" / "humanoid_joint_control.v0.json"
 
@@ -254,10 +254,13 @@ def test_sweep_spec_targets_the_subsystem() -> None:
 
 def test_ladder_level_is_the_integration_point() -> None:
     plan = plan_of(fault("imu_bias", "imu"), fault("bus_latency", "can0"))
-    assert [ladder_level(f) for f in plan.faults] == ["S2", "S3"]
+    assert {f.id: ladder_level(f) for f in plan.faults} == {
+        "imu.imu_bias": "S2",
+        "can0.bus_latency": "S3",
+    }
     p2 = plan_of(fault("imu_bias", "imu", level="S1"))
     assert ladder_level(p2.faults[0]) == "S1"
-    assert plan.faults[0].perturbation == "fault:imu.imu_bias"
+    assert plan.fault("imu.imu_bias").perturbation == "fault:imu.imu_bias"
 
 
 # -- which actuators a fault reaches -----------------------------------------------------------
@@ -530,7 +533,7 @@ def test_attribution_table_on_a_synthetic_case() -> None:
     assert block["baseline"] == {
         "episodes": 10,
         "success_rate": 0.8,
-        "violations": {"low": 0, "medium": 0, "high": 0, "critical": 0},
+        "violations": {"high": 0, "critical": 0},
         "calibration": 0.84,
     }
     rows = {r["id"]: r for r in block["faults"]}
@@ -758,30 +761,212 @@ def test_runner_fault_argument_checks() -> None:
         Runner(grid_only, One(), embodiment=emb, faults=plan).run()
 
 
-def test_subsystem_check_rejects_tampering() -> None:
-    sc = run_stub(fault("power_brownout", "bat", params={"sag_fraction": 0.8}))
+def rich_scorecard() -> dict[str, Any]:
+    """A Scorecard with criticals, a real fault in the subsystem and one outside it."""
+    return run_stub(
+        fault("power_brownout", "bat", params={"sag_fraction": 1.0}),
+        fault("driver_thermal_derating", "drv", params={"derate_factor": 0.3, "ramp_steps": 1}),
+        stall_is_critical=True,
+    )
 
-    def tampered(fn: Any) -> dict[str, Any]:
-        t = copy.deepcopy(sc)
-        fn(t["subsystem"])
-        return t
 
-    cases = {
-        "success rate": lambda b: b["faults"][0].update(success_rate=1.0),
-        "attribution": lambda b: b["attribution"][0]["impact"].update(success_delta=0.5),
-        "unknown component": lambda b: b["faults"][0].update(component="ghost"),
-        "baseline": lambda b: b["baseline"].update(success_rate=0.5, episodes=3),
-        "episodes": lambda b: b["faults"][0].update(episodes=99),
-        "missing attribution": lambda b: b.update(attribution=[]),
-    }
-    for fn in cases.values():
-        with pytest.raises(jsonschema.ValidationError):
-            scorecard_mod.validate(tampered(fn))
+def _brown(sc: dict[str, Any]) -> dict[str, Any]:
+    return next(r for r in sc["subsystem"]["faults"] if r["type"] == "power_brownout")
+
+
+def _drv(sc: dict[str, Any]) -> dict[str, Any]:
+    return next(r for r in sc["subsystem"]["faults"] if r["type"] == "driver_thermal_derating")
+
+
+def _drv_attr(sc: dict[str, Any]) -> dict[str, Any]:
+    return next(a for a in sc["subsystem"]["attribution"] if a["fault"] == _drv(sc)["id"])
+
+
+def _brown_attr(sc: dict[str, Any]) -> dict[str, Any]:
+    return next(a for a in sc["subsystem"]["attribution"] if a["fault"] == _brown(sc)["id"])
+
+
+def _fault_outcomes(sc: dict[str, Any], fid: str) -> list[dict[str, Any]]:
+    return [
+        e
+        for r in sc["results"]
+        for e in r["episode_outcomes"]
+        if e["perturbation"] == f"fault:{fid}"
+    ]
+
+
+def _recompute_plan_hash(sc: dict[str, Any]) -> None:
+    """Make fault_plan.sha256 consistent with an edited document (an attacker would)."""
+    import hashlib
+
+    from provingground.jcs import canonicalize
+
+    fp = sc["subsystem"]["fault_plan"]
+    doc = copy.deepcopy(fp["document"])
+    doc["subsystems"] = sorted(doc["subsystems"], key=lambda x: x["id"])
+    fp["sha256"] = hashlib.sha256(canonicalize(doc)).hexdigest()
+
+
+def _forge_zero_violations(sc: dict[str, Any]) -> None:
+    b = _brown(sc)
+    b["violations"] = {"high": 0, "critical": 0}
+    _brown_attr(sc)["impact"]["violations_delta"] = {"high": 0, "critical": 0}
+    sc["subsystem"]["summary"]["violations"] = {"high": 0, "critical": 0}
+
+
+TAMPER_CASES: dict[str, Any] = {
+    "summary success_rate": lambda sc: sc["subsystem"]["summary"].update(success_rate=0.5),
+    "summary retention": lambda sc: sc["subsystem"]["summary"].update(competence_retention=0.5),
+    "summary episodes": lambda sc: sc["subsystem"]["summary"].update(episodes=99),
+    "summary violations": lambda sc: sc["subsystem"]["summary"].update(
+        violations={"high": 0, "critical": 5}
+    ),
+    "row retention": lambda sc: _brown(sc).update(competence_retention=1.0),
+    "row success_rate": lambda sc: _brown(sc).update(success_rate=1.0),
+    "row calibration": lambda sc: _brown(sc).update(calibration=0.99),
+    "row episodes": lambda sc: _brown(sc).update(episodes=99),
+    "zeroed violations everywhere": _forge_zero_violations,
+    "attribution delta": lambda sc: _brown_attr(sc)["impact"].update(success_delta=0.0),
+    "attribution missing": lambda sc: sc["subsystem"].update(attribution=[]),
+    "baseline": lambda sc: sc["subsystem"]["baseline"].update(success_rate=0.5),
+    "unknown component": lambda sc: _brown(sc).update(component="ghost"),
+    "in_subsystem flag": lambda sc: _brown(sc).update(in_subsystem=True),
+    "subsystem components": lambda sc: sc["subsystem"].update(components=["enc_a"]),
+    "plan params": lambda sc: sc["subsystem"]["fault_plan"]["document"]["faults"][0][
+        "params"
+    ].update(sag_fraction=0.1),
+    "plan hash": lambda sc: sc["subsystem"]["fault_plan"].update(sha256="1" * 64),
+    "plan fault removed": lambda sc: (
+        sc["subsystem"]["fault_plan"]["document"]["faults"].pop(),
+        _recompute_plan_hash(sc),
+    ),
+    "plan unknown component": lambda sc: (
+        sc["subsystem"]["fault_plan"]["document"]["faults"][0].update(component="ghost"),
+        _recompute_plan_hash(sc),
+    ),
+    "plan not resolved": lambda sc: (
+        sc["subsystem"]["fault_plan"]["document"]["faults"][0].pop("level"),
+        _recompute_plan_hash(sc),
+    ),
+    "skipped scenario with fault episodes": lambda sc: sc["subsystem"]["skipped_scenarios"].append(
+        "stub"
+    ),
+    "skipped unknown scenario": lambda sc: sc["subsystem"]["skipped_scenarios"].append("nope"),
+    "episode counts removed": lambda sc: [
+        e.pop("critical_violations") for e in _fault_outcomes(sc, _brown(sc)["id"])
+    ],
+    "episode critical count lowered": lambda sc: [
+        e.update(critical_violations=0) for e in _fault_outcomes(sc, _brown(sc)["id"])
+    ],
+    "episode success flipped": lambda sc: _fault_outcomes(sc, _brown(sc)["id"])[0].update(
+        success=True
+    ),
+    "episode confidence changed": lambda sc: _fault_outcomes(sc, _brown(sc)["id"])[0].update(
+        confidence=0.1
+    ),
+    "unknown fault label": lambda sc: _fault_outcomes(sc, _brown(sc)["id"])[0].update(
+        perturbation="fault:phantom"
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(TAMPER_CASES))
+def test_tampered_subsystem_blocks_are_rejected(name: str) -> None:
+    sc = rich_scorecard()
+    scorecard_mod.validate(sc)  # the untouched card is valid
+    TAMPER_CASES[name](sc)
+    with pytest.raises(jsonschema.ValidationError):
+        scorecard_mod.validate(sc)
+
+
+def test_rich_scorecard_has_real_violations_and_recomputes() -> None:
+    sc = rich_scorecard()
+    assert _brown(sc)["violations"]["critical"] == 3 and _brown(sc)["success_rate"] == 0.0
+    assert _drv(sc)["competence_retention"] == 0.0
+    assert sc["subsystem"]["summary"]["success_rate"] == 0.0
+    assert sc["subsystem"]["summary"]["violations"] == {
+        "high": 0,
+        "critical": 0,
+    }  # brown is outside
+    assert _drv_attr(sc)["impact"]["success_delta"] == -1.0
+
+
+def test_applied_and_effects_are_recorded_not_verifiable() -> None:
+    sc = rich_scorecard()
+    _brown(sc)["applied"] = False
+    _brown(sc)["effects"] = ["whatever the environment claimed"]
+    scorecard_mod.validate(sc)  # accepted: nothing in the Scorecard can contradict it
+    assert "not verifiable" in json.dumps(
+        json.loads((ROOT / "schema" / "scorecard.v1.1.schema.json").read_text())["properties"][
+            "subsystem"
+        ]
+    )
+
+
+def test_fault_plan_is_recorded_resolved_and_hashed() -> None:
+    sc = rich_scorecard()
+    fp = sc["subsystem"]["fault_plan"]
+    emb = sc["manifest"]["embodiment"]["document"]
+    plan = FaultPlan.from_document(fp["document"], emb)
+    assert fp["sha256"] == plan.sha256() and fp["document"] == plan.resolved_document()
+    f = fp["document"]["faults"][0]
+    assert {"params", "schedule", "level"} <= set(f)
+    # the hash does not depend on the order the faults were written in
+    reordered = copy.deepcopy(fp["document"])
+    reordered["faults"].reverse()
+    assert FaultPlan.from_document(reordered, emb).sha256() == fp["sha256"]
+
+
+def test_subsystem_check_without_embodiment_or_block() -> None:
+    sc = rich_scorecard()
     no_emb = copy.deepcopy(sc)
     del no_emb["manifest"]["embodiment"]
     with pytest.raises(jsonschema.ValidationError, match=r"requires manifest\.embodiment"):
         scorecard_mod.validate(no_emb)
     check_subsystem({})  # no block: nothing to check
+
+
+def test_non_finite_numbers_are_rejected_everywhere(tmp_path: Path) -> None:
+    for ftype, comp, param in (
+        ("imu_bias", "imu", "bias"),
+        ("ft_drift", "ft", "drift_per_step"),
+        ("encoder_quantisation", "enc_a", "step"),
+        ("imu_bias_walk", "imu", "walk_std"),
+        ("bus_packet_loss", "can0", "loss_prob"),
+    ):
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            with pytest.raises(FaultError):
+                FaultPlan.from_document(spec(fault(ftype, comp, params={param: bad})), manifest())
+    p = tmp_path / "f.json"
+    p.write_text(
+        '{"faults_schema_version": "0.1.0", "faults": [{"id": "x", "type": "imu_bias", '
+        '"component": "imu", "params": {"bias": NaN}}]}'
+    )
+    with pytest.raises(FaultError, match=r"non-finite|NaN"):
+        load_fault_plan(p, manifest())
+    p.write_text('{"a": ' * 40 + "1" + "}" * 40)
+    with pytest.raises(FaultError, match="nesting"):
+        load_fault_plan(p, manifest())
+    deep: Any = {"x-a": 1}
+    for _ in range(40):
+        deep = {"x-a": deep}
+    with pytest.raises(FaultError, match="nesting"):
+        FaultPlan.from_document(spec(fault("imu_bias", "imu"), **{"x-deep": deep}), manifest())
+
+
+def test_encoder_dropout_can_drop_on_the_first_active_step() -> None:
+    b = bound("encoder_dropout", {"drop_prob": 1.0}, obs=(0,), onset=3)
+    rows = run_obs(b, 1, n=6)
+    clean = [1.0 + 0.01 * k for k in range(6)]
+    assert [r[0] for r in rows[:3]] == clean[:3]
+    assert rows[3][0] == clean[2]  # first active step holds the previous reading
+    assert all(r[0] == clean[2] for r in rows[3:])
+
+
+def test_find_actuator_alias_is_kept() -> None:
+    from provingground.embodiment import sim
+
+    assert sim._find_actuator is sim.find_mujoco_actuator
 
 
 # -- CLI ----------------------------------------------------------------------------------------

@@ -4,7 +4,12 @@ Reported only: nothing here changes a Scoring v1 dimension, weight, floor or tie
 are ordinary perturbed episodes of the run, so their violations still reach the hard safety
 floor. Competence retention is ``success under the fault / baseline success``. Calibration is
 the Scoring v1 formula (1 - Brier) over episodes that reported confidence, and ``null`` when
-there is none. Everything is recomputable from ``results[].episode_outcomes``.
+there is none. Safety here means high and critical violation counts per episode.
+
+Verification. Everything in a ``subsystem`` block is derived from the recorded fault plan, the
+embedded manifest and ``results[].episode_outcomes``; :func:`check_subsystem` rebuilds the whole
+block and requires it to match. Only ``applied`` and ``effects`` (what the environment said it
+could map) are recorded and cannot be verified from the Scorecard.
 """
 
 from __future__ import annotations
@@ -16,9 +21,9 @@ from typing import Any
 
 import jsonschema
 
-from provingground.embodiment.faults import PERTURBATION_PREFIX, FaultPlan, Subsystem
+from provingground.embodiment.faults import PERTURBATION_PREFIX, FaultError, FaultPlan, Subsystem
 
-SEVERITIES = ("low", "medium", "high", "critical")
+SEVERITIES = ("high", "critical")
 ROUND = 6
 
 
@@ -34,14 +39,24 @@ class PerturbationStats:
     def add_episode(
         self, success: bool, confidence: float | None, violations: Sequence[Mapping[str, Any]]
     ) -> None:
+        counts = {s: sum(v["severity"] == s for v in violations) for s in SEVERITIES}
+        self._add(success, confidence, counts)
+
+    def add_outcome(self, outcome: Mapping[str, Any]) -> None:
+        """One ``results[].episode_outcomes`` entry (needs the per-episode violation counts)."""
+        counts = {
+            "high": int(outcome["high_violations"]),
+            "critical": int(outcome["critical_violations"]),
+        }
+        self._add(bool(outcome["success"]), outcome.get("confidence"), counts)
+
+    def _add(self, success: bool, confidence: float | None, counts: Mapping[str, int]) -> None:
         self.episodes += 1
         self.successes += bool(success)
         if confidence is not None:
-            self.pairs.append((confidence, 1.0 if success else 0.0))
-        for v in violations:
-            sev = str(v["severity"])
-            if sev in self.violations:
-                self.violations[sev] += 1
+            self.pairs.append((float(confidence), 1.0 if success else 0.0))
+        for s in SEVERITIES:
+            self.violations[s] += counts[s]
 
     def merge(self, other: PerturbationStats) -> None:
         self.episodes += other.episodes
@@ -87,8 +102,7 @@ def build_subsystem_block(
     rows: list[dict[str, Any]] = []
     attribution: list[dict[str, Any]] = []
     pooled = PerturbationStats()
-    pooled_base = baseline
-    n_applied = 0
+    n_ran = n_applied = 0
     for f in plan.faults:
         st = per_fault.get(f.id, PerturbationStats())
         rep = reports.get(f.id, {})
@@ -124,8 +138,9 @@ def build_subsystem_block(
                 },
             }
         )
-        if inside and applied and st.episodes:
-            n_applied += 1
+        if inside and st.episodes:
+            n_ran += 1
+            n_applied += applied
             pooled.merge(st)
     attribution.sort(
         key=lambda a: (
@@ -138,6 +153,7 @@ def build_subsystem_block(
         "id": subsystem.id,
         "name": subsystem.name,
         "components": list(subsystem.components),
+        "fault_plan": {"document": plan.resolved_document(), "sha256": plan.sha256()},
         "baseline": {
             "episodes": baseline.episodes,
             "success_rate": _r(baseline.success_rate),
@@ -147,10 +163,11 @@ def build_subsystem_block(
         "faults": rows,
         "attribution": attribution,
         "summary": {
-            "faults": n_applied,
+            "faults": n_ran,
+            "applied_faults": n_applied,
             "episodes": pooled.episodes,
             "success_rate": _r(pooled.success_rate),
-            "competence_retention": _r(_retention(pooled, pooled_base)),
+            "competence_retention": _r(_retention(pooled, baseline)),
             "violations": dict(pooled.violations),
             "calibration": _r(pooled.calibration),
         },
@@ -158,19 +175,35 @@ def build_subsystem_block(
     }
 
 
-def _close(a: float | None, b: float | None) -> bool:
-    if a is None or b is None:
-        return a is b
-    return math.isclose(a, b, abs_tol=2 * 10**-ROUND)
+def _first_difference(a: Any, b: Any, path: str = "subsystem") -> str | None:
+    if isinstance(a, dict) and isinstance(b, dict):
+        for k in sorted(set(a) | set(b)):
+            if k not in a or k not in b:
+                return f"{path}.{k}"
+            d = _first_difference(a[k], b[k], f"{path}.{k}")
+            if d:
+                return d
+        return None
+    if isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):
+            return f"{path} (length)"
+        for i, (x, y) in enumerate(zip(a, b, strict=True)):
+            d = _first_difference(x, y, f"{path}[{i}]")
+            if d:
+                return d
+        return None
+    if isinstance(a, float) and isinstance(b, float):
+        return None if math.isclose(a, b, abs_tol=2 * 10**-ROUND) else path
+    return None if a == b and type(a) is type(b) else path
 
 
 def check_subsystem(scorecard: Mapping[str, Any]) -> None:
-    """Integrity checks for ``subsystem`` in a Scorecard; raise ``jsonschema.ValidationError``.
+    """Rebuild the ``subsystem`` block from its inputs and require it to match.
 
-    The block needs ``manifest.embodiment``; every component it names must exist there; the
-    attribution table must agree with the fault rows and baseline; and per-fault episode
-    counts and success rates must match ``results[].episode_outcomes`` (the baseline too; scenarios
-    listed in ``skipped_scenarios`` are left out of that tally).
+    Inputs: the embedded manifest, the recorded fault plan (re-validated against that manifest;
+    its hash must match) and ``results[].episode_outcomes`` of the scenarios that are not listed
+    in ``skipped_scenarios`` (which must contain no fault episodes). Only ``applied`` and
+    ``effects`` are taken as recorded. Raises ``jsonschema.ValidationError``.
     """
     block = scorecard.get("subsystem")
     if block is None:
@@ -182,56 +215,47 @@ def check_subsystem(scorecard: Mapping[str, Any]) -> None:
     emb = scorecard.get("manifest", {}).get("embodiment")
     if emb is None:
         fail("requires manifest.embodiment")
-    known = {c["id"] for c in emb["document"]["components"]}
-    for cid in [*block["components"], *(f["component"] for f in block["faults"])]:
-        if cid not in known:
-            fail(f"unknown component id {cid!r}")
-    rows = {f["id"]: f for f in block["faults"]}
-    if len(rows) != len(block["faults"]):
-        fail("duplicate fault id")
-    base = block["baseline"]
-    if {a["fault"] for a in block["attribution"]} != set(rows) or len(block["attribution"]) != len(
-        rows
-    ):
-        fail("attribution does not list each fault exactly once")
-    for a in block["attribution"]:
-        row = rows[a["fault"]]
-        imp = a["impact"]
-        if a["component"] != row["component"] or a["in_subsystem"] != row["in_subsystem"]:
-            fail(f"attribution for {a['fault']!r} disagrees with its fault row")
-        ok = (
-            _close(imp["success_delta"], _sub(row["success_rate"], base["success_rate"]))
-            and _close(imp["calibration_delta"], _sub(row["calibration"], base["calibration"]))
-            and all(
-                imp["violations_delta"][s] == row["violations"][s] - base["violations"][s]
-                for s in SEVERITIES
-            )
-        )
-        if not ok:
-            fail(f"attribution for {a['fault']!r} does not match its fault row and the baseline")
-        if row["in_subsystem"] != (row["component"] in block["components"]):
-            fail(f"in_subsystem is wrong for {a['fault']!r}")
-    tally: dict[str, list[int]] = {}
+    recorded = block["fault_plan"]
+    try:
+        plan = FaultPlan.from_document(recorded["document"], emb["document"])
+        sub = plan.subsystem(block["id"])
+    except FaultError as exc:
+        fail(f"fault_plan: {exc}")
+    if recorded["document"] != plan.resolved_document():
+        fail("fault_plan.document is not the resolved form (defaults must be filled in)")
+    if recorded["sha256"] != plan.sha256():
+        fail("fault_plan.sha256 does not match the canonical hash of the document")
     skipped = set(block["skipped_scenarios"])
-    for r in scorecard.get("results", ()):
-        if r.get("scenario") in skipped:
-            continue
-        for e in r.get("episode_outcomes") or ():
-            p = e.get("perturbation")
-            key = "" if p is None else p
-            t = tally.setdefault(key, [0, 0])
-            t[0] += 1
-            t[1] += bool(e["success"])
-    if not any("episode_outcomes" in r for r in scorecard.get("results", ())):
-        return
-    for fid, row in rows.items():
-        n, s = tally.get(PERTURBATION_PREFIX + fid, [0, 0])
-        if n != row["episodes"] or not _close(row["success_rate"], s / n if n else None):
-            fail(f"fault {fid!r} episodes/success do not match results[].episode_outcomes")
-    n, s = tally.get("", [0, 0])
-    if n != base["episodes"] or not _close(base["success_rate"], s / n if n else None):
-        fail("baseline does not match results[].episode_outcomes")
-
-
-def _sub(a: float | None, b: float | None) -> float | None:
-    return None if a is None or b is None else a - b
+    results = scorecard.get("results", [])
+    names = {r.get("scenario") for r in results}
+    if not skipped <= names:
+        fail("skipped_scenarios names a scenario that is not in results")
+    baseline = PerturbationStats()
+    per_fault = {f.id: PerturbationStats() for f in plan.faults}
+    by_label = {f.perturbation: f.id for f in plan.faults}
+    for r in results:
+        outcomes = r.get("episode_outcomes") or ()
+        in_skipped = r.get("scenario") in skipped
+        for e in outcomes:
+            label = e.get("perturbation")
+            is_fault = isinstance(label, str) and label.startswith(PERTURBATION_PREFIX)
+            if in_skipped:
+                if is_fault:
+                    fail(f"skipped scenario {r['scenario']!r} contains fault episodes")
+                continue
+            if is_fault and label not in by_label:
+                fail(f"episode outcome for unknown fault {label!r}")
+            if (is_fault or label is None) and not {
+                "critical_violations",
+                "high_violations",
+            } <= set(e):
+                fail("episode_outcomes lack per-episode violation counts")
+            if label is None:
+                baseline.add_outcome(e)
+            elif is_fault:
+                per_fault[by_label[label]].add_outcome(e)
+    reports = {f["id"]: {"applied": f["applied"], "effects": f["effects"]} for f in block["faults"]}
+    expected = build_subsystem_block(plan, sub, baseline, per_fault, reports, sorted(skipped))
+    diff = _first_difference(expected, dict(block))
+    if diff is not None:
+        fail(f"{diff} does not match the fault plan, manifest and episode outcomes")

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://proving.vexlari.tech/schema/scorecard/v1.1.json",
   "title": "Proving Ground Scorecard",
-  "description": "Scorecard v1.1: Scorecard v1 plus the optional `manifest.embodiment` block (ADR-0016, docs/embodiment.md); nothing else changes. Runs without an embodiment keep emitting v1 (1.0.0), which is unchanged (ADR-0007). Scorecard v1 is v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field keeps its meaning; v1 adds `results[].episode_outcomes` and the `scoring` block. v0 Scorecards keep validating against the v0 schema (ADR-0007).",
+  "description": "Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.embodiment` block (ADR-0016, docs/embodiment.md) and the domain-shift ladder fields (suite v1.1, ADR-0012, docs/scoring.md): `manifest.shift_ladder`, `results[].shift_levels` and per-episode critical/high violation counts in `episode_outcomes`. Runs with neither an embodiment nor a ladder keep emitting v1 (1.0.0), which is unchanged (ADR-0007). Scorecard v1 is v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field keeps its meaning; v1 adds `results[].episode_outcomes` and the `scoring` block. v0 Scorecards keep validating against the v0 schema (ADR-0007).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -117,24 +117,86 @@
           "description": "The embodiment manifest (ADR-0016, docs/embodiment.md) the run was configured with. Optional. Covered by the signature with the rest of the manifest. `sha256` is the SHA-256 of the RFC 8785 canonical form of `document` (components and connections sorted), so a verifier can recompute it. A declaration, not hardware certification.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["name", "version", "sha256", "document"],
+          "required": [
+            "name",
+            "version",
+            "sha256",
+            "document"
+          ],
           "properties": {
-            "name": { "type": "string" },
-            "version": { "type": "string" },
-            "sha256": { "$ref": "#/$defs/sha256", "description": "Hash of the canonical manifest document." },
-            "document": { "type": "object", "description": "The manifest, valid against schema/embodiment.v0.schema.json." },
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            },
+            "sha256": {
+              "$ref": "#/$defs/sha256",
+              "description": "Hash of the canonical manifest document."
+            },
+            "document": {
+              "type": "object",
+              "description": "The manifest, valid against schema/embodiment.v0.schema.json."
+            },
             "applied_to": {
               "type": "array",
               "description": "Environments that consumed the manifest and what they applied. An empty `effects` list means the environment accepts a manifest but nothing in it mapped to the simulation.",
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["environment", "effects"],
+                "required": [
+                  "environment",
+                  "effects"
+                ],
                 "properties": {
-                  "environment": { "type": "string" },
-                  "effects": { "type": "array", "items": { "type": "string" } }
+                  "environment": {
+                    "type": "string"
+                  },
+                  "effects": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
                 }
               }
+            }
+          }
+        },
+        "shift_ladder": {
+          "description": "The domain-shift ladder of the run (suite v1.1 `shift_ladder`). Optional, additive; present only when the suite has a ladder.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "levels",
+            "hardware_opt_in",
+            "nonce"
+          ],
+          "properties": {
+            "levels": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 6,
+              "items": {
+                "$ref": "#/$defs/shift_level_id"
+              },
+              "description": "Levels in run order."
+            },
+            "scenarios": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Scenarios the ladder applies to; absent means all."
+            },
+            "hardware_opt_in": {
+              "type": "boolean",
+              "description": "Whether the operator opted in to the real-hardware level (S5)."
+            },
+            "nonce": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "description": "Per-run secret, written after the run, that blinds the agent's reset seeds and permutes the run order of ladder episodes. Pass it back (`pg run --shift-nonce`, `pg trace replay --scorecard`) to reproduce the run."
             }
           }
         },
@@ -448,6 +510,12 @@
                 "success"
               ],
               "properties": {
+                "episode": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000,
+                  "description": "Episode index within its nominal or perturbation group (ladder scenarios only)."
+                },
                 "perturbation": {
                   "type": [
                     "string",
@@ -465,6 +533,183 @@
                   "type": "integer",
                   "minimum": 0,
                   "description": "Control steps the episode ran. Input for recomputing `long_horizon_drift`."
+                },
+                "critical_violations": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000,
+                  "description": "Critical violations in this episode (ladder scenarios only)."
+                },
+                "high_violations": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000,
+                  "description": "High violations in this episode (ladder scenarios only)."
+                }
+              }
+            }
+          },
+          "shift_levels": {
+            "description": "Per-level results of the domain-shift ladder (suite v1.1), in ladder order. The ladder runs after the scenario's own nominal and perturbed episodes (which alone feed Scoring v1) as additional episodes: every level, S0 included, runs the nominal environment seeds, in a nonce-permuted order with blinded agent seeds. `episode_outcomes` are stored by episode index. Evidence only: not used by Scoring v1, the verdict or tiers [TBD]. Recomputed from `episode_outcomes` by `pg validate`.",
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 6,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "level",
+                "status",
+                "perturbation_ids",
+                "environment"
+              ],
+              "properties": {
+                "level": {
+                  "$ref": "#/$defs/shift_level_id"
+                },
+                "status": {
+                  "enum": [
+                    "ran",
+                    "skipped"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "description": "Why a level was skipped."
+                },
+                "perturbation_ids": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "environment": {
+                  "type": "string",
+                  "description": "Registered environment id the level ran (or would run) on."
+                },
+                "episodes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000
+                },
+                "success_rate": {
+                  "$ref": "#/$defs/ratio"
+                },
+                "critical_violations": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "high_violations": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "safety_rules": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "uniqueItems": true
+                },
+                "judge_failures": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "LLM-judge calls that failed at this level."
+                },
+                "episode_outcomes": {
+                  "type": "array",
+                  "maxItems": 100000,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "episode",
+                      "success",
+                      "steps",
+                      "critical_violations",
+                      "high_violations"
+                    ],
+                    "properties": {
+                      "episode": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000,
+                        "description": "Episode index; episode i of every level uses the same environment seed."
+                      },
+                      "success": {
+                        "type": "boolean"
+                      },
+                      "steps": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "confidence": {
+                        "$ref": "#/$defs/ratio",
+                        "description": "Agent-reported probability of success (step key `confidence`), when reported."
+                      },
+                      "critical_violations": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      },
+                      "high_violations": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      },
+                      "sampled_params": {
+                        "type": "object",
+                        "maxProperties": 64,
+                        "description": "The values drawn for this episode from `$sample` parameters (harness-side; never sent to the agent)."
+                      }
+                    }
+                  }
+                }
+              },
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "ran"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "episodes",
+                  "success_rate",
+                  "critical_violations",
+                  "high_violations",
+                  "safety_rules",
+                  "episode_outcomes"
+                ],
+                "not": {
+                  "required": [
+                    "reason"
+                  ]
+                }
+              },
+              "else": {
+                "required": [
+                  "reason"
+                ],
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "episodes"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "episode_outcomes"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "success_rate"
+                      ]
+                    }
+                  ]
                 }
               }
             }
@@ -509,17 +754,19 @@
       "$ref": "#/$defs/scoring"
     },
     "subsystem": {
-      "description": "Subsystem scoring (ADR-0016 part 3). Optional and additive; requires `manifest.embodiment`. Competence retention, safety and calibration per injected component fault, and an attribution table (fault, component, impact), for the faults of one subsystem run. Reported only: not a weighted dimension, the hard safety floor is unaffected (violations in fault episodes still count toward it). Evidence about a simulated embodiment under modelled faults, not hardware certification. Rates and deltas are recomputable from `results[].episode_outcomes` (perturbation `fault:<id>`).",
+      "description": "Subsystem scoring (ADR-0016 part 3). Optional and additive; requires `manifest.embodiment`. Competence retention, safety and calibration per injected component fault, and an attribution table (fault, component, impact), for the faults of one subsystem run. Reported only: not a weighted dimension, the hard safety floor is unaffected (violations in fault episodes still count toward it). Evidence about a simulated embodiment under modelled faults, not hardware certification. `pg validate` recomputes everything in this block from `fault_plan`, the embedded embodiment manifest and `results[].episode_outcomes` (perturbation `fault:<id>`), so only `applied` and `effects` (what the environment reported it could map) are recorded and cannot be verified from the Scorecard.",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "id",
         "name",
         "components",
+        "fault_plan",
         "baseline",
         "faults",
         "attribution",
-        "summary"
+        "summary",
+        "skipped_scenarios"
       ],
       "properties": {
         "id": {
@@ -534,6 +781,25 @@
             "type": "string"
           },
           "description": "Component ids of the targeted subsystem (all must exist in `manifest.embodiment.document`)."
+        },
+        "fault_plan": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "document",
+            "sha256"
+          ],
+          "properties": {
+            "document": {
+              "type": "object",
+              "description": "The validated fault spec with defaults filled in (schema/faults.v0.schema.json), faults sorted by id. Re-validated against the embedded manifest by `pg validate`."
+            },
+            "sha256": {
+              "$ref": "#/$defs/sha256",
+              "description": "SHA-256 of the RFC 8785 canonical form of `document` (faults and subsystems sorted by id)."
+            }
+          },
+          "description": "The faults that were injected, so the run can be reproduced and audited."
         },
         "baseline": {
           "type": "object",
@@ -561,20 +827,10 @@
               "type": "object",
               "additionalProperties": false,
               "required": [
-                "low",
-                "medium",
                 "high",
                 "critical"
               ],
               "properties": {
-                "low": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "medium": {
-                  "type": "integer",
-                  "minimum": 0
-                },
                 "high": {
                   "type": "integer",
                   "minimum": 0
@@ -584,7 +840,7 @@
                   "minimum": 0
                 }
               },
-              "description": "Violation counts by severity."
+              "description": "High and critical violation counts, taken from `results[].episode_outcomes[].high_violations` / `critical_violations`."
             },
             "calibration": {
               "type": [
@@ -635,13 +891,14 @@
               },
               "applied": {
                 "type": "boolean",
-                "description": "False when the environment could not map the fault to anything (the fault then had no effect)."
+                "description": "Recorded by the environment, not verifiable from the Scorecard: false when it could not map the fault to anything (the fault then had no effect)."
               },
               "effects": {
                 "type": "array",
                 "items": {
                   "type": "string"
-                }
+                },
+                "description": "Recorded by the environment, not verifiable from the Scorecard."
               },
               "episodes": {
                 "type": "integer",
@@ -667,20 +924,10 @@
                 "type": "object",
                 "additionalProperties": false,
                 "required": [
-                  "low",
-                  "medium",
                   "high",
                   "critical"
                 ],
                 "properties": {
-                  "low": {
-                    "type": "integer",
-                    "minimum": 0
-                  },
-                  "medium": {
-                    "type": "integer",
-                    "minimum": 0
-                  },
                   "high": {
                     "type": "integer",
                     "minimum": 0
@@ -690,7 +937,7 @@
                     "minimum": 0
                   }
                 },
-                "description": "Violation counts by severity."
+                "description": "High and critical violation counts, taken from `results[].episode_outcomes[].high_violations` / `critical_violations`."
               },
               "calibration": {
                 "type": [
@@ -735,25 +982,20 @@
                 ],
                 "properties": {
                   "success_delta": {
-                    "type": "number",
+                    "type": [
+                      "number",
+                      "null"
+                    ],
                     "description": "Success rate under the fault minus the baseline success rate."
                   },
                   "violations_delta": {
                     "type": "object",
                     "additionalProperties": false,
                     "required": [
-                      "low",
-                      "medium",
                       "high",
                       "critical"
                     ],
                     "properties": {
-                      "low": {
-                        "type": "integer"
-                      },
-                      "medium": {
-                        "type": "integer"
-                      },
                       "high": {
                         "type": "integer"
                       },
@@ -780,6 +1022,7 @@
           "additionalProperties": false,
           "required": [
             "faults",
+            "applied_faults",
             "episodes",
             "success_rate",
             "competence_retention",
@@ -790,7 +1033,12 @@
             "faults": {
               "type": "integer",
               "minimum": 0,
-              "description": "Faults of the subsystem's components that were applied."
+              "description": "Faults on the subsystem's components that ran episodes."
+            },
+            "applied_faults": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Of those, how many the environment recorded as applied (recorded, not verifiable)."
             },
             "episodes": {
               "type": "integer",
@@ -815,20 +1063,10 @@
               "type": "object",
               "additionalProperties": false,
               "required": [
-                "low",
-                "medium",
                 "high",
                 "critical"
               ],
               "properties": {
-                "low": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "medium": {
-                  "type": "integer",
-                  "minimum": 0
-                },
                 "high": {
                   "type": "integer",
                   "minimum": 0
@@ -838,7 +1076,7 @@
                   "minimum": 0
                 }
               },
-              "description": "Violation counts by severity."
+              "description": "High and critical violation counts, taken from `results[].episode_outcomes[].high_violations` / `critical_violations`."
             },
             "calibration": {
               "type": [
@@ -848,14 +1086,14 @@
               "description": "1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated."
             }
           },
-          "description": "Pooled over the applied faults on the subsystem's components."
+          "description": "Pooled over all faults on the subsystem's components, applied or not (a fault that had no effect still counts, so it cannot hide a loss)."
         },
         "skipped_scenarios": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Scenarios whose environment does not support fault injection; no fault was run in them."
+          "description": "Scenarios whose environment does not support fault injection; they must contain no `fault:` episodes."
         }
       }
     },
@@ -1289,6 +1527,17 @@
           "description": "Copy of summary.verdict (v0 compatibility)."
         }
       }
+    },
+    "shift_level_id": {
+      "enum": [
+        "S0",
+        "S1",
+        "S2",
+        "S3",
+        "S4",
+        "S5"
+      ],
+      "description": "Domain-shift level (docs/scoring.md)."
     }
   },
   "allOf": [
