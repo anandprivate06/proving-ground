@@ -61,6 +61,13 @@ written to Scorecards or reports.
 Self-contained: no scripts, no external assets, a `default-src 'none'` Content Security
 Policy, and every value escaped.
 
+## Embodiment manifests and URDF/MJCF import
+A manifest is untrusted input: JSON is size-, depth- and finiteness-capped and validated against
+a JSON Schema plus cross-reference rules before use, and declared limits can only tighten an
+environment's own bounds. The URDF/MJCF importers reject DOCTYPE and entity declarations (XXE,
+entity expansion), non-UTF-8 input, oversized files and excessive element counts before the
+`defusedxml` parser runs (itself forbidding DTDs). See [Embodiment manifest](embodiment.md).
+
 ## Signatures
 `pg verify` checks a hosted-service signature over the RFC 8785 canonical JSON of the
 Scorecard (without `signature`). The signature value must be strict, unpadded base64url

@@ -21,3 +21,10 @@ Real robots differ in components and limits, and real deployments see component 
 - A common vocabulary for customer pilots.
 - Fault models are simplifications; results show sensitivity to the modelled faults, not real reliability.
 - Fault-mode definitions need robotics-safety review **[VALIDATE]**.
+
+## Implementation status (4 Dec 2026, additive; the decision above is unchanged)
+Embodiment manifest **v0** is implemented: schema `schema/embodiment.v0.schema.json`, loader,
+validation, JCS hash, derived simulation parameters, URDF and MJCF skeleton import, the
+`manifest.embodiment` Scorecard block, `pg embodiment check|import` and `pg run --embodiment`.
+See [Embodiment manifest](../embodiment.md). Not yet implemented: declared fault modes, component
+fault injection (point 2) and subsystem scoring (point 3).
