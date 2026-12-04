@@ -30,8 +30,12 @@ jobs:
   mujoco:
     # Robotics suites (manipulation-basic, locomotion-robustness) with the mujoco extra:
     # the full test suite plus one CLI run of each suite with its reference agent.
+    # Timeout raised from 10 (superseded 2026-12-04): on 4 Dec the job took 6m53s on main
+    # (13f34bc) and then over 10 min on PRs #62 and #63 with the same tests (runner speed:
+    # pytest 5m14s -> about 8m10s), cancelling the last demo step. The demo steps keep their own
+    # 600 s budgets.
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
