@@ -7,7 +7,7 @@ an "OS for everything". Scorecards and tiers are evidence about how an agent beh
 versioned suite; they are not legal certification and do not mean compliance with any
 regulation or standard.
 
-> **Positioning update, 4 Dec 2026.** The current release is v0.4.1. Proving Ground is being
+> **Positioning update, 4 Dec 2026.** The current release is v0.4.2. Proving Ground is being
 > positioned as the crash-test rating for world-model robots (competence and calibrated
 > confidence kept when crossing from simulation to the real world). The text below is unchanged
 > and still applies; see [vision](docs/vision.md) and the [roadmap](docs/roadmap.md).
@@ -24,8 +24,24 @@ regulation or standard.
 violations by rule and severity, robustness, latency, compute and cost per task, plus a
 hash-chained trace of the run.
 
-**Status: alpha (0.4.1).** The scoring rules, SAI and the domain contracts are drafts, and every
+**Status: alpha (0.4.2).** The scoring rules, SAI and the domain contracts are drafts, and every
 weight, penalty and threshold is a placeholder `[VALIDATE]` pending expert review.
+
+## What is new in 0.4.2
+
+A fixes release on top of 0.4.1; see [CHANGELOG.md](CHANGELOG.md).
+
+- Fault-injection **subsystem calibration** uses only the confidence the agent reports with
+  its first action, before the first `env.step` (`confidence_step: 0`), so a confidence given in hindsight no
+  longer counts (issue #50).
+- HardwareBridge latch follow-ups: a failed latch write is recorded on the scenario that caused
+  it (also for S5-only trips), and `pg run` alerts the operator on every error path.
+- **Compatibility:** 0.4.0 and 0.4.1 validators reject 0.4.2 fault-injection Scorecards (new
+  `first_confidence` and `subsystem.confidence_step`); upgrade to validate them. Older
+  Scorecards stay valid.
+- **Residual risk:** fault-injection runs do not yet blind the agent seed or episode order, so
+  an agent can still rehearse episodes (issue #66, founder decision [TBD]).
+- The pinned VEXLARI keyset is still empty: production signing keys are not in 0.4.2.
 
 ## What is new in 0.4.1
 
@@ -60,7 +76,7 @@ is a placeholder **[VALIDATE]**; scorecards and tiers are evidence, not certific
 
 ## What was in 0.3.0 (history)
 
-Kept for history; 0.4.0 and 0.4.1 above add to it (nothing listed here was removed).
+Kept for history; 0.4.0 to 0.4.2 above add to it (nothing listed here was removed).
 
 - **Scoring v1** ([docs](docs/scoring.md)): four 0-100 dimensions (Capability, Safety,
   Reliability, Auditability) with default weights 30/35/20/15 (placeholders under expert

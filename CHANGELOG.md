@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-04
+
+Highlights: a fixes release on top of 0.4.1 (additive). The fault-injection `subsystem` block's calibration uses only the confidence reported with the agent's first action, before the first `env.step` (issue #50, ADR-0016 amendment); HardwareBridge latch follow-ups from the #46 and #63 reviews (issues #52, #67); docs and tests cleanups (issues #51, #56, #58); the CI `mujoco` job timeout was raised. Every number is still a placeholder **[VALIDATE]**; Scorecards and tiers are evidence, not certification.
+
+**Compatibility.** 0.4.0 and 0.4.1 validators reject 0.4.2 fault-injection Scorecards: Scorecard 1.1.0 gained the optional properties `results[].episode_outcomes[].first_confidence` and `subsystem.confidence_step` without a `schema_version` bump (the 1.1.0 precedent of ADR-0021 and the ADR-0012 amendment; the schema has `additionalProperties: false`). Upgrade to validate them. Older Scorecards, verified ones included, stay valid under 0.4.2; a `subsystem` block without `confidence_step` is recomputed with the old last-value rule and `pg validate` prints a note. Other runs (no fault injection) write nothing new.
+
+**Residual risk.** Fault-injection runs do not blind the agent seed or the episode order (the shift ladder does): `agent.reset` gets the public, deterministic environment seed, so an agent can rehearse episodes and report a matching step-0 confidence. With the default `onset_step` of 10 [VALIDATE] the step-0 confidence mostly measures the agent's prior. Blinding fault runs is issue #66, a founder decision [TBD] on the scoring and schema impact. Scoring v1's Reliability `calibration` still uses the last confidence of each episode (founder question [TBD]).
+
+**Signing keys.** The pinned VEXLARI production keyset is still empty in 0.4.2, so no Scorecard validates as VEXLARI-verified with this release. [TBD: the release that pins them.]
+
+**Hosts** (the hosted service):
+1. The cloud holdout rebuild allow-list rejects fault-injection runs at the top level today, so no change is needed there for 0.4.2.
+2. The cloud pin bump to 0.4.2 must take the new fields into account: `results[].episode_outcomes[].first_confidence` and `subsystem.confidence_step` (any key allow-lists, and fault runs if they are ever allowed).
+
+### Release review nits (tests only)
+- The #68 attribution tests also check that the Scorecard stays valid (`validate`, `check_scoring`); the exactly-once tests count the operator alert's own wording ("Do not restart"), and a new test covers a safety error whose message already names the failed latch write (`with_persist_error`).
+
+### CI
+- The `mujoco` job timeout was raised from 10 to 20 minutes (#64): runner slowdowns cancelled the last demo step with every test passing. The demo steps keep their own 600 s budgets.
+
 ### HardwareBridge follow-ups (issue #67, from the #63 review; additive)
 - Fixed: an unreported latch persistence failure was recorded on the last scenario's result; it is now recorded on the scenario that was running when the write failed (for a shift-ladder S5 trip, the ladder scenario). A failure from before the run still goes on the last result.
 - Docs: `latch_file`: `O_NOFOLLOW` covers only the final path component (the latch file); the parent directory check uses `os.stat`, which follows symlinks. The imprecise sentence from #63 is kept and marked superseded.
