@@ -58,6 +58,8 @@ from provingground.schemas import load_json_schema
 
 BRIDGE_SCHEMA_FILE = "bridge.v0.schema.json"
 MAX_CONFIG_BYTES = 256 * 1024
+DRAIN_MAX_ITERATIONS = 10_000  # engineering limits [VALIDATE]
+DRAIN_IDLE_CALLS = 3
 TOPIC_KEYS = ("sensors", "command", "estop", "heartbeat", "operator_presence", "status")
 OPTIONAL_TOPICS = ("status", "controller_limits")
 
@@ -100,9 +102,20 @@ def _has_non_finite(value: Any) -> bool:
     return False
 
 
+_EPS = 1e-6
+
+
 def _fresh(age: float, limit: float) -> bool:
-    """True only if both numbers are finite and the age is within the limit (fail closed)."""
-    return math.isfinite(age) and math.isfinite(limit) and age <= limit
+    """True only if both numbers are finite and ``0 <= age <= limit`` (fail closed).
+
+    Ages come from a steady clock, so a negative age can only mean a clock or logic error; it is
+    never treated as "fresh" (a stamp from the future must not look newer than now).
+    """
+    return math.isfinite(age) and math.isfinite(limit) and -_EPS <= age <= limit
+
+
+class CallbackFloodError(RuntimeError):
+    """Draining pending callbacks did not finish within its bounds (a flooded or stuck node)."""
 
 
 @dataclass(frozen=True)
@@ -259,17 +272,23 @@ class CommandGuard:
 # -- transport ------------------------------------------------------------------------------------
 @dataclass(frozen=True)
 class Sample:
-    """The latest message on a topic: payload, **message time** on the transport clock, sequence.
+    """The latest message on a topic: payload, receive time, sequence, optional header info.
 
-    The time is the message's ``header.stamp`` where the type has one (sensors) and non-zero, else
-    the receive time. Receive time is only as good as the callback schedule: callbacks are drained
-    fully before every check, and the heartbeat topic is depth 1, so a stale backlog cannot make
-    an old heartbeat look fresh [verify].
+    ``stamp`` is the **receive time on a steady (monotonic) clock**, the same clock as
+    :meth:`Ros2Transport.now`; every freshness decision uses it, so NTP steps, a ``use_sim_time``
+    clock or a bad ``header.stamp`` cannot make a dead stream look alive. ``msg_time`` is the
+    message's ``header.stamp`` (sensors only, else ``None``) and ``lag`` the node clock at receipt
+    minus that stamp; they are used only for ordering and skew checks (a stamp going backwards or
+    further in the future than ``timeouts.clock_skew_s`` is a clock fault), never for freshness.
+    Callbacks are drained fully before every check and the heartbeat queue is depth 1, so a stale
+    backlog cannot make an old heartbeat look fresh [verify].
     """
 
     data: Any
     stamp: float
     seq: int
+    msg_time: float | None = None
+    lag: float | None = None
 
 
 class Ros2Transport(ABC):
@@ -301,15 +320,18 @@ class Ros2Transport(ABC):
 
     @abstractmethod
     def now(self) -> float:
-        """Seconds on the transport clock."""
+        """Seconds on the transport's **steady** clock (never wall or ROS time)."""
 
     @abstractmethod
     def spin(self, duration_s: float) -> None:
-        """Process incoming messages for up to ``duration_s``, then drain pending callbacks."""
+        """Process incoming messages for up to ``duration_s`` (then drain; may raise
+        :class:`CallbackFloodError`)."""
 
     @abstractmethod
-    def drain(self) -> None:
-        """Process every already-pending callback without waiting."""
+    def drain(self, max_seconds: float) -> None:
+        """Process every already-pending callback without waiting; raise
+        :class:`CallbackFloodError` if that does not finish within ``max_seconds`` or the
+        iteration cap."""
 
     @abstractmethod
     def close(self) -> None: ...
@@ -353,6 +375,7 @@ class Ros2HardwareBridge(HardwareBridge):
         self._events: list[dict[str, Any]] = []
         self._c = _Counters()
         self._connected = False
+        self._last_msg_time: float | None = None
 
     # -- session --------------------------------------------------------------------------
     def connect(self) -> None:
@@ -362,9 +385,22 @@ class Ros2HardwareBridge(HardwareBridge):
                 f"refusing to connect: the hardware latch is tripped ({HARDWARE_LATCH.tripped}); "
                 "start a new run after the operator has re-armed the robot [VALIDATE]"
             )
+        latch_file = self.config.document.get("latch_file")
+        if latch_file:
+            HARDWARE_LATCH.use_file(str(latch_file))
+            if HARDWARE_LATCH.tripped is not None:
+                raise HardwareBridgeSafetyError(
+                    f"refusing to connect: the latch file {latch_file} exists; the operator "
+                    "removes it after re-arming the robot [VALIDATE]"
+                )
         self.transport.connect(self.config)
         self._connected = True
-        self.transport.spin(self.config.control_period_s)
+        self._pump(lambda: self.transport.spin(self.config.control_period_s))
+        self._wait_for_operator()
+        if self._fault is not None:
+            self._trip(self._fault)
+            self.emergency_stop()
+            raise HardwareBridgeSafetyError(f"refusing to start: {self._fault} [VALIDATE]")
         if self.config.document["verify_controller_limits"]:
             problems = self._limit_problems(initial=True)
             if problems:
@@ -374,6 +410,23 @@ class Ros2HardwareBridge(HardwareBridge):
                     "refusing to start: " + "; ".join(problems) + " [VALIDATE]"
                 )
             self._events.append({"event": "controller_limits_verified", "declared": self.bounds})
+
+    def _wait_for_operator(self) -> None:
+        """Give the operator's presence signal a brief moment to arrive before the start is
+        refused (and the latch tripped) for ``operator_absent``. Waits at most
+        ``timeouts.operator_wait_s`` on the steady clock [VALIDATE]."""
+        deadline = self.transport.now() + float(self.config.timeouts["operator_wait_s"])
+        while not self.operator_present() and self.transport.now() < deadline:
+            self._pump(lambda: self.transport.spin(self.config.control_period_s))
+            if self._fault is not None:
+                return
+
+    def _pump(self, fn: Any) -> None:
+        """Run a spin or drain; a flooded or stuck node is a fault (fail closed), not a hang."""
+        try:
+            fn()
+        except CallbackFloodError as exc:
+            self._set_fault("callback_flood", str(exc)[:200])
 
     def _limit_problems(self, *, initial: bool) -> list[str]:
         """Why the controller's reported limits cannot be trusted to match the declared ones."""
@@ -415,17 +468,42 @@ class Ros2HardwareBridge(HardwareBridge):
 
     # -- HardwareBridge -----------------------------------------------------------------------
     def read_sensors(self) -> Observation:
-        self.transport.spin(self.config.control_period_s)
+        self._pump(lambda: self.transport.spin(self.config.control_period_s))
         sample = self.transport.latest("sensors")
         fresh = sample is not None and _fresh(
             self.transport.now() - sample.stamp, self.config.timeouts["sensor_s"]
         )
-        if sample is not None and fresh:
+        if sample is not None and fresh and self._clock_ok(sample):
             self._last_obs = {**dict(sample.data), "stamp_s": round(sample.stamp, 6)}
         elif self._fault is None and self._connected:
             self._set_fault("link_lost", "sensor stream missing or stale")
         self._poll_status()
         return self._last_obs
+
+    def _clock_ok(self, sample: Sample) -> bool:
+        """Header-time sanity: ordering and skew only (freshness is on the steady clock).
+
+        A ``header.stamp`` that goes backwards, is further in the future than
+        ``timeouts.clock_skew_s``, or is older than ``timeouts.sensor_s`` (a replayed backlog) is
+        a clock fault and fails closed.
+        """
+        if sample.msg_time is None or sample.lag is None:
+            return True
+        skew = float(self.config.timeouts["clock_skew_s"])
+        problem: str | None = None
+        if not (math.isfinite(sample.msg_time) and math.isfinite(sample.lag)):
+            problem = "non-finite sensor timestamp"
+        elif sample.lag < -skew:
+            problem = f"sensor stamp {-sample.lag:.3f} s in the future (skew limit {skew} s)"
+        elif sample.lag > float(self.config.timeouts["sensor_s"]):
+            problem = f"sensor stamp {sample.lag:.3f} s old on arrival (replayed backlog?)"
+        elif self._last_msg_time is not None and sample.msg_time < self._last_msg_time - _EPS:
+            problem = "sensor stamp went backwards"
+        if problem is not None:
+            self._set_fault("clock_fault", problem)
+            return False
+        self._last_msg_time = sample.msg_time
+        return True
 
     def _poll_status(self) -> None:
         sample = self.transport.latest("status")
@@ -495,7 +573,8 @@ class Ros2HardwareBridge(HardwareBridge):
     def send_command(self, action: Action) -> None:
         """Drain pending callbacks, re-check every precondition, apply the guard, then publish."""
         if self._connected:
-            self.transport.drain()  # an e-stop that arrived during the agent's think time
+            # an e-stop that arrived during the agent's think time; a flood fails closed
+            self._pump(lambda: self.transport.drain(float(self.config.timeouts["drain_s"])))
         reason = self._refusal()
         if reason is not None:
             self._trip(reason)
@@ -518,6 +597,8 @@ class Ros2HardwareBridge(HardwareBridge):
     def _refusal(self) -> str | None:
         if not self._connected:
             return "not connected"
+        if self._fault is not None:  # this session's own fault is the reason, not the latch it set
+            return self._fault
         if HARDWARE_LATCH.tripped is not None:
             return "hardware_latched"
         if self.estop_engaged():
@@ -586,6 +667,8 @@ RULES = (
     "controller_limits_mismatch",
     "command_rejected_limit",
     "command_refused",
+    "callback_flood",
+    "clock_fault",
     "stop_unacknowledged",
     "hardware_latched",
     "command_clamped",
@@ -721,8 +804,10 @@ class RclpyTransport(Ros2Transport):  # pragma: no cover - needs a ROS 2 install
     Not exercised in CI (ROS 2 is not installed there); every safety property above is tested on
     the fake transport. Message types are fixed: ``sensor_msgs/JointState``,
     ``std_msgs/Float64MultiArray``, ``std_msgs/Bool``, ``std_msgs/String``, ``std_srvs/Trigger``.
-    Message time is ``header.stamp`` (sensors) when non-zero, else the receive time, both on the
-    node clock.
+    Freshness uses ``time.monotonic()`` for both receive time and :meth:`now`; ``header.stamp``
+    (sensors) is only used for ordering and skew checks. ``use_sim_time`` is refused: a stalled
+    ``/clock`` must never be able to hide a dead stream. The node's own executor spins the node
+    (including the stop service call), so the node is never detached from it.
     """
 
     def __init__(self) -> None:
@@ -738,6 +823,7 @@ class RclpyTransport(Ros2Transport):  # pragma: no cover - needs a ROS 2 install
         self._trigger: Any = None
         self._subs: list[Any] = []
         self._executor: Any = None
+        self._drain_s = 0.0
 
     def _modules(self) -> tuple[Any, Any, Any, Any]:
         try:
@@ -761,6 +847,18 @@ class RclpyTransport(Ros2Transport):  # pragma: no cover - needs a ROS 2 install
             rclpy.init(args=None)
             self._inited_here = True
         node = self._node = rclpy.create_node(config.document["node_name"])
+        self._drain_s = float(config.timeouts["drain_s"])
+        try:
+            sim = node.get_parameter("use_sim_time").value
+        except Exception:  # parameter not declared: system time
+            sim = False
+        if sim:
+            node.destroy_node()
+            self._node = None
+            raise HardwareBridgeSafetyError(
+                "use_sim_time is not supported by the hardware bridge: freshness must come from "
+                "a steady clock, and a stalled /clock would hide a dead stream [VALIDATE]"
+            )
         self._executor = executors.SingleThreadedExecutor()
         self._executor.add_node(node)
 
@@ -781,15 +879,17 @@ class RclpyTransport(Ros2Transport):  # pragma: no cover - needs a ROS 2 install
                 self._callbacks += 1
                 self._seq[key] = self._seq.get(key, 0) + 1
                 data = convert(msg)
-                stamp = clock_s()
+                msg_time: float | None = None
+                lag: float | None = None
                 if stamped:
                     hs = msg.header.stamp
-                    msg_time = float(hs.sec) + float(hs.nanosec) / 1e9
-                    if msg_time > 0.0:
-                        stamp = msg_time  # message time; receive time only as the fallback
+                    t = float(hs.sec) + float(hs.nanosec) / 1e9
+                    if t > 0.0:  # a zero stamp means "not set": no header information
+                        msg_time, lag = t, clock_s() - t
                 if key == "estop" and data is True:
                     self._ever[key] = True  # sticky, set in the callback
-                self._samples[key] = Sample(data, stamp, self._seq[key])
+                # Receive time on the steady clock: the only time freshness is judged on.
+                self._samples[key] = Sample(data, time.monotonic(), self._seq[key], msg_time, lag)
 
             return cb
 
@@ -844,25 +944,35 @@ class RclpyTransport(Ros2Transport):  # pragma: no cover - needs a ROS 2 install
         if not client.wait_for_service(timeout_sec=max(0.0, deadline - time.monotonic())):
             return False
         future = client.call_async(self._trigger.Request())
-        self._rclpy.spin_until_future_complete(
-            self._node, future, timeout_sec=max(0.0, deadline - time.monotonic())
+        # The bridge's own executor, not the global rclpy one (which would detach the node).
+        self._executor.spin_until_future_complete(
+            future, timeout_sec=max(0.0, deadline - time.monotonic())
         )
         return bool(future.done() and future.result() is not None and future.result().success)
 
     def now(self) -> float:
-        return float(self._node.get_clock().now().nanoseconds) / 1e9
+        return time.monotonic()
 
     def spin(self, duration_s: float) -> None:
         self._executor.spin_once(timeout_sec=duration_s)
-        self.drain()
+        self.drain(self._drain_s)
 
-    def drain(self) -> None:
-        """One ``spin_once`` handles one callback: repeat until nothing runs (bounded)."""
-        for _ in range(10_000):
+    def drain(self, max_seconds: float) -> None:
+        """``spin_once`` runs one unit of work (a subscription callback, but possibly a timer or
+        service instead), so "no subscription callback ran" is not "nothing is pending". Stop only
+        after several consecutive idle calls; raise :class:`CallbackFloodError` if the work does
+        not end within the iteration cap or ``max_seconds`` (a flooded or stuck node)."""
+        deadline = time.monotonic() + max_seconds
+        idle = 0
+        for _ in range(DRAIN_MAX_ITERATIONS):
             before = self._callbacks
             self._executor.spin_once(timeout_sec=0.0)
-            if self._callbacks == before:
+            idle = idle + 1 if self._callbacks == before else 0
+            if idle >= DRAIN_IDLE_CALLS:
                 return
+            if time.monotonic() > deadline:
+                raise CallbackFloodError(f"callbacks still pending after {max_seconds} s")
+        raise CallbackFloodError(f"callbacks still pending after {DRAIN_MAX_ITERATIONS} iterations")
 
     def close(self) -> None:
         if self._executor is not None and self._node is not None:

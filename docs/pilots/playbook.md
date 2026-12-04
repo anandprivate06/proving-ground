@@ -128,6 +128,12 @@ Every item must be reviewed by a qualified person before use.
 - [ ] **Unacknowledged stop:** if the trace shows `stop_unacknowledged` or an operator alert, the
       controller did not confirm the stop. The operator uses the **physical e-stop** at once,
       and the pilot pauses until the cause is understood.
+- [ ] Set the bridge config's **`latch_file`** (recommended **[VALIDATE]**): after a stop or fault the
+      harness refuses to start again until the operator removes that file, so a script that loops
+      `pg run` cannot re-arm the robot.
+- [ ] The operator signal is present when the run starts (the bridge waits only the configured
+      `operator_wait_s` before refusing). The harness's own end-of-run stop is not treated as a
+      fault, but if the robot's stop service engages its e-stop, re-arm it before the next run.
 - [ ] After any stop or fault the harness **refuses to start any later hardware environment in
       that run** (run-scoped latch). To continue, the partner's operator recovers and re-arms the
       robot by the partner's procedure and a **new run** is started; the harness never re-arms.

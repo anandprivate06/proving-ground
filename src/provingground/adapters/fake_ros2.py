@@ -16,7 +16,7 @@ from collections import deque
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from provingground.adapters.ros2 import BridgeConfig, Ros2Transport, Sample
+from provingground.adapters.ros2 import BridgeConfig, CallbackFloodError, Ros2Transport, Sample
 
 INJECTIONS = (
     "estop",
@@ -49,6 +49,9 @@ class FakeRos2Transport(Ros2Transport):
         inject_at: Mapping[str, int] | None = None,
         reported_limits: Sequence[float] | None = None,
         pulse_at: Mapping[str, int] | None = None,
+        header_lag_s: float = 0.0,
+        stop_engages_estop: bool = False,
+        operator_arrives_at: int = 0,
     ) -> None:
         for k in [*(inject_at or {}), *(pulse_at or {})]:
             if k not in INJECTIONS:
@@ -64,6 +67,11 @@ class FakeRos2Transport(Ros2Transport):
         self.inject_at = dict(inject_at or {})
         self.pulse_at = dict(pulse_at or {})  # injection active for exactly one tick
         self._async: list[str] = []
+        self.header_lag_s = header_lag_s  # node clock minus header.stamp; negative = future stamp
+        self.stop_engages_estop = stop_engages_estop
+        self.operator_arrives_at = operator_arrives_at  # tick; 0 = present from the start
+        self.flood = False  # the next drain() overruns its bounds
+        self._msg_time_offset = 0.0
         self._ever: dict[str, bool] = {}
         self.seed = seed
         self._rng = random.Random(seed)
@@ -93,6 +101,17 @@ class FakeRos2Transport(Ros2Transport):
     def report_limits(self, limits: Sequence[float]) -> None:
         """The controller publishes a new limits message now (for periodic re-check tests)."""
         self._put("controller_limits", list(limits))
+
+    def jump_clock(self, delta_s: float) -> None:
+        """Move the transport clock (a non-steady clock being stepped, e.g. an NTP step)."""
+        self._t += delta_s
+
+    def set_header_lag(self, lag_s: float) -> None:
+        self.header_lag_s = lag_s
+
+    def step_header_time_back(self, by_s: float) -> None:
+        """From now on sensor header stamps are ``by_s`` earlier than before (stamp goes back)."""
+        self._msg_time_offset -= by_s
 
     def inject_async(self, name: str) -> None:
         """Queue an injection that arrives *between* control ticks: it is delivered when the
@@ -136,6 +155,9 @@ class FakeRos2Transport(Ros2Transport):
         self.service_calls += 1
         if self.flags["service_fails"]:
             return False
+        if self.stop_engages_estop:
+            self.flags["estop"] = True  # this robot's stop service engages its e-stop
+            self._put("estop", True)
         self.stopped = True
         self._pending.clear()
         self.vel = [0.0] * self.n
@@ -144,8 +166,10 @@ class FakeRos2Transport(Ros2Transport):
     def now(self) -> float:
         return self._t
 
-    def drain(self) -> None:
+    def drain(self, max_seconds: float) -> None:
         """Deliver queued asynchronous injections now, without advancing the clock."""
+        if self.flood:
+            raise CallbackFloodError("fake callback flood")
         if not self._async:
             return
         for name in self._async:
@@ -163,7 +187,7 @@ class FakeRos2Transport(Ros2Transport):
         return self._ever.get(key, False)
 
     def spin(self, duration_s: float) -> None:
-        self.drain()
+        self.drain(1.0)
         self._tick += 1
         self._t += duration_s
         for name, at in self.pulse_at.items():
@@ -203,11 +227,15 @@ class FakeRos2Transport(Ros2Transport):
                 self.vel = [v + c * dt for v, c in zip(self.vel, cmd, strict=True)]
         self.pos = [p + v * dt for p, v in zip(self.pos, self.vel, strict=True)]
 
-    def _put(self, key: str, data: Any) -> None:
+    def _put(self, key: str, data: Any, *, header: bool = False) -> None:
         if key == "estop" and data is True:
             self._ever[key] = True
         self._seq[key] = self._seq.get(key, 0) + 1
-        self._samples[key] = Sample(data, self._t, self._seq[key])
+        msg_time = lag = None
+        if header:  # sensors carry a header.stamp: node clock minus stamp is the lag
+            msg_time = self._t - self.header_lag_s + self._msg_time_offset
+            lag = self._t - msg_time
+        self._samples[key] = Sample(data, self._t, self._seq[key], msg_time, lag)
 
     def _publish_all(self) -> None:
         noisy = [
@@ -222,13 +250,12 @@ class FakeRos2Transport(Ros2Transport):
                     "velocity": list(self.vel),
                     "effort": [0.0] * self.n,
                 },
+                header=True,
             )
         if not self.flags["heartbeat_loss"]:
             self._put("heartbeat", not self.flags["heartbeat_false"])
         self._put("estop", bool(self.flags["estop"]))
-        if not self.flags["operator_leaves"]:
-            self._put("operator_presence", True)
-        else:
-            self._put("operator_presence", False)
+        late = self._tick < self.operator_arrives_at
+        self._put("operator_presence", not (self.flags["operator_leaves"] or late))
         if self._config is not None and self._config.topic("status") is not None:
             self._put("status", self._status)

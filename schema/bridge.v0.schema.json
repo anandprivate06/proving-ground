@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://proving.vexlari.tech/schema/bridge/v0.json",
   "title": "Proving Ground ROS 2 Bridge Config",
-  "description": "Topic, service and QoS names, timeouts and second-layer command limits for the ROS 2 HardwareBridge transport (ADR-0020, docs/hardware-bridge.md). Every number is a [VALIDATE] placeholder chosen by the pilot team; the schema supplies no defaults. The robot's own controller enforces safety limits; nothing here replaces that. ROS 2 distribution facts are [verify]. Numbers must be finite; `estop`, `heartbeat` and `operator_presence` must use reliable QoS, and `heartbeat` keep_last depth 1 (a deeper queue could replay stale heartbeats) [VALIDATE].",
+  "description": "Topic, service and QoS names, timeouts and second-layer command limits for the ROS 2 HardwareBridge transport (ADR-0020, docs/hardware-bridge.md). Every number is a [VALIDATE] placeholder chosen by the pilot team; the schema supplies no defaults. The robot's own controller enforces safety limits; nothing here replaces that. ROS 2 distribution facts are [verify]. Numbers must be finite; `estop`, `heartbeat` and `operator_presence` must use reliable QoS, and `heartbeat` keep_last depth 1 (a deeper queue could replay stale heartbeats) [VALIDATE]. Freshness is measured on a steady (monotonic) clock; `use_sim_time` is not supported and refused.",
   "type": "object",
   "additionalProperties": false,
   "patternProperties": {
@@ -444,7 +444,10 @@
         "estop_s",
         "operator_s",
         "sensor_s",
-        "service_s"
+        "service_s",
+        "clock_skew_s",
+        "drain_s",
+        "operator_wait_s"
       ],
       "properties": {
         "heartbeat_s": {
@@ -476,6 +479,24 @@
           "exclusiveMinimum": 0,
           "description": "Timeout for the e-stop service call. Upper bound is a sanity cap [VALIDATE].",
           "maximum": 60
+        },
+        "clock_skew_s": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 60,
+          "description": "Largest tolerated gap between a sensor message's `header.stamp` and the node clock at receipt, in either direction: a stamp further in the future than this, or going backwards, is a clock fault (fail closed). Freshness itself is measured on a steady clock. Upper bound is a sanity cap [VALIDATE]."
+        },
+        "drain_s": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 60,
+          "description": "Time budget for draining pending callbacks before a command; exceeding it (or the iteration cap) is a `callback_flood` fault (fail closed). Upper bound is a sanity cap [VALIDATE]."
+        },
+        "operator_wait_s": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 60,
+          "description": "At connect, how long to wait for the operator-presence signal before giving up (a missing operator then refuses the start and trips the latch). Upper bound is a sanity cap [VALIDATE]."
         }
       }
     },
@@ -570,6 +591,12 @@
       "minimum": 0,
       "description": "Relative tolerance when comparing reported and declared limits. Upper bound is a sanity cap [VALIDATE].",
       "maximum": 1
+    },
+    "latch_file": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "description": "Optional [VALIDATE]: path of an on-disk latch file. When set, tripping the hardware latch also creates this file, and an existing file keeps the latch tripped, so only the operator (who removes it after re-arming the robot) can re-arm; a loop of `pg run` cannot."
     }
   }
 }

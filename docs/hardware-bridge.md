@@ -114,6 +114,22 @@ the packages come from the ROS 2 distribution, for example Jazzy **[verify]**).
   an operator alert in the trace: use the physical e-stop.
 - **The robot's controller must have its own command watchdog (deadman).** The harness cannot make a
   dead link safe from the outside.
+- **Time.** Freshness of every signal (sensors, e-stop, heartbeat, operator) is measured on a
+  **steady (monotonic) clock**: receive time and the bridge clock both come from it, so an NTP
+  step or a bad stamp cannot make a dead stream look alive, and a negative age is never fresh.
+  `header.stamp` (sensors) is used only for ordering and skew: a stamp going backwards, further in
+  the future than `timeouts.clock_skew_s`, or older than `sensor_s` on arrival is a `clock_fault`
+  (fail closed). **`use_sim_time` is not supported** and is refused at connect (a stalled `/clock`
+  would hide a dead stream). Draining callbacks is bounded in iterations and time
+  (`timeouts.drain_s`); overrunning it is a `callback_flood` fault.
+- **Operator and own stop.** At connect the bridge waits up to `timeouts.operator_wait_s`
+  **[VALIDATE]** for the operator-presence signal before refusing the start (and tripping the
+  latch). The harness's own end-of-run stop does not trip the latch. If a robot's stop service
+  engages its e-stop, the next scenario's bridge sees an engaged e-stop and refuses to start until
+  the partner's operator re-arms it: that is intended.
+- **Optional on-disk latch** (`latch_file` in the bridge config, **[VALIDATE]**): tripping creates
+  the file and an existing file keeps the latch tripped in any new process, so only the operator,
+  who removes it after re-arming, can re-arm; a loop of `pg run` cannot. Recommended for pilots.
 - Config numbers must be finite and within sanity caps (**[VALIDATE]**); e-stop, heartbeat and
   operator topics must be reliable QoS and the heartbeat queue depth 1; message freshness uses
   `header.stamp` where the type has one, else receive time **[verify]**.

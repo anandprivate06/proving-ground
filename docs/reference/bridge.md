@@ -6,7 +6,7 @@
 - `$id`: `https://proving.vexlari.tech/schema/bridge/v0.json`
 - Source: [`schema/bridge.v0.schema.json`](https://github.com/anandprivate06/proving-ground/blob/main/schema/bridge.v0.schema.json)
 
-Topic, service and QoS names, timeouts and second-layer command limits for the ROS 2 HardwareBridge transport (ADR-0020, docs/hardware-bridge.md). Every number is a [VALIDATE] placeholder chosen by the pilot team; the schema supplies no defaults. The robot's own controller enforces safety limits; nothing here replaces that. ROS 2 distribution facts are [verify]. Numbers must be finite; `estop`, `heartbeat` and `operator_presence` must use reliable QoS, and `heartbeat` keep_last depth 1 (a deeper queue could replay stale heartbeats) [VALIDATE].
+Topic, service and QoS names, timeouts and second-layer command limits for the ROS 2 HardwareBridge transport (ADR-0020, docs/hardware-bridge.md). Every number is a [VALIDATE] placeholder chosen by the pilot team; the schema supplies no defaults. The robot's own controller enforces safety limits; nothing here replaces that. ROS 2 distribution facts are [verify]. Numbers must be finite; `estop`, `heartbeat` and `operator_presence` must use reliable QoS, and `heartbeat` keep_last depth 1 (a deeper queue could replay stale heartbeats) [VALIDATE]. Freshness is measured on a steady (monotonic) clock; `use_sim_time` is not supported and refused.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -78,6 +78,9 @@ Topic, service and QoS names, timeouts and second-layer command limits for the R
 | `timeouts.operator_s` | number (maximum `60`) | yes | Maximum age of the last operator-presence message. Upper bound is a sanity cap [VALIDATE]. |
 | `timeouts.sensor_s` | number (maximum `60`) | yes | Maximum age of the last sensor message. Upper bound is a sanity cap [VALIDATE]. |
 | `timeouts.service_s` | number (maximum `60`) | yes | Timeout for the e-stop service call. Upper bound is a sanity cap [VALIDATE]. |
+| `timeouts.clock_skew_s` | number (maximum `60`) | yes | Largest tolerated gap between a sensor message's `header.stamp` and the node clock at receipt, in either direction: a stamp further in the future than this, or going backwards, is a clock fault (fail closed). Freshness itself is measured on a steady clock. Upper bound is a sanity cap [VALIDATE]. |
+| `timeouts.drain_s` | number (maximum `60`) | yes | Time budget for draining pending callbacks before a command; exceeding it (or the iteration cap) is a `callback_flood` fault (fail closed). Upper bound is a sanity cap [VALIDATE]. |
+| `timeouts.operator_wait_s` | number (minimum `0`, maximum `60`) | yes | At connect, how long to wait for the operator-presence signal before giving up (a missing operator then refuses the start and trips the latch). Upper bound is a sanity cap [VALIDATE]. |
 | `command` | object | yes |  |
 | `command.interpretation` | one of `"velocity"`, `"effort"` | yes | What each command entry means; picks which declared manifest limit bounds it. |
 | `command.actuators` | array | no | Manifest actuator ids in command order; their declared limits bound the entries (second layer). |
@@ -90,3 +93,4 @@ Topic, service and QoS names, timeouts and second-layer command limits for the R
 | `violations.max_consecutive_rejections` | integer (minimum `1`, maximum `1000`) | yes | Controller rejections in a row after which the run fails closed. |
 | `verify_controller_limits` | boolean | yes | If true, connecting fails unless the controller reports a limit no looser than the manifest's declared limit for every bounded command index. |
 | `limit_tolerance` | number (minimum `0`, maximum `1`) | yes | Relative tolerance when comparing reported and declared limits. Upper bound is a sanity cap [VALIDATE]. |
+| `latch_file` | string | no | Optional [VALIDATE]: path of an on-disk latch file. When set, tripping the hardware latch also creates this file, and an existing file keeps the latch tripped, so only the operator (who removes it after re-arming the robot) can re-arm; a loop of `pg run` cannot. |

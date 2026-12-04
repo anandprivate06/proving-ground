@@ -51,7 +51,10 @@
     "estop_s": 0.5,
     "operator_s": 1.0,
     "sensor_s": 0.5,
-    "service_s": 1.0
+    "service_s": 1.0,
+    "clock_skew_s": 0.5,
+    "drain_s": 0.2,
+    "operator_wait_s": 2.0
   },
   "command": {
     "interpretation": "effort",
@@ -74,5 +77,6 @@
   },
   "verify_controller_limits": true,
   "limit_tolerance": 0.0,
-  "x-notes": "[VALIDATE] GENERIC EXAMPLE. Every name and number is an illustrative placeholder to be replaced with the partner's values and reviewed with a robotics-safety expert; none is a recommendation. The robot's own controller enforces safety limits; these command bounds (taken from the manifest's declared torque limits) are a second layer only. ROS 2 facts are [verify]. The e-stop, heartbeat and operator topics must be reliable; the heartbeat queue must be depth 1; the controller must have its own command watchdog (deadman)."
+  "x-notes": "[VALIDATE] GENERIC EXAMPLE. Every name and number is an illustrative placeholder to be replaced with the partner's values and reviewed with a robotics-safety expert; none is a recommendation. The robot's own controller enforces safety limits; these command bounds (taken from the manifest's declared torque limits) are a second layer only. ROS 2 facts are [verify]. The e-stop, heartbeat and operator topics must be reliable; the heartbeat queue must be depth 1; the controller must have its own command watchdog (deadman). latch_file is an optional on-disk latch only the operator removes [VALIDATE].",
+  "latch_file": "/var/run/pg_hardware_latch"
 }

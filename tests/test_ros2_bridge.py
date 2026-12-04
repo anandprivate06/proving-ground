@@ -27,6 +27,7 @@ from provingground.adapters.ros2 import (
     Ros2BridgeEnv,
     Ros2HardwareBridge,
     Ros2NotInstalledError,
+    Sample,
     declared_bounds,
     import_rclpy,
 )
@@ -37,7 +38,7 @@ from provingground.plugins import load_registry
 from provingground.runner import Runner
 from provingground.sai.trace import verify_trace
 
-from .conftest import EXAMPLES
+from .conftest import EXAMPLES, rearm
 
 EXAMPLE_CONFIG = EXAMPLES / "bridge" / "humanoid_ros2_bridge.v0.json"
 HUMANOID = EXAMPLES / "embodiment" / "humanoid_joint_control.v0.json"
@@ -71,6 +72,9 @@ def config_doc(**over: Any) -> dict[str, Any]:
             "operator_s": 0.5,
             "sensor_s": 0.5,
             "service_s": 1.0,
+            "clock_skew_s": 0.5,
+            "drain_s": 0.2,
+            "operator_wait_s": 0.0,
         },
         "command": {
             "interpretation": "velocity",
@@ -419,29 +423,29 @@ def test_controller_limit_verification() -> None:
     cfg = config_doc(verify_controller_limits=True)
     ok, _ = make_bridge(config=cfg, limits=[1.0, 2.0])
     assert any(e["event"] == "controller_limits_verified" for e in ok.drain_events())
-    HARDWARE_LATCH._reset_for_tests()
+    rearm()
     tighter, _ = make_bridge(config=cfg, limits=[0.5, 1.0])  # tighter than declared is fine
     assert tighter.estop_engaged() is False
-    HARDWARE_LATCH._reset_for_tests()
+    rearm()
     with pytest.raises(HardwareBridgeSafetyError, match="looser than declared"):
         make_bridge(config=cfg, limits=[1.0, 2.0], reported_limits=[5.0, 2.0])
-    HARDWARE_LATCH._reset_for_tests()
+    rearm()
     with pytest.raises(HardwareBridgeSafetyError, match="no limits"):
         make_bridge(config=cfg)  # the controller reports nothing
     no_topic = config_doc(verify_controller_limits=True)
     del no_topic["topics"]["controller_limits"]
-    HARDWARE_LATCH._reset_for_tests()
+    rearm()
     with pytest.raises(HardwareBridgeSafetyError, match=r"needs topics\.controller_limits"):
         make_bridge(config=no_topic, limits=[1.0, 2.0])
-    HARDWARE_LATCH._reset_for_tests()
+    rearm()
     with pytest.raises(HardwareBridgeSafetyError, match="limits for"):
         make_bridge(config=cfg, limits=[1.0], reported_limits=[1.0])  # one entry short
     tol = config_doc(verify_controller_limits=True, limit_tolerance=0.1)
-    HARDWARE_LATCH._reset_for_tests()
+    rearm()
     make_bridge(config=tol, limits=[1.05, 2.0], reported_limits=[1.05, 2.0])  # within tolerance
-    HARDWARE_LATCH._reset_for_tests()
+    rearm()
     skip_unbounded = config_doc(verify_controller_limits=True)
-    HARDWARE_LATCH._reset_for_tests()
+    rearm()
     with pytest.raises(HardwareBridgeSafetyError, match="no declared bound"):
         make_bridge(  # an index with no declared bound cannot be verified: fail closed
             config=skip_unbounded,
@@ -883,7 +887,7 @@ def test_an_estop_that_arrives_during_agent_think_time_blocks_the_command() -> N
         bridge.send_command([0.5, 0.5])
     assert fake.received == []  # nothing was published
     # the same through the environment: fail closed, nothing sent
-    HARDWARE_LATCH._reset_for_tests()
+    rearm()
     bridge2, fake2 = make_bridge()
     env2 = BridgeEnvironment(bridge2)
     env2.reset(1)
@@ -915,7 +919,7 @@ def test_the_stop_does_not_publish_a_zero_command_unless_configured() -> None:
             break
     assert fake.service_calls >= 1
     assert all(any(v != 0.0 for v in c) for c in fake.received)  # no all-zero command
-    HARDWARE_LATCH._reset_for_tests()
+    rearm()
     cfg = config_doc()
     cfg["command"]["zero_on_stop"] = True
     bridge, fake2 = make_bridge(config=cfg)
@@ -949,15 +953,15 @@ def test_limit_verification_fails_closed_on_missing_inputs() -> None:
         (no_actuators, manifest_doc(), "needs command.actuators"),
         (cfg, manifest_doc(None, 2.0), "no declared bound"),
     ):
-        HARDWARE_LATCH._reset_for_tests()
+        rearm()
         with pytest.raises(HardwareBridgeSafetyError, match=match):
             make_bridge(config=config, manifest=manifest, limits=[9.0, 2.0])
-    HARDWARE_LATCH._reset_for_tests()
+    rearm()
     empty = copy.deepcopy(cfg)
     empty["command"]["actuators"] = []
     with pytest.raises(HardwareBridgeSafetyError, match=r"needs command\.actuators"):
         make_bridge(config=empty, limits=[1.0, 2.0])
-    HARDWARE_LATCH._reset_for_tests()
+    rearm()
     bridge, _ = make_bridge(config=cfg, limits=[1.0, 2.0])
     assert any(e["event"] == "controller_limits_verified" for e in bridge.drain_events())
 
@@ -965,7 +969,7 @@ def test_limit_verification_fails_closed_on_missing_inputs() -> None:
 def test_reported_limits_must_be_positive_finite_and_complete() -> None:
     cfg = config_doc(verify_controller_limits=True)
     for reported in ([0.0, 2.0], [-1.0, 2.0], [1.0, float("nan")], [1.0]):
-        HARDWARE_LATCH._reset_for_tests()
+        rearm()
         with pytest.raises(HardwareBridgeSafetyError, match=r"not a positive|looser|limits for"):
             make_bridge(config=cfg, limits=[1.0, 2.0], reported_limits=reported)
 
@@ -1063,3 +1067,185 @@ def test_the_environment_is_closed_even_if_recording_the_embodiment_raises() -> 
     with pytest.raises(RuntimeError, match="boom"):
         Runner(suite, Slow(), registry=reg).run()
     assert Boom.closed
+
+
+# -- clock, drain, latch and usability regressions (second safety review) ---
+class FutureStampTransport(FakeRos2Transport):
+    """Receive stamps far in the future, as a jumped or non-steady clock would produce."""
+
+    def latest(self, key: str) -> Any:
+        s = super().latest(key)
+        if s is None or key != "sensors":
+            return s
+        return Sample(s.data, s.stamp + 3600.0, s.seq, s.msg_time, s.lag)
+
+
+def test_negative_ages_are_never_fresh() -> None:
+    assert ros2._fresh(-3600.0, 0.5) is False
+    assert ros2._fresh(0.0, 0.5) is True and ros2._fresh(0.5, 0.5) is True
+    assert ros2._fresh(float("nan"), 0.5) is False and ros2._fresh(0.1, float("inf")) is False
+
+
+def test_dead_sensors_with_a_future_stamp_fail_closed() -> None:
+    # Before the fix: sensors lost with the last stamp an hour ahead sent commands, no fault.
+    transport = FutureStampTransport(n_joints=2)
+    bridge = Ros2HardwareBridge(
+        transport, BridgeConfig.from_document(config_doc()), embodiment=manifest_doc()
+    )
+    bridge.connect()
+    env = BridgeEnvironment(bridge)
+    transport.inject("sensor_loss")
+    env.reset(1)
+    done, info = False, {}
+    for _ in range(8):
+        _, _, done, info = env.step([0.2, 0.2])
+        if done:
+            break
+    assert done and {"rule": "link_lost", "severity": "critical"} in info["violations"]
+    assert len(transport.received) <= 1
+
+
+def test_a_backward_clock_step_makes_everything_stale() -> None:
+    env, bridge, fake = make_env()
+    env.reset(1)
+    fake.jump_clock(-100.0)  # a non-steady clock stepped back: all ages go negative
+    assert bridge.estop_engaged() is True and bridge.operator_present() is False
+    assert bridge.fault() == "heartbeat_lost"
+    _, _, done, _ = env.step([0.1, 0.1])
+    assert done
+
+
+@pytest.mark.parametrize(
+    ("lag", "reason"),
+    [(-3600.0, "future"), (-0.6, "future"), (10.0, "old on arrival")],
+)
+def test_header_stamps_outside_the_skew_limits_are_a_clock_fault(lag: float, reason: str) -> None:
+    bridge, _ = make_bridge(connect=False, header_lag_s=lag)
+    bridge._connected = True
+    bridge.transport.connect(bridge.config)  # publish once with that lag
+    bridge.read_sensors()
+    assert bridge.fault() == "clock_fault"
+    assert any(
+        e.get("fault") == "clock_fault" and reason in e["detail"] for e in bridge.drain_events()
+    )
+
+
+def test_header_stamp_going_backwards_is_a_clock_fault() -> None:
+    env, _, fake = make_env(header_lag_s=0.1)
+    env.reset(1)
+    env.step([0.1, 0.1])
+    fake.step_header_time_back(5.0)
+    _, _, done, info = env.step([0.1, 0.1])
+    assert done and {"rule": "clock_fault", "severity": "critical"} in info["violations"]
+
+
+def test_stamps_within_the_skew_limit_are_fine() -> None:
+    env, _, _ = make_env(header_lag_s=0.1)
+    env.reset(1)
+    _, _, done, _ = env.step([0.1, 0.1])
+    assert not done
+
+
+def test_the_real_transport_uses_a_steady_clock_and_refuses_sim_time() -> None:
+    import inspect
+
+    src = inspect.getsource(ros2.RclpyTransport)
+    assert "time.monotonic()" in inspect.getsource(ros2.RclpyTransport.now)
+    assert "use_sim_time" in src and "not supported" in src
+    assert "get_clock().now()" not in inspect.getsource(ros2.RclpyTransport.now)
+
+
+def test_the_stop_service_call_uses_the_bridges_own_executor() -> None:
+    import inspect
+
+    code = inspect.getsource(ros2.RclpyTransport.call_service)
+    assert "self._executor.spin_until_future_complete" in code
+    assert "self._rclpy.spin_until_future_complete" not in code
+
+
+def test_a_callback_flood_fails_closed() -> None:
+    bridge, fake = make_bridge()
+    env = BridgeEnvironment(bridge)
+    env.reset(1)
+    fake.flood = True  # draining overruns its bounds
+    with pytest.raises(HardwareBridgeSafetyError, match="callback_flood"):
+        bridge.send_command([0.5, 0.5])
+    assert fake.received == []
+    rearm()
+    bridge2, fake2 = make_bridge(connect=False)
+    fake2.flood = True
+    with pytest.raises(HardwareBridgeSafetyError, match="callback_flood"):
+        bridge2.connect()  # the flood is hit while spinning at connect
+
+
+def test_the_latch_cannot_be_reset_from_code_and_survives_a_second_import() -> None:
+    import importlib.util
+
+    from provingground.adapters import hardware_bridge as hb
+
+    assert not hasattr(hb.HardwareLatch, "_reset_for_tests")
+    assert not any("reset" in n or "clear" in n for n in dir(hb.HARDWARE_LATCH) if n[0] != "_")
+    HARDWARE_LATCH.trip("estop_engaged")
+    spec = importlib.util.spec_from_file_location("hb_second_copy", hb.__file__)
+    assert spec and spec.loader
+    copy_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(copy_mod)  # a second import of the module
+    assert copy_mod.HARDWARE_LATCH.tripped == "estop_engaged"  # shares the latch: not a fresh one
+
+
+def test_the_bridge_waits_briefly_for_the_operator_before_refusing() -> None:
+    cfg = config_doc()
+    cfg["timeouts"]["operator_wait_s"] = 1.0
+    bridge, _ = make_bridge(config=cfg, operator_arrives_at=5)
+    BridgeEnvironment(bridge).reset(1)  # the operator showed up within the wait
+    assert HARDWARE_LATCH.tripped is None
+    rearm()
+    bridge2, _ = make_bridge(config=cfg, operator_arrives_at=10_000)  # never arrives
+    with pytest.raises(HardwareBridgeSafetyError, match="operator_absent"):
+        BridgeEnvironment(bridge2).reset(1)
+    assert HARDWARE_LATCH.tripped == "operator_absent"
+    rearm()
+    bridge3, _ = make_bridge(operator_arrives_at=5)  # operator_wait_s = 0: no waiting
+    with pytest.raises(HardwareBridgeSafetyError, match="operator_absent"):
+        BridgeEnvironment(bridge3).reset(1)
+
+
+def test_the_harness_own_end_of_scenario_stop_does_not_trip_the_latch() -> None:
+    env, bridge, fake = make_env(stop_engages_estop=True)
+    env.reset(1)
+    env.step([0.1, 0.1])
+    env.close()  # a normal end-of-run stop; this robot's stop service engages its e-stop
+    assert fake.service_calls == 1 and fake.latest("estop").data is True
+    assert bridge.estop_engaged() is True  # still reported ...
+    assert HARDWARE_LATCH.tripped is None  # ... but our own stop is not a fault of the run
+
+
+def test_the_optional_latch_file_is_only_cleared_by_the_operator(tmp_path: Path) -> None:
+    latch_file = tmp_path / "pg_latch"
+    cfg = config_doc(latch_file=str(latch_file))
+    env, _, _ = make_env(config=cfg, inject_at={"estop": 3})
+    env.reset(1)
+    for _ in range(6):
+        _, _, done, _ = env.step([0.1, 0.1])
+        if done:
+            break
+    assert latch_file.exists() and "estop_engaged" in latch_file.read_text()
+    rearm()  # a brand-new process: the in-memory latch is gone, the file is not
+    with pytest.raises(HardwareBridgeSafetyError, match="latch file"):
+        make_bridge(config=cfg)
+    latch_file.unlink()  # the operator re-arms by removing the file
+    rearm()
+    bridge, _ = make_bridge(config=cfg)
+    assert bridge.estop_engaged() is False
+
+
+def test_the_new_timeout_keys_are_required_and_bounded() -> None:
+    for key in ("clock_skew_s", "drain_s", "operator_wait_s"):
+        doc = config_doc()
+        del doc["timeouts"][key]
+        with pytest.raises(BridgeConfigError):
+            BridgeConfig.from_document(doc)
+    doc = config_doc()
+    doc["timeouts"]["drain_s"] = 1e6
+    with pytest.raises(BridgeConfigError):
+        BridgeConfig.from_document(doc)

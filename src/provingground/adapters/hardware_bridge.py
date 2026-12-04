@@ -21,6 +21,9 @@ qualified people before any use.
 
 from __future__ import annotations
 
+import json
+import os
+import sys
 import threading
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
@@ -48,18 +51,30 @@ class HardwareBridgeSafetyError(RuntimeError):
 class HardwareLatch:
     """A process-wide fail-closed latch for hardware runs (ADR-0020).
 
-    Once any bridge environment stops or faults (e-stop, lost heartbeat, refused command, ...),
+    Once any bridge environment stops or faults (e-stop, heartbeat loss, refused command, ...),
     the latch trips and **every later hardware environment in this process refuses to start**,
     whichever object or run builds it: the runner builds a fresh environment per perturbation,
     episode and scenario, and a per-environment latch would let the next one move the robot with
     no operator re-arm. There is deliberately no way to clear it from code. Re-arming means a
     new process (a new ``pg run``) after the partner's operator has recovered and re-armed the
     robot by their own procedure [VALIDATE]. A normal end-of-run stop does not trip it.
+
+    Optionally (:meth:`use_file`, bridge config ``latch_file`` **[VALIDATE]**) the latch is also
+    an on-disk file: tripping creates it, and while it exists the latch stays tripped in any new
+    process, so only the operator, by removing the file, re-arms; a loop of ``pg run`` cannot.
     """
 
     def __init__(self) -> None:
         self._reason: str | None = None
+        self._file: str | None = None
         self._lock = threading.Lock()
+
+    def use_file(self, path: str) -> None:
+        """Back the latch with ``path``; an existing file means it is already tripped."""
+        with self._lock:
+            self._file = path
+        if os.path.exists(path):
+            self.trip("latch_file_present")
 
     @property
     def tripped(self) -> str | None:
@@ -69,13 +84,44 @@ class HardwareLatch:
         with self._lock:
             if self._reason is None:
                 self._reason = reason
+            path = self._file
+        if path is not None:
+            try:  # create only; never overwritten or removed by the harness
+                with open(path, "x", encoding="utf-8") as fh:
+                    fh.write(json.dumps({"tripped": reason}) + "\n")
+                os.chmod(path, 0o600)
+            except OSError:  # already exists, or not writable: the in-process latch still holds
+                pass
 
-    def _reset_for_tests(self) -> None:  # pragma: no cover - used by test fixtures only
-        with self._lock:
-            self._reason = None
+
+_LATCH_ATTR = "_provingground_hardware_latch"
 
 
-HARDWARE_LATCH = HardwareLatch()
+def hardware_latch() -> HardwareLatch:
+    """The one latch of this process. Kept on ``sys`` so that a second import of this module
+    (a reload, or a second copy on the path) shares it instead of getting a fresh, clear one."""
+    existing = getattr(sys, _LATCH_ATTR, None)
+    if existing is None:
+        existing = HardwareLatch()
+        setattr(sys, _LATCH_ATTR, existing)
+    return existing
+
+
+class _LatchProxy:
+    """``HARDWARE_LATCH``: always the process's current latch (see :func:`hardware_latch`)."""
+
+    @property
+    def tripped(self) -> str | None:
+        return hardware_latch().tripped
+
+    def trip(self, reason: str) -> None:
+        hardware_latch().trip(reason)
+
+    def use_file(self, path: str) -> None:
+        hardware_latch().use_file(path)
+
+
+HARDWARE_LATCH = _LatchProxy()
 
 
 class HardwareBridge(ABC):
