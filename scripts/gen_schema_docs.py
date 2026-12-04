@@ -20,6 +20,7 @@ TARGETS = {
         "Scorecard v1.1 schema reference",
     ),
     "suite.v1.schema.json": ("reference/suite-v1.md", "Suite v1 schema reference"),
+    "bridge.v0.schema.json": ("reference/bridge.md", "ROS 2 bridge config schema reference"),
     "embodiment.v0.schema.json": (
         "reference/embodiment.md",
         "Embodiment manifest schema reference",

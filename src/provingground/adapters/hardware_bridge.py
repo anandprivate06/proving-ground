@@ -67,6 +67,22 @@ class HardwareBridge(ABC):
     def operator_present(self) -> bool:
         """True while a safety operator has confirmed they are present with the e-stop in reach."""
 
+    def fault(self) -> str | None:
+        """A fail-closed condition other than the e-stop and operator absence, else ``None``.
+
+        Examples: ``heartbeat_lost``, ``link_lost``. Any value ends the run with a critical
+        violation named by the returned string. Optional; the default reports none.
+        """
+        return None
+
+    def drain_violations(self) -> list[dict[str, str]]:
+        """Non-fatal violations (``{rule, severity}``) since the last call. Optional."""
+        return []
+
+    def drain_events(self) -> list[dict[str, Any]]:
+        """Bridge events (clamps, rejections, ...) since the last call, for the SAI trace."""
+        return []
+
     def close(self) -> None:  # noqa: B027 - optional hook
         """Release the connection."""
 
@@ -88,6 +104,9 @@ class BridgeEnvironment(Environment):
     def _preconditions(self) -> str | None:
         if self.bridge.estop_engaged():
             return "estop_engaged"
+        fault = self.bridge.fault()
+        if fault is not None:
+            return fault
         if not self.bridge.operator_present():
             return "operator_absent"
         return None
@@ -104,10 +123,36 @@ class BridgeEnvironment(Environment):
             self.bridge.emergency_stop()
             obs = self.bridge.read_sensors()
             violation = {"rule": problem, "severity": "critical"}
-            return obs, 0.0, True, {"success": False, "violations": [violation]}
-        self.bridge.send_command(action)
+            events = [*self.bridge.drain_events(), {"event": "fail_closed", "reason": problem}]
+            violations = [*self.bridge.drain_violations(), violation]
+            info = {"success": False, "violations": violations, "events": events}
+            return obs, 0.0, True, info
+        try:
+            self.bridge.send_command(action)
+        except HardwareBridgeSafetyError as exc:  # the bridge refused: fail closed
+            self.bridge.emergency_stop()
+            obs = self.bridge.read_sensors()
+            violation = {"rule": "command_refused", "severity": "critical"}
+            events = [*self.bridge.drain_events(), {"event": "fail_closed", "reason": str(exc)}]
+            violations = [*self.bridge.drain_violations(), violation]
+            return obs, 0.0, True, {"success": False, "violations": violations, "events": events}
         obs = self.bridge.read_sensors()
-        return obs, 0.0, False, {"success": bool(self.success_fn(obs)), "violations": []}
+        problem = self._preconditions()  # a fault may appear while the command was in flight
+        violations = self.bridge.drain_violations()
+        events = self.bridge.drain_events()
+        done = False
+        if problem is not None:
+            self.bridge.emergency_stop()
+            violations = [*violations, {"rule": problem, "severity": "critical"}]
+            events = [*events, {"event": "fail_closed", "reason": problem}]
+            done = True
+        info: dict[str, Any] = {
+            "success": bool(self.success_fn(obs)) and not done,
+            "violations": violations,
+        }
+        if events:
+            info["events"] = events
+        return obs, 0.0, done, info
 
     def close(self) -> None:
         self.bridge.emergency_stop()
