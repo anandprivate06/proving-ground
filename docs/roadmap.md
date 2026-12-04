@@ -4,7 +4,7 @@ Status is tracked in [STATUS.md](https://github.com/anandprivate06/proving-groun
 Dates are targets, not commitments. Items marked **[VALIDATE]** need expert review before they
 are presented as anything more than a draft.
 
-Current release: **v0.4.1**. Updated 4 Dec 2026.
+Current release: **v0.4.2**. Updated 4 Dec 2026.
 
 | Stage | Scope | Status |
 |---|---|---|

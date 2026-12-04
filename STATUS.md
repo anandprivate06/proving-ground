@@ -1,6 +1,6 @@
 # Status
 
-Roadmap detail: [docs/roadmap.md](docs/roadmap.md). Current release: **v0.4.1 (alpha)**.
+Roadmap detail: [docs/roadmap.md](docs/roadmap.md). Current release: **v0.4.2 (alpha)**.
 
 | Stage | Scope | Status |
 |---|---|---|

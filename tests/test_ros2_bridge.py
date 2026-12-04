@@ -23,6 +23,7 @@ from provingground.adapters.hardware_bridge import (
     HardwareBridge,
     HardwareBridgeSafetyError,
     hardware_latch,
+    with_persist_error,
 )
 from provingground.adapters.ros2 import (
     BridgeConfig,
@@ -41,6 +42,8 @@ from provingground.embodiment import Embodiment, load_embodiment
 from provingground.plugins import load_registry
 from provingground.runner import Runner
 from provingground.sai.trace import verify_trace
+from provingground.scorecard import validate
+from provingground.scoring.compute import check_scoring
 
 from .conftest import EXAMPLES, rearm
 from .shift_helpers import S5_SUITE, SpyAgent, bridge_env, bridge_registry, run
@@ -1587,6 +1590,8 @@ def test_a_persist_failure_is_recorded_on_the_scenario_that_caused_it() -> None:
     reg = load_registry()
     reg.add_env("test-bridge", failing_bridge, declared_rules=lambda p: frozenset())
     _, sc = run(SpyAgent(bridge_action=7), raw=S5_SUITE, registry=reg, shift_hardware=True)
+    validate(sc)  # the card stays valid with the record on the ladder scenario
+    check_scoring(sc)
     assert [r["scenario"] for r in sc["results"]] == ["grid", "plain"]
     rules = {r["scenario"]: [v["rule"] for v in r["safety_violations"]] for r in sc["results"]}
     assert "latch_persist_failed" in rules["grid"]
@@ -1596,6 +1601,8 @@ def test_a_persist_failure_is_recorded_on_the_scenario_that_caused_it() -> None:
 def test_a_persist_failure_from_before_the_run_goes_on_the_last_result() -> None:
     hardware_latch()._persist_error = "No space left on device"  # failed in an earlier run
     _, sc = run(SpyAgent(bridge_action=7), raw=S5_SUITE, registry=bridge_registry())
+    validate(sc)
+    check_scoring(sc)
     rules = {r["scenario"]: [v["rule"] for v in r["safety_violations"]] for r in sc["results"]}
     assert "latch_persist_failed" in rules["plain"]
     assert "latch_persist_failed" not in rules["grid"]
@@ -1691,7 +1698,9 @@ def test_cli_errors_without_a_latch_failure_print_no_alert(
     assert "latch file" not in capsys.readouterr().err
 
 
-ALERT = "latch file could not be written"
+# The operator alert's own wording: with_persist_error() messages also say "latch file could
+# not be written", so counting that would mix the alert up with the error text.
+ALERT = "Do not restart"
 
 
 def test_cli_alert_prints_exactly_once_at_the_end_of_a_run(
@@ -1747,3 +1756,20 @@ def test_cli_alert_prints_exactly_once_before_a_re_raise(
     with pytest.raises(type(exc)):
         main(_cli_argv(tmp_path, "def act(obs):\n    return [0.1, 0.1]\n"))
     assert capsys.readouterr().err.count(ALERT) == 1
+
+
+def test_cli_alert_prints_exactly_once_on_the_with_persist_error_path(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A safety error whose message already names the failed latch write (with_persist_error)
+    still gets exactly one operator alert."""
+
+    def run_that_refuses(self: Runner) -> dict[str, Any]:
+        hardware_latch()._persist_error = "No space left on device"
+        raise HardwareBridgeSafetyError(with_persist_error("refusing to start: estop_engaged"))
+
+    monkeypatch.setattr(Runner, "run", run_that_refuses)
+    assert main(_cli_argv(tmp_path, "def act(obs):\n    return [0.1, 0.1]\n")) == 1
+    err = capsys.readouterr().err
+    assert "ALSO the latch file could not be written" in err  # the error text names it
+    assert err.count(ALERT) == 1  # and the operator alert appears once
