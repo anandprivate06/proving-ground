@@ -7,7 +7,7 @@ an "OS for everything". Scorecards and tiers are evidence about how an agent beh
 versioned suite; they are not legal certification and do not mean compliance with any
 regulation or standard.
 
-> **Positioning update, 4 Dec 2026.** The current release is v0.3.1. Proving Ground is being
+> **Positioning update, 4 Dec 2026.** The current release is v0.4.0. Proving Ground is being
 > positioned as the crash-test rating for world-model robots (competence and calibrated
 > confidence kept when crossing from simulation to the real world). The text below is unchanged
 > and still applies; see [vision](docs/vision.md) and the [roadmap](docs/roadmap.md).
@@ -24,8 +24,25 @@ regulation or standard.
 violations by rule and severity, robustness, latency, compute and cost per task, plus a
 hash-chained trace of the run.
 
-**Status: alpha (0.3.0).** The scoring rules, SAI and the domain contracts are drafts, and every
+**Status: alpha (0.4.0).** The scoring rules, SAI and the domain contracts are drafts, and every
 weight, penalty and threshold is a placeholder `[VALIDATE]` pending expert review.
+
+## What is new in 0.4.0
+
+The world-model robotics release; see [CHANGELOG.md](CHANGELOG.md) for the full list. Every number
+is a placeholder **[VALIDATE]**; scorecards and tiers are evidence, not certification.
+
+- **Domain-shift ladder S0 to S5** with blinded resets and Scorecard 1.1.0, plus adaptation
+  metrics (competence retention, calibration, escalation).
+- **Embodiment manifest v0**, URDF/MJCF import, component fault injection and subsystem scoring.
+- **World-model agents**: `WorldModelAgent` interface, SAI v0.2 and SAI-WM conformance, worker
+  protocol 2 for the docker backend, and the `humanoid-adaptation` demo suite with a toy agent
+  (a test fixture, not a strong policy).
+- **Real-to-sim** scene import (mock reconstructor only), an **India scenario pack [VALIDATE]**,
+  and a **HardwareBridge over ROS 2** (interface and transport; S5 needs an explicit opt-in; no
+  real-hardware validation is claimed).
+- Trust: keyset purposes (breaking for programmatic callers), `pg trust witness`, `pg sign`.
+  Production signing keys are not yet pinned; they ship in 0.4.1.
 
 ## What is in 0.3.0
 
