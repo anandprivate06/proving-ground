@@ -52,8 +52,22 @@ def validate(scorecard: Mapping[str, Any]) -> None:
         from provingground.embodiment.subsystem import check_subsystem
 
         check_subsystem(scorecard)
+    else:
+        _check_no_orphan_first_confidence(scorecard)
     _check_gate(scorecard)
     _check_nonce_source(scorecard)
+
+
+def _check_no_orphan_first_confidence(scorecard: Mapping[str, Any]) -> None:
+    """``episode_outcomes[].first_confidence`` is the input of the ``subsystem`` block (issue
+    #50) and is written only by fault-injection runs, which always write that block; without
+    the block nothing reads or checks it, so it is rejected."""
+    for r in scorecard.get("results", []):
+        for e in r.get("episode_outcomes") or ():
+            if "first_confidence" in e:
+                raise jsonschema.ValidationError(
+                    "results[].episode_outcomes[].first_confidence requires a subsystem block"
+                )
 
 
 def _check_nonce_source(scorecard: Mapping[str, Any]) -> None:

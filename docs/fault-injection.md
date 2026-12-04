@@ -121,7 +121,11 @@ A subsystem is a named set of component ids; the default `joint_control` is ever
   reported later is ignored here, because by then the agent may have seen the outcome coming
   (the same rule as the adaptation metrics). An episode without a step-0 report has no
   confidence in this block (never imputed). See the
-  [ADR-0016 amendment](adr/0016-embodiment-manifest-and-fault-injection.md).
+  [ADR-0016 amendment](adr/0016-embodiment-manifest-and-fault-injection.md). **Residual risk:**
+  the agent's reset seed in fault runs is the public environment seed and the episode order is
+  fixed, so an agent that rehearses episodes can still report a matching step-0 confidence
+  (blinding is issue #66, [TBD]); with the default `onset_step` 10 [VALIDATE] the step-0 value
+  mostly measures the agent's prior.
 - `attribution[]`: fault, component, `in_subsystem` and `impact`: `success_delta`,
   `violations_delta` by severity, `calibration_delta`; the largest success loss first.
 - `summary`: pooled over all faults on the subsystem's components that ran episodes, applied or

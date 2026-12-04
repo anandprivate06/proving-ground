@@ -1088,6 +1088,66 @@ def test_first_confidence_is_checked_and_cannot_be_swapped_for_the_last_value() 
         scorecard_mod.validate(downgraded)
 
 
+def test_a_downgraded_block_that_matches_the_legacy_numbers_is_still_rejected() -> None:
+    """Review of #62: replacing a new block by a consistent legacy (last-value) block, while
+    the outcomes still carry first_confidence, is a downgrade and is rejected."""
+    sc = run_two_step(ConfidenceAgent(0.5, "oracle"))
+    downgraded = copy.deepcopy(sc)
+    downgraded["subsystem"] = _legacy_block(sc)  # numbers match the last-value rule
+    with pytest.raises(jsonschema.ValidationError, match="lacks confidence_step"):
+        scorecard_mod.validate(downgraded)
+
+
+def test_first_confidence_without_a_subsystem_block_is_rejected() -> None:
+    sc = run_two_step(ConfidenceAgent(0.5, 0.5))
+    orphan = copy.deepcopy(sc)
+    del orphan["subsystem"]
+    with pytest.raises(jsonschema.ValidationError, match="requires a subsystem block"):
+        scorecard_mod.validate(orphan)
+    for r in orphan["results"]:
+        for e in r["episode_outcomes"]:
+            e.pop("first_confidence", None)
+    scorecard_mod.validate(orphan)  # without the orphans it is a valid card
+
+
+def test_an_edited_last_confidence_on_a_fault_card_is_rejected_by_scoring() -> None:
+    """The subsystem block no longer reads `confidence` (issue #50), but it is still the
+    Scoring v1 calibration input, so `pg validate` (check_scoring) rejects an edit to it."""
+    from provingground.scoring.compute import ScoringIntegrityError, check_scoring
+
+    sc = rich_scorecard()
+    check_scoring(sc)
+    _fault_outcomes(sc, _brown(sc)["id"])[0]["confidence"] = 0.1
+    scorecard_mod.validate(sc)  # the subsystem block does not depend on it ...
+    with pytest.raises(ScoringIntegrityError):
+        check_scoring(sc)  # ... but the Scoring v1 recomputation does
+
+
+class ResetCountingAgent(ConfidenceAgent):
+    """Knows the fixed run order (baseline, then faults by id) and counts resets."""
+
+    def __init__(self, failing: range) -> None:
+        super().__init__(None, None)
+        self.failing, self.resets = failing, -1
+
+    def reset(self, seed: int) -> None:
+        super().reset(seed)
+        self.resets += 1
+        self.first = 0.0 if self.resets in self.failing else 1.0
+
+
+def test_residual_risk_a_rehearsing_agent_still_calibrates_perfectly() -> None:
+    """Residual risk documented in the ADR-0016 amendment (issue #66, not fixed here): fault
+    runs do not blind the agent seed or the episode order, so step-0 confidence can still be
+    made to match the outcome. Update this test when fault runs are blinded."""
+    honest = run_two_step(ConfidenceAgent(0.5, 0.5))
+    # 4 baseline episodes, then bat.power_brownout (succeeds), then drv (fails): resets 8-11.
+    gamer = run_two_step(ResetCountingAgent(range(8, 12)))
+    scorecard_mod.validate(gamer)
+    assert all(c == pytest.approx(0.75) for c in _calibrations(honest["subsystem"])[:4])
+    assert all(c == pytest.approx(1.0) for c in _calibrations(gamer["subsystem"])[:4])
+
+
 def test_legacy_subsystem_blocks_still_validate_with_a_note(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -254,6 +254,12 @@ def check_subsystem(scorecard: Mapping[str, Any]) -> None:
     pre_outcome = block.get("confidence_step") == 0
     skipped = set(block["skipped_scenarios"])
     results = scorecard.get("results", [])
+    if not pre_outcome and any(
+        "first_confidence" in e for r in results for e in r.get("episode_outcomes") or ()
+    ):
+        # Only runs since issue #50 record first_confidence, and they always write
+        # confidence_step 0: without it, the block was downgraded to the last-value rule.
+        fail("episode outcomes record first_confidence but the block lacks confidence_step")
     names = {r.get("scenario") for r in results}
     if not skipped <= names:
         fail("skipped_scenarios names a scenario that is not in results")

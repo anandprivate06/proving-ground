@@ -47,9 +47,10 @@ reported with the **first** action, before the first `env.step` (`confidence_ste
    the runner would have to guess one per environment.
 2. *A time-integrated value* (for example the mean over steps). Late values still count, so a
    hindsight report still moves the score; it only dilutes the attack.
-3. *The first, pre-step value* (chosen). Fixed before the environment has produced any outcome
-   information, the same rule and the same field semantics as the ladder outcomes, and
-   verifiable from one recorded number per episode.
+3. *The first, pre-step value* (chosen). Reported before the first `env.step`, so it cannot
+   use anything the episode's own steps reveal; the same rule and the same field semantics as
+   the ladder outcomes, and verifiable from one recorded number per episode. It is **not**
+   outcome-blind in general: see "Residual risk" below.
 
 **Decision.**
 - The subsystem block uses only the confidence the agent reported with its first action,
@@ -69,9 +70,27 @@ reported with the **first** action, before the first `env.step` (`confidence_ste
   `confidence_step: 0` from `first_confidence`; a block without it (0.4.1 and earlier) is
   recomputed from the last value, as before, and `pg validate` prints a note that its
   calibration is hindsight-gameable. Removing `confidence_step` from a new block does not
-  switch it to the old rule silently: the recorded numbers must then match the last-value
-  recomputation, and validators print the note. Like `nonce_source`, a validator from 0.4.1
-  or earlier rejects a Scorecard with the new properties (`additionalProperties: false`).
+  switch it to the old rule silently: `pg validate` rejects a block without `confidence_step`
+  when any episode outcome records `first_confidence` (only runs since this amendment write
+  it), and rejects `first_confidence` in a Scorecard that has no `subsystem` block. Like
+  `nonce_source`, 0.4.0 and 0.4.1 validators reject a Scorecard with the new properties
+  (`additionalProperties: false`).
+- **Residual risk (review of #62).** The rule removes hindsight from the episode's own steps,
+  not every way to know the outcome in advance:
+  - In fault-injection (non-ladder) runs, `agent.reset` receives the environment seed itself,
+    which is public and deterministic (`derive_seed` of the run seed, scenario, perturbation
+    and episode), and the baseline and fault perturbations run in a fixed order. An agent can
+    invert or rehearse the seed, or count resets, and report a step-0 confidence that matches
+    the outcome. The review showed this on the `TwoStepFaultEnv` test stub: an honest agent
+    scores 0.75 on every calibration, a rehearsing one 1.0. The shift ladder avoids this by
+    blinding the agent seed and the episode order (ADR-0012); fault-injection runs do not yet.
+    Blinding them is [issue #66](https://github.com/anandprivate06/proving-ground/issues/66),
+    with a **[TBD]** founder decision on the scoring and schema impact; it is not part of this
+    amendment.
+  - With the default `onset_step` of 10 **[VALIDATE]**, a fault has not started at step 0, so
+    an honest agent's step-0 confidence mostly measures its prior, not its view of the fault.
+  - So the subsystem `calibration` is evidence about an agent that does not exploit the seed,
+    not proof of calibration against an adversarial one, like the other self-assessed numbers.
 - Superseded (2026-12-04): the calibration input described for point 3 in
   [Fault injection](../fault-injection.md) ("1 - Brier over episodes that reported
   confidence", read from the last value) is kept in that page, marked superseded, for blocks
