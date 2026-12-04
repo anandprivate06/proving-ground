@@ -181,12 +181,16 @@ def load_last(state_dir: Path, keyset: Keyset) -> tuple[SignedTreeHead, dict[str
     size and STH timestamp. A forged or rolled-back pointer is a fork (:class:`WitnessFork`).
     """
     pointer = state_dir / LATEST
+    if pointer.is_symlink():
+        raise WitnessFork(f"{pointer} is a symlink: refusing it")
     if not pointer.is_file():
         return None
     name = pointer.read_text(encoding="ascii", errors="replace").strip()
     if not _RECORD_NAME.fullmatch(name):
         raise WitnessError(f"{pointer}: not a witness record name")
     path = state_dir / name
+    if path.is_symlink():
+        raise WitnessFork(f"{path} is a symlink: refusing it")
     try:
         with open(path, "rb") as fh:
             raw = fh.read(MAX_RECORD_BYTES + 1)

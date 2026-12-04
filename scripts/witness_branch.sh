@@ -40,8 +40,9 @@ case "$cmd" in
   publish)
     cd "$dir"
     # Only witness records and the pointer may be published, nothing else.
+    # Regular files only (a symlink, even with an allowed name, is rejected).
     bad="$(find trust/sth -mindepth 1 -regextype posix-extended \
-      ! -regex 'trust/sth/([0-9]+-[0-9]{8}T[0-9]{6}Z\.json|latest)' -print)"
+      \( ! -type f -o ! -regex 'trust/sth/([0-9]+-[0-9]{8}T[0-9]{6}Z\.json|latest)' \) -print)"
     if [ -n "$bad" ]; then
       echo "::error::unexpected files in trust/sth: $bad" >&2
       exit 1
@@ -53,6 +54,10 @@ case "$cmd" in
     git config user.name "github-actions[bot]"
     git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
     git add -- trust/sth
+    if git ls-files -s -- trust/sth | grep -q '^120000 '; then
+      echo "::error::refusing to commit a symlink (mode 120000) in trust/sth" >&2
+      exit 1
+    fi
     git commit --quiet -m "chore(trust): witness STH $(cat trust/sth/latest)"
     git push --quiet "$remote" "HEAD:refs/heads/$branch"
     echo "Pushed to $branch."

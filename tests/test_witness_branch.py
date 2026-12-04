@@ -116,3 +116,33 @@ def test_push_rejected_fails_the_publish(repo: tuple[Path, Path], tmp_path: Path
 def test_bad_usage(repo: tuple[Path, Path], tmp_path: Path) -> None:
     work, remote = repo
     assert script(work, "frobnicate", tmp_path / "x", str(remote)).returncode == 2
+
+
+def test_publish_refuses_symlinks(repo: tuple[Path, Path], tmp_path: Path) -> None:
+    work, remote = repo
+    for link in ("latest", "5-20261203T050000Z.json"):
+        st = tmp_path / f"st-{link[:3]}"
+        assert script(work, "prepare", st, str(remote)).returncode == 0
+        (st / "trust/sth" / link).symlink_to("/etc/passwd")
+        r = script(work, "publish", st, str(remote))
+        assert r.returncode == 1 and "unexpected files" in r.stderr
+        git(work, "worktree", "remove", "--force", str(st))  # the orphan branch is unborn
+    assert git(remote, "branch", "--list", "sth-witness") == ""
+
+
+def test_publish_refuses_staged_symlink_mode(repo: tuple[Path, Path], tmp_path: Path) -> None:
+    # Defence in depth: even if the name check were bypassed, mode 120000 is never committed.
+    work, remote = repo
+    st = tmp_path / "st"
+    assert script(work, "prepare", st, str(remote)).returncode == 0
+    put(st, "latest", "x\n")
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "find").write_text("#!/bin/sh\nexit 0\n")
+    (fake / "find").chmod(0o755)
+    (st / "trust/sth/latest").unlink()
+    (st / "trust/sth/latest").symlink_to("/etc/passwd")
+    env = {"PATH": f"{fake}:{os.environ['PATH']}"}
+    r = script(work, "publish", st, str(remote), **env)
+    assert r.returncode == 1 and "symlink" in r.stderr
+    assert git(remote, "branch", "--list", "sth-witness") == ""

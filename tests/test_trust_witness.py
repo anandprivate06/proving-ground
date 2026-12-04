@@ -681,3 +681,24 @@ def test_cli_flags_warning_and_crash(
     assert "injected 100%25" in out and not any(
         line.startswith("::error::injected") for line in out.splitlines()
     )
+
+
+def test_load_last_refuses_symlinks(tmp_path: Path) -> None:
+    state = tmp_path / "sth"
+    run(state, Net(routes(5)))
+    rec = state / "5-20261203T050000Z.json"
+    keep = tmp_path / "rec.json"
+    keep.write_bytes(rec.read_bytes())
+    rec.unlink()
+    rec.symlink_to(keep)
+    with pytest.raises(w.WitnessFork, match="symlink"):
+        run(state, Net(routes(5)))
+    rec.unlink()
+    rec.write_bytes(keep.read_bytes())
+    ptr = state / "latest"
+    target = tmp_path / "ptr"
+    target.write_text(ptr.read_text())
+    ptr.unlink()
+    ptr.symlink_to(target)
+    with pytest.raises(w.WitnessFork, match="symlink"):
+        run(state, Net(routes(5)))
