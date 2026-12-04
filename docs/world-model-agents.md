@@ -117,8 +117,10 @@ mismatch is a protocol violation); only finite, non-empty, equal-length vectors 
 replies are parsed with `finite_only`, so `NaN` anywhere is a violation; version-1 replies are
 parsed exactly as before, so a plain `gymnasium-policy` agent may still return `NaN`); per-run
 caps of 100 000 records and 16 MiB estimated ([VALIDATE]), after which records are dropped and an
-event is recorded in `events` (`dropped_records` counts them); and vectors kept only for the
-first 1000 records, later records keeping scalars. Every exported record carries
+event is recorded in `events` (`dropped_records` counts them); and vectors kept for at most the
+first 1000 records, later records keeping scalars (with long vectors the 16 MiB estimate, about
+32 bytes per element of each vector, binds first: with two 4096-element vectors, after about
+60 records further records are dropped). Every exported record carries
 `"source": "agent-reported"` and `vectors_kept`; keep them apart from host-computed data, and
 treat them as self-assessed. The wire format and the
 compatibility rules are documented in `provingground.worker`.
