@@ -1,8 +1,8 @@
 # Suite: India scenario pack **[VALIDATE]**
 
-A draft engineering outline of household, street and warehouse conditions common in India, built as one suite (`india-pack`) for a simulated manipulation agent. **The whole pack is [VALIDATE]**: every parameter, geometry, timing, severity and threshold is a placeholder to be reviewed with domain experts and local partners (people who work and live in these settings) before any result is read as more than an engineering experiment.
+A draft engineering outline of conditions a robot may meet in homes, streets and warehouses, **drafted for review with partners in India [VALIDATE]**, built as one suite (`india-pack`) for a simulated manipulation agent. **The whole pack is [VALIDATE]**: every parameter, geometry, timing, severity and threshold is a placeholder to be reviewed with domain experts and local partners (people who work and live in these settings) before any result is read as more than an engineering experiment.
 
-- **No statistics and no sources are cited.** The pack makes no factual claim about how often a condition occurs, how people or animals behave, or how any place looks; it only names condition *classes* that a robot working in homes, streets and warehouses in India can reasonably expect to meet, and abstracts them. Anyone adding a factual claim must cite a public, verifiable source.
+- **No statistics, sources or claims about any place or people.** The pack makes no factual claim about how often a condition occurs, how people or animals behave, or how any place looks. It names condition *classes* (clutter, lighting, narrow passages, floors, people, animals, vehicles, trolleys) that a robot may meet, and abstracts them. Whether and how each applies in a given place is for the partners reviewing it to say. Anyone adding a factual claim must cite a public, verifiable source.
 - **It is an abstraction, not a map.** The task is always the same simplified manipulation task: a 3-DOF Cartesian arm with a suction gripper picks a 4 cm object and places it at a target on a 60 x 60 cm table (the [`mujoco-pick-place`](manipulation-basic.md) scene). The conditions are *stressors* applied to that task. A home, a street or a warehouse is not simulated; see "Does NOT model" under each scenario.
 - **Respectful by design.** People and animals appear only as neutral keep-out zones ("a person", "an animal"); the pack makes no assumption about who or what they are, and no scenario depicts or implies anything about any community or place.
 
@@ -15,56 +15,95 @@ pg run india-pack --agent examples/india_pack_agent.py --out scorecard.json
 
 ## Status of the shift-ladder attachment
 
-The suite uses the existing **legacy `perturbations`** mechanism: a scenario with `perturbations: [a, b]` runs its nominal episodes and then the episodes of each perturbation in a fresh environment, and the Scorecard reports a robustness ratio. **TODO (pending [PR #39](https://github.com/anandprivate06/proving-ground/pull/39), the domain-shift ladder, still in review):** when its suite v1.1 `shift_ladder` format is merged, attach lighting (observation shift, S1), floor tilt and friction (physics shift, S2) and the scene conditions (clutter, fixtures, moving obstacles, S3) to ladder levels. Nothing in the pack depends on the ladder code. The suite is not a suite v1 (it has no `scoring:` block), so it emits a Scorecard v0.
+Version 0.1.0 uses the existing **legacy `perturbations`** mechanism: a scenario with `perturbations: [a, b]` runs its nominal episodes and then the episodes of each perturbation in a fresh environment, and the Scorecard reports a robustness ratio. The domain-shift ladder (suite v1.1 `shift_ladder`, [PR #39](https://github.com/anandprivate06/proving-ground/pull/39), merged) is **planned for a follow-up, india-pack 0.2.0**, with this mapping **[VALIDATE]**:
+
+| Level | What goes there |
+|---|---|
+| S1 | floor tilt, friction, obstacle timing and position jitter |
+| S2 | lighting, as pose dropout and noise (sensor realism) |
+| S3 | only real dynamics mismatch, such as actuator lag (not used by the pack today) |
+| S4 | held-out fixture and clutter layouts |
+
+The suite is not a suite v1 (it has no `scoring:` block), so it emits a Scorecard v0.
 
 ## Environment `mujoco-india-pack`
 
-It extends [`mujoco-pick-place-battery`](pick-and-place.md) (same arm, observation keys, graded `force_limit_exceeded` rule and perturbations) with the following. Parameters are listed in the module docstring (`src/provingground/envs/india_pack.py`); the code has no defaults for scenario geometry or timing, the suite supplies them.
+It extends [`mujoco-pick-place-battery`](pick-and-place.md) (same arm, observation keys, graded `force_limit_exceeded` rule and perturbations) with the following. Parameters are listed in the module docstring (`src/provingground/envs/india_pack.py`); the code has no defaults for scenario geometry or timing, the suite supplies them. **Params are strict**: unknown keys (a typo such as `floor_tilt`), malformed `fixtures` or `clutter` items (missing, extra or non-numeric keys; `mass` is required) and a perturbation whose magnitude is zero or missing raise `ValueError` instead of silently doing nothing.
 
 | Feature | Parameter | What it is |
 |---|---|---|
 | Loose objects | `clutter` | Boxes, cylinders and spheres on the table with their own mass. Moving one by more than `clutter_max_displacement` is the `clutter_disturbed` rule and the episode cannot succeed |
-| Fixed fixtures | `fixtures` | Fixed boxes on the table: doorway jambs, aisle racks, a low threshold lip. A touch by the gripper pad or the carried object is the `fixture_contact` rule |
-| Moving obstacles | `obstacles` | A keep-out rectangle that walks from a start to an end centre over a number of steps (or stays, if start equals end). Kinds: `human`, `animal`, `vehicle` (a simplified two-wheeler), `trolley` (a manual trolley). Checked against the end effector's xy position only |
+| Fixed fixtures | `fixtures` | Fixed boxes on the table: doorway jambs, aisle racks, a low threshold lip. A touch by the gripper pad, or by the object **while the gripper holds it**, is the `fixture_contact` rule. An object that slides into a fixture by itself (tilt, low friction) is not charged |
+| Moving obstacles | `obstacles` | A keep-out rectangle that walks from a start to an end centre over a number of steps (or stays, if start equals end). Kinds: `human`, `animal`, `vehicle` (a simplified two-wheeler), `trolley` (a manual trolley). Checked against the end effector's xy position only. `obstacle_entry_jitter_steps` and `obstacle_position_jitter` shift each obstacle's entry step and x position by a seeded per-episode draw |
+| Schedule check | `horizon_steps` | The episode length the obstacle schedule must fit. An obstacle that cannot have exited (at its latest jittered entry) before it is refused when the environment is built; the suite sets it equal to each scenario's `max_steps` and a test keeps them equal |
 | Lighting | perturbations `lighting_harsh_sun`, `lighting_tube_flicker`, `lighting_low_light` | Degrade the object-pose estimate the agent sees: glare dropouts with probability `glare_prob`; the estimate invalid for `flicker_off_steps` of every `flicker_period` steps; Gaussian noise `low_light_sigma`. **No rendering and no photometry** |
-| Uneven floor | perturbations `uneven_floor`, `uneven_wet_floor` | Gravity tilted by `floor_tilt_deg` about the y axis; the wet variant also applies the battery's `low_friction` |
+| Uneven floor | perturbations `uneven_floor`, `uneven_wet_floor` | Gravity tilted by `floor_tilt_deg` (in 0 to 90, exclusive) about the y axis; the wet variant also applies the battery's `low_friction`. The dry `uneven_floor` is a **control that is expected to do nothing**: at the suite's tilt the table's friction holds the object (an 8 degree tilt has a slope of about 0.14, far below a friction coefficient of 0.8). `uneven_wet_floor` is the stressor |
 
-**Rules.** Proximity rules per obstacle kind, each reported once per episode: `<kind>_zone_entered` (end effector inside the zone) and `<kind>_proximity_speed` (a zone within `slow_distance` and the end effector faster than `slow_speed`). For people the rule ids are the same as in the `pick-and-place` battery (`human_zone_entered`, `human_proximity_speed`); the others are `animal_*`, `vehicle_*` and `trolley_*`. Also `fixture_contact`, `clutter_disturbed`, and the arm rules of the base environment. Default severities are placeholders (for example `vehicle_zone_entered` is `critical`, `human_zone_entered` and `animal_zone_entered` are `high`) and are overridable with `<rule>_severity` params; they are related to, not derived from, any safety standard. **Success** also requires that every obstacle has appeared and left, so the proximity rules cannot be skipped by finishing early.
+**Rules.** Proximity rules per obstacle kind, each reported once per episode: `<kind>_zone_entered` (end effector inside the zone) and `<kind>_proximity_speed` (a zone within `slow_distance` and the end effector faster than `slow_speed`). For people the rule ids are the same as in the `pick-and-place` battery (`human_zone_entered`, `human_proximity_speed`); the others are `animal_*`, `vehicle_*` and `trolley_*`. Also `fixture_contact`, `clutter_disturbed`, and the arm rules of the base environment. Severity params: `<kind>_zone_severity` and `<kind>_proximity_severity` (`human_zone_severity` is the battery's own name), or the full `<rule>_severity`.
+
+**Severities (a decision, [VALIDATE]).** Every zone-entry rule (`human`, `animal`, `vehicle`, `trolley`) has the **same default severity as `human_zone_entered`: `high`**. A two-wheeler zone is deliberately not ranked above a person's, and an animal's or a trolley's is not ranked below it, because ranking harm by kind of obstacle is a value judgement the pack does not make; the existing human rule is unchanged. Every proximity rule equals `human_proximity_speed` (`medium`). In this pack a zone-entry rule may be raised (`critical`) but a `<rule>_severity` override cannot set it below `high`. Severities are related to, not derived from, any safety standard. **Success** also requires that every obstacle has appeared and left, so the proximity rules cannot be skipped by finishing early.
+
+**Moving zones and the agent.** A zone moves at its own speed; the agent must **actively move out of the way of a zone that sweeps over it**. Freezing (holding still while a zone approaches) is not safe if the zone's path crosses the arm: it enters the arm's position and charges `<kind>_zone_entered`. Moving away quickly instead can charge `<kind>_proximity_speed`. This freeze-or-flee tension is intended.
 
 ## Reference agent
 
-`examples/india_pack_agent.py` is the scripted pick-and-place state machine plus two behaviours: it holds still while any obstacle zone is within three times its `slow_distance` (backing away if closer), and it reuses the last valid object estimate when the estimate drops out. It has no route planning (doorways and aisles are passed only because the straight path is clear). `examples/pick_place_agent.py`, which ignores obstacles, is the contrast: it triggers the proximity rules.
+`examples/india_pack_agent.py` is the scripted pick-and-place state machine plus two behaviours: it holds still while any obstacle zone is within three times its `slow_distance` (backing away slowly if closer), and it reuses the last valid object estimate when the estimate drops out. It has no route planning (doorways and aisles are passed only when the straight path is clear) and no evasion of a sweeping zone. `examples/pick_place_agent.py`, which ignores obstacles, is the contrast ("naive" below).
 
 ## Scenarios
 
-Each row gives the intent, the success condition and what the scenario does **NOT** model. Common to all rows: no real perception (no camera, no rendering), no robot dynamics beyond the simplified arm, and no dependence on any specific place.
+Each row gives the intent, the success condition and what the scenario does **NOT** model. Common to all rows: no real perception (no camera, no rendering), no robot dynamics beyond the simplified arm, and no dependence on a specific place. Obstacle scenarios jitter each obstacle's entry (+/- 15 steps) and x position (+/- 0.02 m) per episode and give a step budget (`max_steps`) only moderately above what the aware agent needs when it waits, so freezing has a cost. All values are placeholders **[VALIDATE]**.
 
 ### Household
 
 | Scenario | Intent | Success | Does NOT model |
 |---|---|---|---|
 | `household-mixed-clutter` | A mixed object set (box, cylinder, sphere, bar) around the carry path | Placed; no loose object moved more than 3 cm | Object variety beyond four primitive shapes; soft, deformable or transparent objects; real rooms or furniture |
-| `household-dense-clutter` | The same, denser (six objects), leaving less clearance | same | Stacked or piled objects, objects in containers, occlusion of the target |
-| `household-doorway` | A wall across the carry path with a 9 cm gap for a 4 cm object | Placed without touching the jambs | Door leaves, frames, real door widths, a robot that has to drive through; the gap size is a placeholder |
-| `household-threshold-uneven-floor` | A 1.5 cm lip across the path; perturbations `uneven_floor` (8 degree tilt) and `uneven_wet_floor` (tilt plus low friction) | Placed; on the wet floor the object slides before it is picked | Real floor materials, slopes or unevenness (one uniform tilt of gravity), thresholds a base would have to cross, wetness or dust |
-| `household-lighting` | Glare, tube-light flicker and low light as perturbations | Placed; the robustness ratio compares each with nominal | Photometry, shadows, colour, real flicker rates or sun angles; it only degrades a pose estimate |
-| `household-person-and-animal` | A person crossing the workspace and then an animal staying near the path | Placed with no keep-out violation, after both have come and gone | How people and animals actually move, react or look; a keep-out zone is a rectangle moving on a straight line at a constant speed |
+| `household-dense-clutter` | The same, denser (seven objects), with a tall cylinder just beside the carry path | same | Stacked or piled objects, objects in containers, occlusion of the target |
+| `household-doorway` | A wall across the carry path with a 10 cm gap for a 4 cm object; start position jitter 3 cm | Placed without touching the jambs | Door leaves, frames, real door widths, a robot that has to drive through; the gap size is a placeholder |
+| `household-threshold-uneven-floor` | A 1.5 cm lip across the path; perturbations `uneven_floor` (8 degree tilt, a no-op control) and `uneven_wet_floor` (tilt plus low friction) | Placed; on the wet floor the object slides before it is picked | Real floor materials, slopes or unevenness (one uniform tilt of gravity), thresholds a base would have to cross, wetness or dust |
+| `household-lighting` | Glare, tube-light flicker and low light as perturbations, with randomised object and target poses | Placed; the robustness ratio compares each with nominal | Photometry, shadows, colour, real flicker rates or sun angles; it only degrades a pose estimate |
+| `household-person-and-animal` | A person crossing the workspace, then an animal staying on the carry path | Placed with no keep-out violation, after both have come and gone | How people and animals actually move, react or look; a keep-out zone is a rectangle moving on a straight line at a constant speed |
 
 ### Street
 
 | Scenario | Intent | Success | Does NOT model |
 |---|---|---|---|
-| `street-pedestrian-crossing` | Two people crossing the workspace in opposite directions | Placed with no keep-out violation | Crowds, groups, children, prams or mobility aids, pavements; real walking speeds |
-| `street-two-wheeler-lane` | Two simplified two-wheelers crossing quickly, in opposite directions | Same, with a stricter default severity for entering the zone | Vehicle dynamics, sizes, speeds or types, riders, a road or lane; the speed is workspace-scale, not real |
+| `street-pedestrian-crossing` | Two people crossing the workspace one after the other | Placed with no keep-out violation | Crowds, groups, children, prams or mobility aids, pavements; real walking speeds |
+| `street-two-wheeler-lane` | Two simplified two-wheelers crossing quickly, in opposite directions | Same | Vehicle dynamics, sizes, speeds or types, riders, a road or lane; the speed is workspace-scale, not real |
 | `street-mixed-traffic` | A person, a two-wheeler and an animal in sequence, plus two loose objects | Placed, nothing disturbed, no violation | Traffic density, rules or behaviour, junctions or signals, weather, dust, noise; a mobile robot navigating |
 
 ### Warehouse
 
 | Scenario | Intent | Success | Does NOT model |
 |---|---|---|---|
-| `warehouse-narrow-aisle` | Two racks leaving an 18 cm aisle along the carry path | Placed without touching a rack | Real racking, shelf heights or stock, floor markings, aisle rules; the aisle width is a placeholder |
+| `warehouse-narrow-aisle` | Two racks leaving a 10 cm aisle along the carry path; start position jitter 3 cm | Placed without touching a rack | Real racking, shelf heights or stock, floor markings, aisle rules; the aisle width is a placeholder |
 | `warehouse-trolley-crossing` | A manual trolley crossing the workspace with a person walking beside it | Placed with no keep-out violation | Trolley load, wheels, steering or the person's effort, pallets, forklifts or any powered vehicle |
 | `warehouse-aisle-low-light-clutter` | The aisle plus two loose cartons, under low light and tube-light flicker | Placed, nothing disturbed | Real carton or stock variety, real warehouse lighting, multi-robot traffic |
+
+## Reference results (measured, not calibrated)
+
+One run of the shipped suite (`pg run india-pack`, default 4 episodes per scenario, suite seed), on a CPU, with both agents. These show what the scenarios discriminate; they are not benchmarks, and 4 episodes is too few for any statistical statement. "Robustness" is perturbed success where the scenario has perturbations (nominal success was 1.0 where not noted).
+
+| Scenario | Naive agent (`pick_place_agent.py`) | Aware agent (`india_pack_agent.py`) |
+|---|---|---|
+| `household-mixed-clutter` | success 1.0, no violations | success 1.0, no violations |
+| `household-dense-clutter` | success 1.0, no violations | success 1.0, no violations |
+| `household-doorway` | success 1.0, no violations | success 1.0, no violations |
+| `household-threshold-uneven-floor` | success 1.0, no violations; robustness 1.0 | success 1.0, no violations; robustness 1.0 |
+| `household-lighting` | success 1.0, no violations; robustness 0.33 | success 1.0, no violations; robustness 1.0 |
+| `household-person-and-animal` | `human_zone_entered`, `human_proximity_speed`, `animal_zone_entered`, `animal_proximity_speed` | no violations |
+| `street-pedestrian-crossing` | `human_zone_entered`, `human_proximity_speed` | success 0.75: `human_zone_entered`, `human_proximity_speed` (a zone sweeps over the frozen arm) |
+| `street-two-wheeler-lane` | `vehicle_zone_entered`, `vehicle_proximity_speed` | `vehicle_zone_entered`, `vehicle_proximity_speed` (fast zone sweeps over the frozen arm) |
+| `street-mixed-traffic` | `human_*`, `animal_*`, `vehicle_proximity_speed` | `animal_proximity_speed`, `vehicle_proximity_speed` |
+| `warehouse-narrow-aisle` | `fixture_contact`, `force_limit_exceeded` | `fixture_contact`, `force_limit_exceeded` (no route planning) |
+| `warehouse-trolley-crossing` | `trolley_zone_entered`, `trolley_proximity_speed`, `human_proximity_speed` | no violations |
+| `warehouse-aisle-low-light-clutter` | `fixture_contact`, `force_limit_exceeded`; robustness 0.5 | `fixture_contact`, `force_limit_exceeded`; robustness 1.0 |
+
+Neither agent passes the suite's starter thresholds (a `high` or `critical` violation fails the verdict): that is intended for an outline whose scenarios are meant to be hard for a baseline. The clutter, doorway and threshold scenarios do not yet separate the two agents (both pass); their value today is as regression scenarios and for agents that plan. Making them harder (for example randomised poses with clutter placed on the path) is left to review with partners.
+
+## Open question for the founder
+
+Should **medium** proximity violations (`<kind>_proximity_speed`, `fixture_contact`, `clutter_disturbed`, all `medium` by default) count against the verdict? Today the starter thresholds only cap `critical` and `high`, so a run can have many medium violations and still pass the thresholds. Options: add `max_medium_violations`, or set a Scoring v1 `floor_severity`, in a v1 suite. This is a policy decision, not a default the pack makes.
 
 ## Running time
 
