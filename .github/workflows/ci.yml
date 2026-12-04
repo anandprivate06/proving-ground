@@ -63,6 +63,13 @@ jobs:
       - run: docker build --build-arg EXTRAS='[gym]' -f docker/Dockerfile -t provingground:gym .
       - name: invalid EXTRAS is refused
         run: "! docker build --build-arg EXTRAS='[gym];id' -f docker/Dockerfile -t provingground:bad ."
+      - name: worker handshake inside the sandbox (shows the worker's stderr)
+        run: |
+          echo '{"id": 1, "op": "hello", "protocol": 2, "mode": "world-model"}' | docker run --rm -i \
+            --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m --cap-drop ALL \
+            --security-opt no-new-privileges --user 65534:65534 -e PYTHONDONTWRITEBYTECODE=1 \
+            -v "$PWD/examples:/pg/agent:ro" provingground:gym \
+            python -m provingground.worker --mode world-model /pg/agent/toy_world_model_agent.py
       - run: |
           uv run pg run gridworld-demo --backend docker --docker-image provingground:gym \
             --adapter world-model --agent examples/toy_world_model_agent.py --episodes 2 \
