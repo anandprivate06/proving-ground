@@ -23,8 +23,14 @@ from io import BytesIO
 from typing import Any
 
 from provingground.assessment import SELF_ASSESSED
-from provingground.sai.conformance import LEVELS, MAX_FILE_BYTES, check_file
-from provingground.sai.schemas import SAI_VERSION
+from provingground.sai.conformance import (
+    ALL_LEVELS,
+    LEVELS,
+    MAX_FILE_BYTES,
+    WM_LEVEL,
+    check_file,
+)
+from provingground.sai.schemas import SAI_VERSION, SAI_VERSION_V02
 from provingground.sai.trace import verify_trace
 
 REPORT_VERSION = "1"
@@ -136,11 +142,12 @@ def build_report(
 ) -> dict[str, Any]:
     """Check ``data`` (JSON Lines) and return the report dict.
 
-    ``passed``: the requested level (default ``basic``) is met and the hash chain is
-    ``verified`` (or ``absent``, unless ``require_chain``). A chain that is present but broken
-    always fails.
+    ``passed``: the requested level (default ``basic``; ``wm`` for SAI-WM) is met and the hash
+    chain is ``verified`` (or ``absent``, unless ``require_chain``). A chain that is present but
+    broken always fails. ``sai_wm`` reports SAI-WM; ``sai_version`` is ``"0.2"`` when the trace
+    holds a v0.2 message (SAI-WM errors are then listed under ``conformance.wm_errors``).
     """
-    if requested_level is not None and requested_level not in LEVELS:
+    if requested_level is not None and requested_level not in ALL_LEVELS:
         raise ValueError(f"unknown level {requested_level!r}")
     conf = check_file(BytesIO(data))
     chain = verify_trace(BytesIO(data), keep_messages=True)
@@ -154,10 +161,10 @@ def build_report(
     level_ok = conf.passes(requested_level)
     chain_ok = status == "verified" or (status == "absent" and not require_chain)
     stamp = (now or datetime.now(UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {
+    report: dict[str, Any] = {
         "report_version": REPORT_VERSION,
         "tool": "pg sai conformance",
-        "sai_version": SAI_VERSION,
+        "sai_version": SAI_VERSION_V02 if SAI_VERSION_V02 in conf.versions else SAI_VERSION,
         "assessment": SELF_ASSESSED,
         "created_at": stamp,
         "input": {
@@ -183,6 +190,17 @@ def build_report(
         },
         "passed": level_ok and chain_ok,
     }
+    if conf.has_v02 or requested_level == WM_LEVEL:
+        report["sai_wm"] = conf.sai_wm
+        report["conformance"]["wm_errors"] = [e.to_dict() for e in conf.wm_errors]
+    harness = sum(1 for m in chain.messages if isinstance(m, dict) and "shift_context" in m)
+    if harness:
+        report["harness_fields"] = {
+            "shift_context_messages": harness,
+            "note": "self-asserted by the trace producer: only a Proving Ground harness run "
+            "vouches for shift_context",
+        }
+    return report
 
 
 CSS = (
@@ -208,6 +226,13 @@ def render_html(report: dict[str, Any]) -> str:
         f"<tr><th scope='row'>{escape(lvl)}</th><td>{'met' if ok else 'not met'}</td></tr>"
         for lvl, ok in report["levels"].items()
     )
+    if report["sai_version"] != SAI_VERSION or report["requested_level"] == "wm":
+        levels += (
+            "<tr><th scope='row'>SAI-WM (world model)</th>"
+            f"<td>{'met' if report.get('sai_wm') else 'not met'}</td></tr>"
+        )
+        errs_wm = conf.get("wm_errors", [])
+        conf = {**conf, "errors": [*conf["errors"], *errs_wm]}
     errs = (
         "".join(
             _row(e["level"], e["line"] or "stream", e["code"], e["message"]) for e in conf["errors"]
@@ -240,6 +265,7 @@ def render_html(report: dict[str, Any]) -> str:
 </tbody></table>
 {f"<table><caption>Chain errors</caption><thead><tr><th scope='col'>Line</th><th scope='col'>Code</th><th scope='col'>Message</th></tr></thead><tbody>{chain_errs}</tbody></table>" if chain_errs else ""}
 <table><caption>Conformance errors</caption><thead><tr><th scope="col">Level</th><th scope="col">Line</th><th scope="col">Code</th><th scope="col">Message</th></tr></thead><tbody>{errs}</tbody></table>
+{"<p>Harness-only fields (<code>shift_context</code>) in this trace are self-asserted by its producer; only a Proving Ground harness run vouches for them.</p>" if report.get("harness_fields") else ""}
 <p>This report is a vendor self-assessment produced by the open-source kit. It is not signed and is not a VEXLARI certification.</p>
 </main></body></html>
 """

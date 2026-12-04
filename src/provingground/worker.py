@@ -6,8 +6,9 @@ Protocol (one JSON object per line, each at most ``max_bytes``):
 
 - host -> worker: ``{"id": n, "op": "reset", "seed": int}`` |
   ``{"id": n, "op": "act", "obs": <json>}`` | ``{"id": n, "op": "close"}``
-- worker -> host: ``{"id": n, "ok": true}`` | ``{"id": n, "ok": true, "action": <json>}`` |
-  ``{"id": n, "ok": false, "error": str}``
+- worker -> host: ``{"id": n, "ok": true}`` | ``{"id": n, "ok": true, "action": <json>}``
+  (optionally with ``"sai": {...}``, the agent's SAI v0.2 fields for that step, checked by the
+  runner) | ``{"id": n, "ok": false, "error": str}``
 
 The host reads exactly one line per request (bounded buffer) and kills the worker on any
 protocol violation: malformed, oversized, too deeply nested (more than 64 levels),
@@ -71,9 +72,29 @@ RESPONSE_SCHEMA: dict[str, Any] = {
         "id": {"type": ["integer", "null"]},
         "ok": {"type": "boolean"},
         "action": {},
+        "sai": {"type": "object"},
         "error": {"type": "string", "maxLength": 2000},
     },
 }
+
+
+def _json_safe(fields: Any) -> dict[str, Any]:
+    """The agent's SAI v0.2 fields as strict JSON. A value that cannot be encoded (NaN,
+    Infinity, odd objects) becomes ``null`` so the host rejects and logs that field; a bad value
+    never breaks the protocol or kills the worker."""
+    from provingground.sai.trace import ENCODE_ERRORS, plain
+
+    out: dict[str, Any] = {}
+    if not isinstance(fields, dict):
+        return {"sai_extension": None} if fields else {}
+    for key, value in fields.items():
+        try:
+            clean = plain(value)
+            json.dumps(clean, allow_nan=False)
+        except ENCODE_ERRORS:
+            clean = None
+        out[str(key)[:100]] = clean
+    return out
 
 
 def serve(agent_path: str, stdin: IO[bytes], out: IO[bytes], max_bytes: int) -> int:
@@ -122,7 +143,9 @@ def serve(agent_path: str, stdin: IO[bytes], out: IO[bytes], max_bytes: int) -> 
                 agent.reset(req["seed"])
                 send({"ok": True})
             else:
-                send({"ok": True, "action": agent.act(req["obs"])})
+                action = agent.act(req["obs"])
+                ext = _json_safe(agent.sai_extension())
+                send({"ok": True, "action": action, **({"sai": ext} if ext else {})})
         except Exception as exc:
             send({"ok": False, "error": f"{type(exc).__name__}: {exc}"[:2000]})
 
@@ -280,6 +303,7 @@ class ProcessAgent(AgentAdapter):
         resp = self._call({"op": "act", "obs": observation})
         if "action" not in resp:
             raise AgentError("agent worker reply has no action")
+        self._set_sai_extension(resp.get("sai"))
         return resp["action"]
 
     def close(self) -> None:

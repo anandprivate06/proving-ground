@@ -43,6 +43,8 @@ jobs:
           uv run pg run manipulation-basic --agent examples/pick_place_agent.py --out /tmp/manip.json
           uv run pg run pick-and-place --agent examples/pick_place_battery_agent.py --out /tmp/pp.json
           uv run pg run locomotion-robustness --agent examples/ant_gait_agent.py --out /tmp/loco.json
+          uv run pg run manipulation-basic --adapter world-model --agent examples/toy_world_model_agent.py --out /tmp/wm.json
+          uv run pg validate /tmp/wm.json
           uv run pg validate /tmp/manip.json
           uv run pg validate /tmp/pp.json
           uv run pg validate /tmp/loco.json
