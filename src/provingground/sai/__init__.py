@@ -1,7 +1,11 @@
-"""Standard Agent Interface (SAI) v0.1: message schema, domain registry, conformance checks."""
+"""Standard Agent Interface (SAI) v0.1 and v0.2: message schemas, domain registry, conformance
+checks. v0.2 adds the optional world-model extension and the harness-written ``shift_context``
+(docs/sai/world-model-extension.md); v0.1 messages stay valid."""
 
 from provingground.sai.conformance import (
+    ALL_LEVELS,
     LEVELS,
+    WM_LEVEL,
     ConformanceError,
     ConformanceReport,
     check_file,
@@ -9,21 +13,34 @@ from provingground.sai.conformance import (
     check_stream,
 )
 from provingground.sai.schemas import (
+    AGENT_EXTENSION_FIELDS,
+    HARNESS_ONLY_FIELDS,
     SAI_VERSION,
+    SAI_VERSION_V02,
+    SAI_VERSIONS,
     check_schema_offline,
     domain_registry,
     known_domains,
     load_domain_schema,
     load_message_schema,
     register_domain,
+    sanitize_agent_extension,
     unregister_domain,
     unregister_domains,
+    validate_envelope,
     validate_message,
+    validate_world_model,
 )
 
 __all__ = [
+    "AGENT_EXTENSION_FIELDS",
+    "ALL_LEVELS",
+    "HARNESS_ONLY_FIELDS",
     "LEVELS",
     "SAI_VERSION",
+    "SAI_VERSIONS",
+    "SAI_VERSION_V02",
+    "WM_LEVEL",
     "ConformanceError",
     "ConformanceReport",
     "check_file",
@@ -35,7 +52,10 @@ __all__ = [
     "load_domain_schema",
     "load_message_schema",
     "register_domain",
+    "sanitize_agent_extension",
     "unregister_domain",
     "unregister_domains",
+    "validate_envelope",
     "validate_message",
+    "validate_world_model",
 ]
