@@ -115,7 +115,7 @@ empty `effects` list; a scenario-level `embodiment` param on an environment that
 support it is an error. The `manifest.embodiment` block is optional in a 1.1.0 Scorecard (a
 1.1.0 card without one is valid); when present, its `name` and `version` must equal the
 document's and its `sha256` must match. Fault modes and per-component fault injection from
-ADR-0016 are not part of v0; they will be added as optional fields.
+ADR-0016 are not part of v0 of the manifest *(superseded in part: component fault injection and subsystem scoring now exist, see [Fault injection](fault-injection.md); declared fault modes inside the manifest are still not part of v0)*.
 
 ## Import from URDF and MJCF
 

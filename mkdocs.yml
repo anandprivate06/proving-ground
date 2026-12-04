@@ -42,6 +42,7 @@ nav:
       - Four-part template: suites/four-part-template.md
   - Scoring v1: scoring.md
   - Embodiment manifest: embodiment.md
+  - Fault injection: fault-injection.md
   - Hardware bridge (stub): hardware-bridge.md
   - Pilot playbook: pilots/playbook.md
   - Architecture: architecture.md
@@ -69,6 +70,7 @@ nav:
       - Scorecard credential v1 schema: reference/scorecard-credential-v1.md
       - Embodiment manifest schema: reference/embodiment.md
       - ROS 2 bridge config schema: reference/bridge.md
+      - Fault spec schema: reference/faults.md
       - Releasing: releasing.md
   - Project:
       - Roadmap: roadmap.md

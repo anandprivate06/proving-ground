@@ -23,7 +23,7 @@ and the [hardware bridge](../hardware-bridge.md).
 |---|---|---|
 | 0. Scope | Fill in the pilot scope template (section 2); agree the success criteria (section 6) | scope and criteria signed off by both sides |
 | 1. Paper | Data-handling agreement (section 3); partner's risk assessment of the cell exists | both documents reviewed |
-| 2. Simulation | Describe the robot as an [embodiment manifest](../embodiment.md); run suites in simulation; optional component-fault sweep (see the fault-injection page once merged) | Scorecards reviewed with the partner |
+| 2. Simulation | Describe the robot as an [embodiment manifest](../embodiment.md); run suites in simulation; optional [component-fault sweep](../fault-injection.md) | Scorecards reviewed with the partner |
 | 3. Dry run | Run the S5 path against the **fake transport** (no robot): config, topics, timeouts, trace | the dry run fails closed on every injected fault |
 | 4. Bench | On-site, robot restrained or unpowered actuators; safety checklist (section 4) | checklist signed by the partner's safety lead |
 | 5. S5 runs | Real-hardware episodes with the operator opt-in (`pg run --shift-hardware`) | success criteria evaluated |

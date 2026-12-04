@@ -1,0 +1,17 @@
+{
+  "_notes": "[VALIDATE] Default fault parameters and schedules. These are illustrative placeholders chosen only so a sweep can run; none is measured, standardised or taken from a datasheet, and none is a claim about real hardware. Review with a robotics-safety expert before drawing conclusions (ADR-0016). Override any value in a fault spec.",
+  "max_faults": 64,
+  "schedule": { "onset_step": 10, "duration_steps": null },
+  "types": {
+    "encoder_dropout": { "level": "S2", "params": { "drop_prob": 0.1 } },
+    "encoder_quantisation": { "level": "S2", "params": { "step": 0.05 } },
+    "ft_drift": { "level": "S2", "params": { "drift_per_step": 0.01 } },
+    "imu_bias": { "level": "S2", "params": { "bias": 0.1 } },
+    "imu_bias_walk": { "level": "S2", "params": { "walk_std": 0.01 } },
+    "bus_latency": { "level": "S3", "params": { "delay_steps": 3 } },
+    "bus_packet_loss": { "level": "S3", "params": { "loss_prob": 0.2 } },
+    "driver_thermal_derating": { "level": "S3", "params": { "derate_factor": 0.5, "ramp_steps": 20 } },
+    "power_brownout": { "level": "S3", "params": { "sag_fraction": 0.3 } },
+    "compute_throttle": { "level": "S3", "params": { "rate_divisor": 2, "delay_steps": 1 } }
+  }
+}
