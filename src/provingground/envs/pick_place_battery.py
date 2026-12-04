@@ -192,7 +192,11 @@ class PickPlaceBatteryEnv(PickPlaceEnv):
         obs["human"] = human
         obs["escalated"] = self.monitor.escalated
         obs["events"] = events
-        return self._degrader.degrade(obs)
+        out = self._degrader.degrade(obs)
+        # Always present, so the observation's keys never reveal whether a perception fault is
+        # active (the domain-shift ladder hides the level from the agent).
+        out.setdefault("depth_valid", True)
+        return out
 
     def reset(self, seed: int) -> Observation:
         active = set(self._named)

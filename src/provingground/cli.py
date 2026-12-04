@@ -99,6 +99,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         print("error: --trace must differ from --out", file=sys.stderr)
         return 2
     if args.backend == "docker":
+        if args.shift_hardware:
+            print("error: --shift-hardware needs the local backend", file=sys.stderr)
+            return 2
         if not args.docker_image:
             print("error: --backend docker needs --docker-image", file=sys.stderr)
             return 2
@@ -138,6 +141,8 @@ def cmd_run(args: argparse.Namespace) -> int:
                 llm_judge=llm_judge,
                 trace=trace_path is not None,
                 scorecard_version=args.scorecard,
+                shift_hardware=args.shift_hardware,
+                shift_nonce=args.shift_nonce,
                 embodiment=embodiment,
             )
             sc = runner.run()
@@ -455,8 +460,11 @@ def cmd_trace_replay(args: argparse.Namespace) -> int:
         return 2
     try:
         seed = args.seed
+        manifest: Any = {}
+        if args.scorecard:
+            manifest = _read_scorecard(args.scorecard).get("manifest", {})
         if seed is None and args.scorecard:
-            seed = _read_scorecard(args.scorecard).get("manifest", {}).get("seed")
+            seed = manifest.get("seed") if isinstance(manifest, dict) else None
             if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
                 print("error: Scorecard manifest has no valid seed", file=sys.stderr)
                 return 2
@@ -471,6 +479,25 @@ def cmd_trace_replay(args: argparse.Namespace) -> int:
         return 1
     reg = load_registry()
     loaded = load_suite(args.suite, reg.suites)
+    ladder = manifest.get("shift_ladder") if isinstance(manifest, dict) else None
+    nonce = None
+    if loaded.suite.shift_ladder is not None:
+        if not isinstance(ladder, dict) or not isinstance(ladder.get("nonce"), str):
+            print(
+                "error: replaying a shift-ladder run needs --scorecard with "
+                "manifest.shift_ladder.nonce (it fixes the agent seeds and the run order)",
+                file=sys.stderr,
+            )
+            return 2
+        if ladder.get("hardware_opt_in") is True:
+            print(
+                "error: refusing to replay a run with the real-hardware level (S5): a replay "
+                "would drive the hardware again; re-run it deliberately with pg run "
+                "--shift-hardware",
+                file=sys.stderr,
+            )
+            return 2
+        nonce = ladder["nonce"]
     agent = _make_agent(reg, args)  # note: this executes the agent's code
     try:
         runner = Runner(
@@ -481,6 +508,7 @@ def cmd_trace_replay(args: argparse.Namespace) -> int:
             episodes=args.episodes,
             registry=reg,
             trace=True,
+            shift_nonce=nonce,
         )
         runner.run()
     finally:
@@ -530,6 +558,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--scorecard",
         choices=["v0", "v1"],
         help="Scorecard format (default: v1 for v1 suites, otherwise v0)",
+    )
+    r.add_argument(
+        "--shift-hardware",
+        action="store_true",
+        help="run the S5 (real or partner hardware) level of a shift ladder; needs a hardware "
+        "bridge plugin and a safety operator [VALIDATE]. Local backend only",
+    )
+    r.add_argument(
+        "--shift-nonce",
+        metavar="HEX",
+        help="reuse a recorded shift-ladder nonce (manifest.shift_ladder.nonce) to reproduce a "
+        "ladder run; default: a fresh random nonce, which keeps the levels hidden from the agent",
     )
     r.add_argument(
         "--embodiment",

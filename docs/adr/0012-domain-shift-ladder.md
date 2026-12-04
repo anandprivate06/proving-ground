@@ -23,3 +23,61 @@ The product question is how much an agent keeps when conditions move from simula
 - Hidden context means agents that adapt online (for example world-model agents) are rewarded, and those that memorise settings are not.
 - Cost: every environment must implement shifts deterministically, and S4 and S5 depend on later work.
 - Hiding the level does not stop an agent from inferring it from observations; that is intended, and is what adaptation means.
+
+## Implementation notes (v0.4.0, added 2026-12-04)
+The ladder is implemented in `provingground.shift`, suite schema v1.1 (`shift_ladder`) and the
+runner. The text above is kept unchanged; where the implementation differs, these notes say
+so. The ADR status stays Proposed until the founder decides it.
+
+- **Level definitions.** The working definition in Decision 1 is superseded by the definitions
+  in the v0.4 brief, which the code (`ShiftLevel`) and [Scoring v1, "Domain-shift
+  ladder"](../scoring.md#domain-shift-ladder) use: S0 nominal simulation; S1 parameter
+  randomisation (friction, mass, lighting); S2 sensor realism (noise, blur, dropout,
+  latency); S3 dynamics mismatch (actuator lag, compliance, unmodelled contact); S4 held-out
+  simulated world; S5 real or partner hardware through the hardware bridge (optional). Which
+  perturbation belongs at which level is still the suite author's call and is not checked;
+  validated per-domain contents remain [TBD].
+- **Shift context.** The harness writes `shift_context` (level, perturbation ids and any
+  sampled parameter values) into `results[].shift_levels` and into the SAI trace
+  (`episode_start` event and `judge` payloads). The perturbation parameters are in the suite
+  (covered by `suite_hash`); the levels run and the run nonce are in `manifest.shift_ladder`.
+  Nothing is sent to the agent: leakage tests search the canonical JSON of everything the
+  agent receives (observations, reset seeds, the in-process, `gymnasium-policy`,
+  `http-agent`, `llm-tool-agent` and worker payloads), the step info dict and judge
+  transcripts, and compare the agent's inputs with the same environment built directly. The
+  worker's environment variables carry no shift data.
+- **Where hiding is enforced.** Hiding the level is enforced only across a process boundary:
+  the docker backend (worker protocol) and `http-agent` (and `llm-tool-agent`). In-process
+  agents (`gymnasium-policy` files and plugin adapters) share the runner's Python process and
+  could read the harness state directly; the tests show nothing is *passed* to them, not that
+  they cannot look. Run untrusted agents with the docker backend or over HTTP.
+- **Determinism and blinding.** Environment seeds are paired: episode `i` of every level uses
+  the seed of nominal episode `i`. The agent, however, is reset with a seed derived from a
+  per-run secret nonce (not in the suite), unique per level and episode, and the episodes of
+  all levels run in a nonce-permuted order. (An earlier draft of this implementation reused
+  the nominal seeds for the agent in a fixed level order, which let a counting agent infer
+  its level; adversarial tests now hold such agents to chance.) The nonce is recorded in the
+  manifest after the run, so a run is reproducible with it (`pg run --shift-nonce`,
+  `pg trace replay --scorecard`). Sampled parameters (`$sample`) are drawn from a seed
+  derived from the suite seed, scenario, level and episode and recorded per episode. Every
+  ladder episode gets a freshly built environment, so construction time does not depend on
+  the level (a previous draft rebuilt only levels with sampled parameters, which a timing
+  agent could detect; a timing-adversary test now covers this). Other timing channels (for
+  example a perturbation that makes `step` slower) remain and are inherent to the shift.
+- **Scoring v1 is unaffected (founder decision, option a).** The nominal and perturbed
+  episodes of every scenario run first, in order, exactly as without a ladder, and alone
+  feed Scoring v1; the ladder, S0 included, then runs as additional episodes (cost:
+  `episodes × levels` more per ladder scenario). A test checks that a stateful,
+  seed-dependent agent gets the same Scoring v1 result with and without a ladder, for any
+  nonce. Stored level outcomes are ordered by episode index.
+- **S5.** Runs only with an explicit operator opt-in (`pg run --shift-hardware`, local
+  backend) and only on a hardware bridge environment; a bridge on S0 to S4 is refused, and
+  `pg validate` rejects an S5 that ran without the opt-in. Otherwise S5 is recorded as
+  `status: skipped`. `pg trace replay` refuses to replay a run that drove hardware.
+  Open-source runs stay self-assessed.
+- **Scorecard.** Ladder runs write Scorecard v1.1 (`schema/scorecard.v1.1.schema.json`, shared
+  with the embodiment block of ADR-0016; a run writes 1.1.0 when it has a ladder or an
+  embodiment); other runs keep writing Scorecard v1 unchanged.
+- **Scoring.** Per-level results are recorded as evidence and recomputed by `pg validate`; they
+  are never averaged into Scoring v1, the verdict, tiers or the hard safety floor. How they
+  are scored is [ADR-0013](0013-adaptation-metric-family.md) work, [TBD].
