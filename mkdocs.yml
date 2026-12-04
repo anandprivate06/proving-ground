@@ -53,6 +53,7 @@ nav:
       - Credentials: trust/credentials.md
       - Transparency log: trust/transparency-log.md
       - Anchoring: trust/anchoring.md
+      - STH witness: trust/witness.md
   - Security model: security-model.md
   - Reference:
       - Scorecard schema: reference/scorecard.md

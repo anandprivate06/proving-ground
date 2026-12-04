@@ -36,6 +36,7 @@ pg cred verify CRED [--scorecard SC] [--status-list FILE ... | --fetch-status] [
 pg log verify-inclusion --sth STH --proof PROOF (--leaf-hash HEX | --entry FILE) [--public-key PEM]
 pg log verify-consistency --old-sth STH --new-sth STH --proof PROOF [--public-key PEM]
 pg anchor verify PROOF.ots (--digest HEX | --sth STH) [--header HEX|FILE --expected-block-hash HASH ...] [--json]
+pg trust witness [--base-url URL] [--state-dir trust/sth] [--status-list N ...]   (see [STH witness](witness.md))
 ```
 
 Exit codes: 0 verified, 1 failed or error, 3 not fully verified: for `pg cred verify` the

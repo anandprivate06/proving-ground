@@ -1,7 +1,8 @@
-"""``pg cred``, ``pg log`` and ``pg anchor``: offline-first trust-layer verification commands.
+"""``pg cred``, ``pg log``, ``pg anchor``, ``pg trust``: trust-layer verification commands.
 
 Every input file is read with a size cap; nothing touches the network unless a flag says so
-(``--resolve-did``, ``--fetch-status``). Exit codes: 0 verified, 1 failed or error, 3 not
+(``--resolve-did``, ``--fetch-status``), except ``pg trust witness``, whose purpose is to
+fetch the log (see ``witness.py``). Exit codes: 0 verified, 1 failed or error, 3 not
 fully verified: for ``pg cred verify`` the revocation status was not checked (no status
 source given); for ``pg anchor verify`` the anchor is pending or unauthenticated.
 """
@@ -201,6 +202,15 @@ def cmd_anchor_verify(args: argparse.Namespace) -> int:
     return 0 if result.status == "verified" else EXIT_NOT_YET
 
 
+# --- pg trust ---------------------------------------------------------------------------
+
+
+def cmd_trust_witness(args: argparse.Namespace) -> int:
+    from provingground.trust.witness import run
+
+    return run(args)
+
+
 # --- parser -----------------------------------------------------------------------------
 
 
@@ -285,3 +295,47 @@ def add_trust_commands(sub: Any) -> None:
     )
     av.add_argument("--json", action="store_true", help="machine-readable output")
     av.set_defaults(func=cmd_anchor_verify)
+
+    trust = sub.add_parser("trust", help="trust-layer operations (log witness)")
+    trust_sub = trust.add_subparsers(dest="trust_cmd", required=True)
+    tw = trust_sub.add_parser(
+        "witness",
+        help="witness the VEXLARI log's latest STH into a state directory (exit 2: fork)",
+    )
+    tw.add_argument("--base-url", default="https://proving-api.vexlari.tech", help="https only")
+    tw.add_argument(
+        "--state-dir",
+        type=Path,
+        default=Path("trust/sth"),
+        help="witness records (default trust/sth)",
+    )
+    tw.add_argument("--log-path", default="log/1", help="log path under the base URL")
+    tw.add_argument(
+        "--status-list",
+        type=int,
+        action="append",
+        metavar="N",
+        help="status list id to record (repeatable; default 1) [TBD: discovery]",
+    )
+    tw.add_argument(
+        "--status-id-base",
+        help="https origin that status list credentials carry in their id "
+        "(default: --base-url); each id must be <origin>/credentials/status/<n>",
+    )
+    tw.add_argument(
+        "--require-state",
+        action="store_true",
+        help="the witness is bootstrapped: a missing 'latest' is a failure (exit 2), and so is "
+        "a log that is not live",
+    )
+    tw.add_argument(
+        "--max-sth-age-hours",
+        type=float,
+        help="fail (exit 2) if the served STH is older than this [TBD: default off]",
+    )
+    tw.add_argument(
+        "--stall-warn-days",
+        type=float,
+        help="warn if the tree size has not grown for this many days [TBD: default off]",
+    )
+    tw.set_defaults(func=cmd_trust_witness)

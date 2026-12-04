@@ -1,0 +1,129 @@
+name: sth-witness
+# Daily witness of the VEXLARI transparency log (docs/trust/witness.md): fetch the latest signed
+# tree head, verify it against the pinned keyset (purpose sth), check it extends the last witnessed
+# one, and commit it to trust/sth/ on the sth-witness branch (never main) with the hash and
+# validUntil of every status list. While the pinned keyset is empty or the log answers 404 and
+# nothing was ever witnessed this is a no-op with a notice.
+#
+# Three jobs, so the write token is never present while untrusted log data is parsed:
+#   witness  contents: read, no credentials: fetch, verify, write the state to an artifact
+#   publish  contents: write: push the artifact to sth-witness (no log data is parsed here)
+#   report   issues: write: open or update an issue when the run failed
+#
+# Repository variables (Settings > Variables), all optional:
+#   WITNESS_BOOTSTRAPPED=true      set after the first record exists on sth-witness; from then on
+#                                  a missing branch or state is a failure, never a new baseline
+#   WITNESS_MAX_STH_AGE_HOURS      fail if the served STH is older than this [TBD]
+#   WITNESS_STALL_WARN_DAYS        warn if the tree has not grown for this many days [TBD]
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: sth-witness
+  cancel-in-progress: false
+jobs:
+  witness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      code: ${{ steps.run.outputs.code }}
+      changed: ${{ steps.changed.outputs.changed }}
+    env:
+      WITNESS_REQUIRE_STATE: ${{ vars.WITNESS_BOOTSTRAPPED }}
+      MAX_AGE_HOURS: ${{ vars.WITNESS_MAX_STH_AGE_HOURS }}
+      STALL_DAYS: ${{ vars.WITNESS_STALL_WARN_DAYS }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with: { python-version: "3.12" }
+      - run: uv sync --python 3.12 --no-dev --extra verify
+      - name: Check out the witness branch
+        # State lives on the dedicated branch sth-witness (only trust/sth/), never on main.
+        # Created as an orphan only if the branch is absent and the witness is not bootstrapped.
+        run: scripts/witness_branch.sh prepare "$RUNNER_TEMP/state"
+      - id: run
+        # Exit 0: witnessed, unchanged or log not live yet. 2: fork or verification failure.
+        # 1: other error. The exit code is kept; nothing is published unless it is 0.
+        run: |
+          set +e
+          args=(--state-dir "$RUNNER_TEMP/state/trust/sth" --status-id-base https://proving.vexlari.tech)
+          [ "$WITNESS_REQUIRE_STATE" = "true" ] && args+=(--require-state)
+          [ -n "$MAX_AGE_HOURS" ] && args+=(--max-sth-age-hours "$MAX_AGE_HOURS")
+          [ -n "$STALL_DAYS" ] && args+=(--stall-warn-days "$STALL_DAYS")
+          uv run --no-dev pg trust witness "${args[@]}"
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          exit 0
+      - id: changed
+        if: steps.run.outputs.code == '0'
+        run: |
+          if [ -n "$(git -C "$RUNNER_TEMP/state" status --porcelain -- trust/sth)" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing new to witness."
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.changed.outputs.changed == 'true'
+        with:
+          name: sth-witness-state
+          path: ${{ runner.temp }}/state/trust/sth
+          if-no-files-found: error
+          retention-days: 1
+      - name: Fail the job on a fork or error
+        if: steps.run.outputs.code != '0'
+        run: |
+          echo "::error::STH witness failed with exit code ${{ steps.run.outputs.code }}; nothing was published."
+          exit 1
+  publish:
+    needs: witness
+    if: needs.witness.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      WITNESS_REQUIRE_STATE: ${{ vars.WITNESS_BOOTSTRAPPED }}
+    steps:
+      # Only git and cp run here; no log data is parsed with the write token present.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: true }
+      - run: scripts/witness_branch.sh prepare "$RUNNER_TEMP/state"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sth-witness-state
+          path: ${{ runner.temp }}/artifact
+      - run: cp -a "$RUNNER_TEMP/artifact/." "$RUNNER_TEMP/state/trust/sth/"
+      - name: Push to sth-witness (the script refuses any file that is not a record or latest)
+        run: scripts/witness_branch.sh publish "$RUNNER_TEMP/state"
+  report:
+    # Opens or updates an issue when the run failed: a fork or verification failure (exit 2), any
+    # other error (exit 1, e.g. network, a 404 on a proof) or a failed publish. A transient error
+    # therefore also opens one issue, which later failures update.
+    needs: [witness, publish]
+    if: ${{ always() && (needs.witness.result == 'failure' || needs.publish.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      WITNESS_CODE: ${{ needs.witness.outputs.code }}
+    steps:
+      - run: |
+          title="STH witness failed: possible log fork, verification failure or error"
+          body="The daily STH witness failed (witness exit code: ${WITNESS_CODE:-none}; 2 means a fork or verification failure). Nothing was advanced. See the run log: ${RUN_URL}. Procedure: docs/trust/witness.md."
+          gh label create sth-witness --color B60205 --description "Transparency log witness" 2>/dev/null || true
+          existing="$(gh issue list --label sth-witness --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --label sth-witness --title "$title" --body "$body"
+          fi

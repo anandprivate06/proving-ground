@@ -23,6 +23,14 @@ class HTTPCallError(RuntimeError):
     """The remote call failed, timed out, or returned an oversized/invalid body."""
 
 
+class HTTPStatusError(HTTPCallError):
+    """The server answered with an HTTP error status (``code``)."""
+
+    def __init__(self, code: int, url: str) -> None:
+        super().__init__(f"HTTP {code} from {url}")
+        self.code = code
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """Refuse every redirect: following one could forward credentials cross-origin or
     downgrade https to http."""
@@ -144,7 +152,7 @@ def get_bytes(url: str, *, timeout: float, max_bytes: int, https_only: bool = Tr
     if isinstance(result, HTTPCallError):
         raise result
     if isinstance(result, urllib.error.HTTPError):
-        raise HTTPCallError(f"HTTP {result.code} from {url}") from None
+        raise HTTPStatusError(result.code, url) from None
     if isinstance(result, urllib.error.URLError | TimeoutError | OSError):
         raise HTTPCallError(f"request to {url} failed: {type(result).__name__}") from None
     if isinstance(result, BaseException):  # pragma: no cover - unexpected worker error
