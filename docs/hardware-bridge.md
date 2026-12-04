@@ -147,6 +147,15 @@ the packages come from the ROS 2 distribution, for example Jazzy **[verify]**).
     shared with another account) can swap the whole latch directory. Operators must make
     **every ancestor directory** of `latch_file`, up to `/`, owned by root or the operator and
     not group- or world-writable **[VALIDATE]**; the harness does not check this.
+    *Superseded (2026-12-04, issue #67): the first sentence above ("`O_NOFOLLOW` and the
+    harness's ownership and mode check cover only the immediate parent directory") is
+    imprecise and is kept only for history. Precise wording:* `O_NOFOLLOW` applies only to the
+    **final** path component, the latch file itself (it is never followed if it is a symlink).
+    The parent directory is checked separately with `os.stat`, which **follows symlinks**: if
+    the parent is a symlink, its **target** directory's owner and mode are checked, and the
+    link itself is not. Neither covers the ancestors above the parent, nor a parent that is a
+    symlink someone else can re-point (the link's own directory is an ancestor, so the rule
+    above applies to it) **[VALIDATE]**.
   - **POSIX ACLs** (issue #52): an ACL entry that grants write to another user or group shows
     in the mode bits only as the group-write bit (the ACL mask), so the group-writable check
     is expected to refuse such a directory. This is untested here **[verify]** (with
@@ -159,6 +168,9 @@ the packages come from the ROS 2 distribution, for example Jazzy **[verify]**).
     level caused it (the only S5 event that does; ladder results otherwise never reach Scoring
     v1). If `pg run` fails with any error after the latch write failed, it still prints the
     operator alert (and re-raises an unexpected exception after printing it).
+    The record goes on the result of the scenario that was running when the write failed
+    (for a shift-ladder trip, the ladder scenario); a failure from before the run goes on the
+    last result (issue #67). The alert is printed exactly once on each path.
 - Config numbers must be finite and within sanity caps (**[VALIDATE]**); e-stop, heartbeat and
   operator topics must be reliable QoS and the heartbeat queue depth 1; message freshness uses
   `header.stamp` where the type has one, else receive time **[verify]**.

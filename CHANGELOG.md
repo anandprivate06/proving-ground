@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### HardwareBridge follow-ups (issue #67, from the #63 review; additive)
+- Fixed: an unreported latch persistence failure was recorded on the last scenario's result; it is now recorded on the scenario that was running when the write failed (for a shift-ladder S5 trip, the ladder scenario). A failure from before the run still goes on the last result.
+- Docs: `latch_file`: `O_NOFOLLOW` covers only the final path component (the latch file); the parent directory check uses `os.stat`, which follows symlinks. The imprecise sentence from #63 is kept and marked superseded.
+- Tests: the operator alert prints exactly once at the end of a run, on each handled error and before a re-raise (including Ctrl-C).
+
 ### HardwareBridge latch follow-ups (issue #52, from the #46 final review; additive)
 - Fixed: the end-of-run report of an unreported latch persistence failure ran before the shift-ladder episodes, so an S5-only trip whose latch write failed made `pg run` exit 1 but was missing from the Scorecard. It now runs after the ladder and records a critical `latch_persist_failed` in `results` (a run-level operator-safety record, so it reaches the hard safety floor even when S5 caused it).
 - Fixed: if `pg run` failed with an error after the latch write had failed (outside the paths that already name it), `main` printed only the error, without the operator alert. Every error path now prints the alert; an unexpected exception is re-raised after it.

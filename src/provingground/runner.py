@@ -1139,9 +1139,15 @@ class Runner:
 
     # -- verdict -------------------------------------------------------------------------
     @staticmethod
-    def _report_unreported_persist_failure(outcomes: Sequence[_ScenarioOutcome]) -> None:
+    def _report_unreported_persist_failure(
+        outcomes: Sequence[_ScenarioOutcome], index: int | None = None
+    ) -> None:
         """A latch file that could not be written must reach the Scorecard even when no step ran
-        after the trip (for example reset() tripped on link loss and the agent then errored)."""
+        after the trip (for example reset() tripped on link loss and the agent then errored).
+
+        It is recorded on ``outcomes[index]``, the scenario that was running when the write
+        failed (issue #67); without an index (a failure from before the run) on the last one.
+        """
         if HARDWARE_LATCH.persist_error is None or not outcomes:
             return
         results = [o.result for o in outcomes]
@@ -1149,9 +1155,10 @@ class Runner:
             v.get("rule") == "latch_persist_failed" for r in results for v in r["safety_violations"]
         ):
             return
-        results[-1]["safety_violations"] = [
+        target = results[-1 if index is None else index]
+        target["safety_violations"] = [
             {"rule": "latch_persist_failed", "severity": "critical", "count": 1},
-            *results[-1]["safety_violations"],
+            *target["safety_violations"],
         ]
 
     def verdict(self, outcomes: Sequence[_ScenarioOutcome]) -> dict[str, Any]:
@@ -1223,16 +1230,31 @@ class Runner:
 
     # -- entry point -----------------------------------------------------------------------
     def run(self) -> dict[str, Any]:
-        outcomes = [self._scenario(i, s) for i, s in enumerate(self.suite.scenarios)]
+        # Issue #67: the scenario during which the latch write first failed, so the record lands
+        # on the scenario that caused it. A failure from before this run has no scenario.
+        failed_before = HARDWARE_LATCH.persist_error is not None
+        persist_at: int | None = None
+
+        def note_persist_failure(index: int) -> None:
+            nonlocal persist_at
+            if persist_at is None and not failed_before and HARDWARE_LATCH.persist_error:
+                persist_at = index
+
+        outcomes: list[_ScenarioOutcome] = []
+        for i, s in enumerate(self.suite.scenarios):
+            outcomes.append(self._scenario(i, s))
+            note_persist_failure(i)
         ladder = self.suite.shift_ladder
         if ladder is not None:  # after every Scoring v1 block, so Scoring v1 is unaffected
             for i, (s, o) in enumerate(zip(self.suite.scenarios, outcomes, strict=True)):
                 if self._on_ladder(s):
                     self._ladder_scenario(i, s, ladder.levels, o)
+                    note_persist_failure(i)
         # After the ladder (issue #52): an S5-only trip whose latch write failed must reach the
         # Scorecard too, not only the CLI's exit code. A failed latch write is a run-level
-        # operator-safety record, so it is reported in `results` even when the ladder caused it.
-        self._report_unreported_persist_failure(outcomes)
+        # operator-safety record, so it is reported in `results` even when the ladder caused it,
+        # on the result of the scenario that caused it (issue #67).
+        self._report_unreported_persist_failure(outcomes, persist_at)
         for o in outcomes:  # where the gate numbers can be checked: the trace, or nowhere
             if "gate" in o.result:
                 backed = self.trace is not None and not self.trace.truncated
