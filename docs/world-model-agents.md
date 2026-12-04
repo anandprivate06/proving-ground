@@ -177,7 +177,12 @@ model.** Do not compare other agents against its scores.
   simulator access an observation-only agent would not have. It is acceptable for a fixture and
   is not a result about learning from observations.
 - **Reproducibility.** CPU only, numpy only, deterministic from the seed: the same seed gives
-  the same actions, predictions and Scorecard (up to the usual per-run fields).
+  the same actions, predictions and Scorecard (up to the usual per-run fields). **On a shift
+  ladder suite (such as `humanoid-adaptation`) the agent's reset seeds are blinded by a per-run
+  random nonce, so two default runs differ even with the same `--seed`** (issue #53). Pass the
+  recorded `manifest.shift_ladder.nonce` back with `--shift-nonce` to reproduce a run exactly;
+  `tests/test_determinism.py` checks that two in-process runs and a fresh process then give
+  identical Scorecards.
 
 Run it (the second needs the `mujoco` extra; numpy comes with the `gym` and `mujoco` extras):
 

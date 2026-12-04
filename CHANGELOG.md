@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 These changes are breaking for programmatic callers and are intended for 0.4.0.
 
+### Determinism of the toy world-model agent (issue #53)
+- Finding: the toy agent is deterministic. The run-to-run differences on `humanoid-adaptation` come from the shift ladder's per-run nonce, which blinds the agent's reset seeds by design; with a fixed `--shift-nonce` two in-process runs and a fresh process give identical Scorecards.
+- Added: `tests/test_determinism.py`; documented in docs/world-model-agents.md and the toy agent docstring.
+
 ### Documentation (4 Dec 2026, additive; nothing removed)
 - Updated: STATUS.md, docs/STATUS.md, docs/roadmap.md (new stage table for v0.3.1; the previous table is kept under "Previous roadmap (superseded 4 Dec 2026)" in STATUS.md and docs/roadmap.md), docs/vision.md (new "Positioning update, 4 Dec 2026" section), docs/glossary.md (new terms), docs/governance.md (maintainer-entity decision line), README.md (positioning note), docs/DECISIONS.md and mkdocs.yml (ADR entries).
 - Added: ADRs 0012 to 0022 (all Proposed): shift ladder, adaptation metrics, SAI v0.2 (SAI-WM), WorldModelAgent, embodiment manifest, real-to-sim import, humanoid environments, external world-model platforms, HardwareBridge over ROS 2, gated runtime, optional Bitcoin anchoring.
