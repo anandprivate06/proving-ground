@@ -53,6 +53,26 @@ def validate(scorecard: Mapping[str, Any]) -> None:
 
         check_subsystem(scorecard)
     _check_gate(scorecard)
+    _check_nonce_source(scorecard)
+
+
+def _check_nonce_source(scorecard: Mapping[str, Any]) -> None:
+    """A VEXLARI-verified Scorecard with a shift ladder must record a host-drawn nonce.
+
+    A supplied nonce lets whoever chose it precompute the blinded reset seeds, so the hosted
+    service's certified and cloud runs refuse one (issue #55). Self-assessed Scorecards may
+    record any source (or none: 0.4.0 and earlier did not record it).
+    """
+    ladder = scorecard.get("manifest", {}).get("shift_ladder")
+    scoring = scorecard.get("scoring")
+    if not isinstance(ladder, Mapping) or not isinstance(scoring, Mapping):
+        return
+    if scoring.get("assessment") == "vexlari-verified" and ladder.get("nonce_source") != "host":
+        raise jsonschema.ValidationError(
+            "manifest.shift_ladder.nonce_source must be 'host' on a vexlari-verified Scorecard "
+            f"(got {ladder.get('nonce_source')!r}): certified and cloud runs refuse a supplied "
+            "shift nonce"
+        )
 
 
 def _check_gate(scorecard: Mapping[str, Any]) -> None:

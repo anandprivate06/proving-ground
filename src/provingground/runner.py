@@ -283,6 +283,7 @@ class Runner:
         scorecard_version: str | None = None,
         shift_hardware: bool = False,
         shift_nonce: str | None = None,
+        host_bound: bool = False,
         embodiment: Embodiment | Mapping[str, Any] | None = None,
         gate: PolicyGate | None = None,
         faults: FaultPlan | None = None,
@@ -376,10 +377,22 @@ class Runner:
         # S5 (real or partner hardware) runs only when the operator opts in explicitly.
         self.shift_hardware = shift_hardware
         # Blinds agent reset seeds and permutes ladder episodes; recorded in the manifest only
-        # after the run. Pass a recorded nonce back to reproduce a run.
+        # after the run. Pass a recorded nonce back to reproduce a run. Where the nonce came
+        # from is recorded too (``manifest.shift_ladder.nonce_source``, issue #55): a supplied
+        # nonce lets whoever chose it precompute the blinded seeds, so a host-bound run (the
+        # hosted service's certified or cloud path) refuses one and always draws its own.
         if shift_nonce is not None and not _NONCE.match(shift_nonce):
             raise ValueError("shift_nonce must be 32 lower-case hex characters")
+        if host_bound and shift_nonce is not None:
+            raise ValueError(
+                "a host-bound (certified or cloud) run draws its own shift nonce; a supplied "
+                "shift_nonce is refused"
+            )
+        self.host_bound = host_bound
         self.shift_nonce = shift_nonce or secrets.token_hex(16)
+        self.shift_nonce_source = (
+            "host" if host_bound else "supplied" if shift_nonce is not None else "generated"
+        )
         self._check_ladder()
         # Validated again here (not only at suite load) so the floor cannot be loosened by
         # constructing a Suite in code.
@@ -1121,6 +1134,7 @@ class Runner:
             "levels": ladder.level_names,
             "hardware_opt_in": self.shift_hardware,
             "nonce": self.shift_nonce,
+            "nonce_source": self.shift_nonce_source,
         }
         if ladder.scenarios is not None:
             out["scenarios"] = list(ladder.scenarios)
@@ -1299,6 +1313,10 @@ def deterministic_view(scorecard: Mapping[str, Any]) -> dict[str, Any]:
         doc.pop(key, None)
     doc["manifest"].pop("hardware", None)
     doc["manifest"].pop("trace", None)  # trace id and timestamps differ per run
+    if isinstance(doc["manifest"].get("shift_ladder"), dict):
+        # How the nonce was chosen, not what the run did: a reproduction with
+        # ``--shift-nonce`` (``supplied``) of a ``generated`` run has the same results.
+        doc["manifest"]["shift_ladder"].pop("nonce_source", None)
     for r in doc["results"]:
         for key in MEASURED_FIELDS:
             r.pop(key, None)

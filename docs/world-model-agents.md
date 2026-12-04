@@ -219,7 +219,8 @@ model.** Do not compare other agents against its scores.
   the same actions, predictions and Scorecard (up to the usual per-run fields). **On a shift
   ladder suite (such as `humanoid-adaptation`) the agent's reset seeds are blinded by a per-run
   random nonce, so two default runs differ even with the same `--seed`** (issue #53). Pass the
-  recorded `manifest.shift_ladder.nonce` back with `--shift-nonce` to reproduce a run exactly;
+  recorded `manifest.shift_ladder.nonce` back with `--shift-nonce` to reproduce a run exactly
+  (the reproduction records `nonce_source: supplied`, so it is not blinded evidence);
   `tests/test_determinism.py` checks that two in-process runs and a fresh process (with a
   different `PYTHONHASHSEED`) then give identical Scorecards, for both the `world-model` and
   the `gymnasium-policy` adapter, and that two interleaved agents share no state. How much the

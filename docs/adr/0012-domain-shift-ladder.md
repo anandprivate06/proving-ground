@@ -81,3 +81,22 @@ so. The ADR status stays Proposed until the founder decides it.
 - **Scoring.** Per-level results are recorded as evidence and recomputed by `pg validate`; they
   are never averaged into Scoring v1, the verdict, tiers or the hard safety floor. How they
   are scored is [ADR-0013](0013-adaptation-metric-family.md) work, [TBD].
+
+## Amendment (2026-12-04): nonce source (issue #55)
+A supplied nonce (`pg run --shift-nonce`) lets whoever chose it precompute the blinded seeds
+and the run order, so a ladder Scorecard made with one only looks blinded. Decision:
+
+- `manifest.shift_ladder.nonce_source` records `generated` (drawn by the run), `supplied`
+  (passed in) or `host` (drawn by a host-bound run). It is an **optional, additive** property
+  of Scorecard **1.1.0**, with no `schema_version` bump, following the precedent of the
+  optional `gate` blocks (ADR-0021): every existing 1.1.0 Scorecard (0.4.0 and earlier, which
+  do not record the source) stays valid, and readers treat an absent value as unknown. A
+  validator from 0.4.0 or earlier rejects a Scorecard that has the new property
+  (`additionalProperties: false`), as it already does for the gate blocks.
+- `Runner(host_bound=True)` is the hosted service's certified and cloud path: it refuses a
+  supplied nonce and records `host`. The open-source CLI never sets it.
+- `pg validate` (and therefore `pg verify`, `pg report`) rejects a `vexlari-verified`
+  Scorecard with a ladder unless `nonce_source` is `host`, and prints a note for a `supplied`
+  or unrecorded source. Self-assessed Scorecards may record any source.
+- `deterministic_view` drops `nonce_source`, so a reproduction (`supplied`) of a `generated`
+  run compares equal.
