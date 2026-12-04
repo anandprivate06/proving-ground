@@ -168,7 +168,7 @@ def write_file(root: Path, rel: str, data: bytes) -> None:
     check_relpath(rel)
     _require_dir_fd()
     root = Path(root)
-    root.mkdir(parents=True, exist_ok=True)
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
     if stat.S_ISLNK(os.lstat(root).st_mode):
         raise BundleError(f"output directory is a symlink: {root}")
     parts = rel.split("/")
@@ -176,14 +176,14 @@ def write_file(root: Path, rel: str, data: bytes) -> None:
     try:
         for part in parts[:-1]:
             try:
-                os.mkdir(part, 0o755, dir_fd=fd)
+                os.mkdir(part, 0o700, dir_fd=fd)
             except FileExistsError:
                 pass
             nxt = _open_dir_component(fd, part, rel)
             os.close(fd)
             fd = nxt
         try:
-            out = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644, dir_fd=fd)
+            out = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=fd)
         except OSError as exc:
             raise BundleError(
                 f"cannot write {rel} (symlink or not writable): {exc.strerror}"
