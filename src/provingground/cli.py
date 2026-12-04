@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -162,6 +163,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 price_table=prices,
                 llm_judge=llm_judge,
                 scorecard_version=args.scorecard,
+                shift_nonce=args.shift_nonce,
             )
         )
     else:
@@ -263,7 +265,32 @@ def cmd_validate(args: argparse.Namespace) -> int:
     label = _check(sc)
     extra = " (scores recomputed and match)" if label == "v1" else ""
     print(f"{args.path}: valid Scorecard {label}{extra}; {assessment_label(sc)}")
+    note = _nonce_note(sc)
+    if note:
+        print(f"note: {note}")
     return 0
+
+
+def _nonce_note(sc: Mapping[str, Any]) -> str:
+    """A warning for a ladder run whose blinding nonce was not drawn by the run (issue #55)."""
+    ladder = sc.get("manifest", {}).get("shift_ladder")
+    if not isinstance(ladder, Mapping):
+        return ""
+    source = ladder.get("nonce_source")
+    if source == "supplied":
+        return (
+            "the shift-ladder nonce was supplied (--shift-nonce), so the levels were not "
+            "hidden from whoever chose it; use it to reproduce a run, not as blinded evidence"
+        )
+    if source is None:
+        return "the Scorecard does not record where its shift-ladder nonce came from (unknown)"
+    scoring = sc.get("scoring")
+    if not (isinstance(scoring, Mapping) and scoring.get("assessment") == "vexlari-verified"):
+        return (
+            f"shift-ladder nonce_source {source!r} is self-reported: only a VEXLARI-verified "
+            "Scorecard attests where the nonce came from"
+        )
+    return ""
 
 
 def cmd_report(args: argparse.Namespace) -> int:
@@ -661,7 +688,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--shift-nonce",
         metavar="HEX",
         help="reuse a recorded shift-ladder nonce (manifest.shift_ladder.nonce) to reproduce a "
-        "ladder run; default: a fresh random nonce, which keeps the levels hidden from the agent",
+        "ladder run; recorded as nonce_source 'supplied' (not blinded evidence). Default: a "
+        "fresh random nonce ('generated'), which keeps the levels hidden from the agent",
     )
     r.add_argument(
         "--embodiment",

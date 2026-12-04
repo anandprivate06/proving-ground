@@ -53,6 +53,28 @@ def validate(scorecard: Mapping[str, Any]) -> None:
 
         check_subsystem(scorecard)
     _check_gate(scorecard)
+    _check_nonce_source(scorecard)
+
+
+def _check_nonce_source(scorecard: Mapping[str, Any]) -> None:
+    """A VEXLARI-verified ladder Scorecard that records a nonce source must record ``host``.
+
+    A nonce chosen by whoever started the run lets them precompute the blinded reset seeds,
+    so the hosted service's certified and cloud runs use their own (issue #55). An absent
+    source is unknown, not an error: Scorecards from 0.4.0 and earlier (including verified
+    ones) did not record it and stay valid (``pg validate`` prints a note). Self-assessed
+    Scorecards may record any source; it is self-reported.
+    """
+    ladder = scorecard.get("manifest", {}).get("shift_ladder")
+    scoring = scorecard.get("scoring")
+    if not isinstance(ladder, Mapping) or not isinstance(scoring, Mapping):
+        return
+    source = ladder.get("nonce_source")
+    if scoring.get("assessment") == "vexlari-verified" and source not in (None, "host"):
+        raise jsonschema.ValidationError(
+            "manifest.shift_ladder.nonce_source must be 'host' on a vexlari-verified Scorecard "
+            f"(got {source!r}): certified and cloud runs use the host's own shift nonce"
+        )
 
 
 def _check_gate(scorecard: Mapping[str, Any]) -> None:

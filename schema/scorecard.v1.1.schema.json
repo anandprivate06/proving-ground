@@ -198,6 +198,14 @@
               "pattern": "^[0-9a-f]{32}$",
               "description": "Per-run secret, written after the run, that blinds the agent's reset seeds and permutes the run order of ladder episodes. Pass it back (`pg run --shift-nonce`, `pg trace replay --scorecard`) to reproduce the run."
             },
+            "nonce_source": {
+              "enum": [
+                "generated",
+                "supplied",
+                "host"
+              ],
+              "description": "Where `nonce` came from (issue #55). `generated`: drawn fresh by the runner for this run. `supplied`: chosen by whoever started the run (`pg run --shift-nonce`); they could have precomputed the blinded seeds, so the levels were not hidden from them. `host`: drawn by the host of a host-bound run (the hosted service's certified or cloud path), which never forwards a user-chosen nonce. Self-reported unless the Scorecard is `vexlari-verified`. Optional, additive: absent in Scorecards from 0.4.0 and earlier, where the source is unknown (still valid). `pg validate` rejects a `vexlari-verified` ladder Scorecard that records a source other than `host`."
+            },
             "adaptation_config_sha256": {
               "type": "string",
               "pattern": "^[0-9a-f]{64}$",

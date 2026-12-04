@@ -285,6 +285,7 @@ def test_runner_records_per_level_results() -> None:
         "levels": ALL,
         "hardware_opt_in": False,
         "nonce": NONCE,
+        "nonce_source": "supplied",
         "scenarios": ["grid"],
     }
     grid, plain = sc["results"]
