@@ -6,7 +6,7 @@
 - `$id`: `https://proving.vexlari.tech/schema/scorecard/v1.1.json`
 - Source: [`schema/scorecard.v1.1.schema.json`](https://github.com/anandprivate06/proving-ground/blob/main/schema/scorecard.v1.1.schema.json)
 
-Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.embodiment` block (ADR-0016, docs/embodiment.md) and the domain-shift ladder fields (suite v1.1, ADR-0012, docs/scoring.md): `manifest.shift_ladder`, `results[].shift_levels` and per-episode critical/high violation counts in `episode_outcomes`. Runs with neither an embodiment nor a ladder keep emitting v1 (1.0.0), which is unchanged (ADR-0007). Scorecard v1 is v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field keeps its meaning; v1 adds `results[].episode_outcomes` and the `scoring` block. v0 Scorecards keep validating against the v0 schema (ADR-0007).
+Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.embodiment` block (ADR-0016, docs/embodiment.md) and the domain-shift ladder fields (suite v1.1, ADR-0012, docs/scoring.md): `manifest.shift_ladder`, `results[].shift_levels` and per-episode critical/high violation counts in `episode_outcomes`; plus `manifest.trace.sai_wm` when the run's SAI trace holds v0.2 messages. Runs with none of these keep emitting v1 (1.0.0), which is unchanged (ADR-0007). Scorecard v1 is v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field keeps its meaning; v1 adds `results[].episode_outcomes` and the `scoring` block. v0 Scorecards keep validating against the v0 schema (ADR-0007).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -48,6 +48,7 @@ Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.e
 | `manifest.trace.count` | integer (minimum `0`) | yes | Number of messages. |
 | `manifest.trace.sha256` | string (pattern `^[0-9a-f]{64}$`) (`sha256`) | yes | sha256 of the trace file bytes. |
 | `manifest.trace.sai_level` | one of `"none"`, `"basic"`, `"standard"`, `"full"` | yes | Highest SAI v0.1 conformance level achieved. |
+| `manifest.trace.sai_wm` | boolean | no | Whether the trace meets SAI-WM (SAI v0.2 world-model extension). Present when the trace holds a SAI v0.2 message (such runs write Scorecard v1.1). |
 | `manifest.trace.truncated` | const `true` | no | Present when recording stopped at the v0.1 size caps. |
 | `manifest.gate` | object | no | The policy gate(s) the run's actions went through (ADR-0021, docs/gated-runtime.md). Optional, additive; present only for a gated run. Covered by the signature with the rest of the manifest. Evidence about behaviour under a gate: it does not certify that a deployed gate is secure. |
 | `manifest.gate.policies` | array | yes |  |
