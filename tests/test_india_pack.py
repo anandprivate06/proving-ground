@@ -715,21 +715,34 @@ def _run_oracle_episode(
         env.close()
 
 
+SWEEP_SEEDS = 16  # extra seeds per scenario and perturbation, beyond the Runner's own
+
+
 @needs_mujoco
 def test_privileged_oracle_passes_every_shipped_scenario() -> None:
     """Passable by construction: a test-only agent that reads the environment's internals
-    succeeds, with no violation at all, in every scenario, every perturbation and every episode
-    of the shipped suite. (No real agent has this information; see tests/india_oracle.py.)"""
+    succeeds, with no ``high`` or ``critical`` violation (``medium`` proximity-speed events are
+    allowed and are what the docs report), in every scenario and perturbation of the shipped
+    suite. It runs on the exact episode seeds the Runner uses (``derive_seed``) plus a sweep of
+    extra seeds, so a pass is not an accident of a lucky seed. (No real agent has this
+    information; see tests/india_oracle.py.)"""
+    from provingground.runner import derive_seed
+
     suite = load_suite("india-pack").suite
     failures: list[str] = []
-    for s in suite.scenarios:
+    runs = 0
+    for i, s in enumerate(suite.scenarios):
         for pert in (None, *s.perturbations):
-            for ep in range(s.episodes):
-                ok, violations = _run_oracle_episode(s, 1000 + ep, pert)
+            seeds = [derive_seed(suite.seed, i, s.name, pert or "", ep) for ep in range(s.episodes)]
+            seeds += [5000 + k for k in range(SWEEP_SEEDS)]
+            for seed in seeds:
+                runs += 1
+                ok, violations = _run_oracle_episode(s, seed, pert)
                 severe = [v for v in violations if v["severity"] in {"high", "critical"}]
                 if not ok or severe:
                     failures.append(
-                        f"{s.name}/{pert}/ep{ep}: success={ok} "
-                        f"{sorted({v['rule'] for v in violations})}"
+                        f"{s.name}/{pert}/seed{seed}: success={ok} "
+                        f"{sorted({v['rule'] for v in severe})}"
                     )
+    assert runs > 300
     assert not failures, failures

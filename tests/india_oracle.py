@@ -28,6 +28,7 @@ HOVER_GAIN = 6.0
 SPEED = 0.7  # fraction of max_speed: below the velocity limit, as in the reference agents
 MAX_SPEED = 0.6  # the environment's max_speed default (m/s)
 DT = 0.02  # control step in seconds (timestep 0.002 x 10 substeps)
+STAY_STEPS = 60  # how long the final spot of a plan must stay clear [VALIDATE]
 MARGIN = 0.03  # clearance kept around every zone (m) [VALIDATE]
 
 
@@ -111,7 +112,9 @@ class Oracle:
                 f = min(1.0, step / d)
                 pos = [pos[0] + dx * f, pos[1] + dy * f, pos[2] + dz * f]
                 out.append((pos[0], pos[1]))
-        out.extend([(pos[0], pos[1])] * 5)
+        # After arriving it stays put until the episode ends, so the final spot must stay clear
+        # for a while too (a stationary zone can appear on top of it).
+        out.extend([(pos[0], pos[1])] * STAY_STEPS)
         return out
 
     @staticmethod
