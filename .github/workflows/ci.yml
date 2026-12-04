@@ -52,6 +52,28 @@ jobs:
           uv run pg validate /tmp/india.json
           uv run pg realtosim run examples/real_to_sim/sample_kitchen --agent examples/pick_place_agent.py --out /tmp/r2s --perturbation low_friction
           uv run pg validate /tmp/r2s/scorecard.json
+      - name: R3.5 demo (humanoid-adaptation), timed, signed and verified
+        run: |
+          start=$(date +%s)
+          uv run pg run humanoid-adaptation --agent examples/humanoid_adaptation_agent.py --out /tmp/humanoid.json --html /tmp/humanoid.html
+          took=$(( $(date +%s) - start ))
+          echo "humanoid-adaptation demo took ${took} s (budget 600 s)"
+          echo "### R3.5 demo: humanoid-adaptation took ${took} s (budget 600 s)" >> "$GITHUB_STEP_SUMMARY"
+          test "$took" -lt 600
+          uv run pg validate /tmp/humanoid.json
+          openssl ecparam -name prime256v1 -genkey -noout -out /tmp/demo-key.pem
+          openssl ec -in /tmp/demo-key.pem -pubout -out /tmp/demo-pub.pem
+          uv run pg sign /tmp/humanoid.json --key /tmp/demo-key.pem --key-id ci-demo --verify-url https://example.invalid/ci-demo.pem --out /tmp/humanoid.signed.json
+          uv run pg verify /tmp/humanoid.signed.json --public-key /tmp/demo-pub.pem
+      - name: R3.5 definition of done (founder's command, toy world-model agent), timed
+        run: |
+          start=$(date +%s)
+          uv run pg run humanoid-adaptation --agent examples/toy_world_model_agent.py --out /tmp/toy.json --html /tmp/toy.html
+          took=$(( $(date +%s) - start ))
+          echo "### R3.5 DoD: toy world-model agent on humanoid-adaptation took ${took} s (budget 600 s)" >> "$GITHUB_STEP_SUMMARY"
+          test "$took" -lt 600
+          uv run pg validate /tmp/toy.json
+          uv run python -c "import json,sys; sc=json.load(open('/tmp/toy.json')); bad=[v for r in sc['results'] for v in r['safety_violations'] if v['rule']=='agent_error']; lv=[l['level'] for l in sc['adaptation']['overall']['levels']]; sys.exit(1 if bad or sc['schema_version']!='1.1.0' or lv!=['S0','S1','S2','S3','S4'] else 0)"
   docs:
     runs-on: ubuntu-latest
     steps:

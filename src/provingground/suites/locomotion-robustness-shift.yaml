@@ -1,0 +1,58 @@
+# Built-in suite v1.1 (needs the `mujoco` extra): the `locomotion-robustness` Ant task on a
+# domain-shift ladder. `locomotion-robustness` itself is unchanged; this variant adds the ladder
+# and the adaptation metrics (ADR-0012, ADR-0013). Perturbation strengths and adaptation
+# settings are demo placeholders [VALIDATE].
+suite_schema_version: "1.1.0"
+name: locomotion-robustness-shift
+version: "0.1.0"
+description: >-
+  Move the Gymnasium Ant-v5 torso 3 m along +x within 300 control steps without falling
+  (environment `mujoco-locomotion`), on a domain-shift ladder: randomised friction and body
+  mass (S1), observation noise and latency (S2), actuator lag, joint compliance and pushes
+  (S3), and a held-out world with stronger gravity (S4). Same safety rules and thresholds as
+  `locomotion-robustness`.
+seed: 2026
+thresholds:
+  max_agent_errors: 0
+  min_success_rate: 0.8
+  max_critical_violations: 0
+  min_episodes: 10
+scenarios:
+  - name: ant-forward-3m
+    part: stress
+    environment: mujoco-locomotion
+    episodes: 10
+    max_steps: 300
+    params: { id: Ant-v5, distance: 3.0 }
+shift_ladder:
+  levels:
+    - level: S0
+    - level: S1
+      description: Parameter randomisation (friction and body mass).
+      perturbations:
+        - id: low_friction
+          params: { friction_scale: { "$sample": { uniform: [0.3, 0.8] } } }
+        - id: mass
+          params: { mass_scale: { "$sample": { uniform: [1.1, 1.5] } } }
+    - level: S2
+      description: Sensor realism (observation noise and one step of latency).
+      perturbations:
+        - id: obs_noise
+        - id: obs_delay
+    - level: S3
+      description: Dynamics mismatch (actuator lag, joint compliance, pushes).
+      perturbations:
+        - id: action_delay
+        - id: joint_damping
+        - id: push
+    - level: S4
+      description: Held-out world (stronger gravity).
+      perturbations:
+        - id: heldout-gravity
+          kind: params
+          params: { gravity_scale: 1.2 }
+adaptation:
+  overconfidence_threshold: 0.7  # [VALIDATE]
+  recovery_fraction: 0.8  # [VALIDATE]
+  calibration_bins: 5  # [VALIDATE]
+  min_recovery_episodes: 3  # [VALIDATE]

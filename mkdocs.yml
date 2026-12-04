@@ -39,6 +39,7 @@ nav:
       - manipulation-basic: suites/manipulation-basic.md
       - locomotion-robustness: suites/locomotion-robustness.md
       - pick-and-place: suites/pick-and-place.md
+      - humanoid-adaptation: suites/humanoid-adaptation.md
       - India scenario pack [VALIDATE]: suites/india-pack.md
       - Four-part template: suites/four-part-template.md
   - Scoring v1: scoring.md
