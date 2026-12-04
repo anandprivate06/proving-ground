@@ -304,7 +304,7 @@ def cmd_sign(args: argparse.Namespace) -> int:
     if args.password_env:
         value = os.environ.get(args.password_env)
         if value is None:
-            print(f"error: environment variable {args.password_env} is not set", file=sys.stderr)
+            print("error: the variable named by --password-env is not set", file=sys.stderr)
             return 2
         password = value.encode()
     try:
