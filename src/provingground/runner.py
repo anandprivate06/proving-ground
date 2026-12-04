@@ -30,12 +30,13 @@ from typing import Any
 from provingground import __version__
 from provingground.adapters.base import AgentAdapter, AgentError
 from provingground.core import Environment, Judge, Metric, Scenario, Suite
+from provingground.embodiment import Embodiment
 from provingground.jcs import canonicalize
 from provingground.judges import CombinedJudge, LLMJudge
 from provingground.metrics import DEFAULT_METRICS, Cost, PriceTable
 from provingground.plugins import Registry, load_registry
 from provingground.sai.trace import TraceRecorder, finite_metrics, safety_block
-from provingground.scorecard import SCHEMA_VERSION, SCHEMA_VERSION_V1
+from provingground.scorecard import SCHEMA_VERSION, SCHEMA_VERSION_V1, SCHEMA_VERSION_V1_1
 from provingground.scoring import ScoringConfig, compute_scoring
 from provingground.scoring.verdict import judge_incomplete, summarize
 from provingground.suite import refuse_holdout
@@ -158,6 +159,7 @@ class Runner:
         container_image: str | None = None,
         trace: bool = False,
         scorecard_version: str | None = None,
+        embodiment: Embodiment | Mapping[str, Any] | None = None,
     ) -> None:
         refuse_holdout(suite)
         self.suite = suite
@@ -176,14 +178,32 @@ class Runner:
         self.backend = backend
         self.container_image = container_image
         self.env_versions: dict[str, str] = {}
+        # Embodiment manifest (ADR-0016): handed to every environment as the ``embodiment``
+        # param; environments that understand it report what they applied.
+        self.embodiment: Embodiment | None = (
+            embodiment
+            if embodiment is None or isinstance(embodiment, Embodiment)
+            else Embodiment.from_document(embodiment)
+        )
+        self._embodiment_seen: dict[str, Embodiment] = {}
+        self._embodiment_applied: dict[str, list[str]] = {}
         # SAI trace (docs/sai/traces.md): recorded when ``trace`` is set; read it after run().
         self.trace: TraceRecorder | None = (
             TraceRecorder(agent_id=agent.name, suite=suite.name, agent_version=agent.model or None)
             if trace
             else None
         )
+        has_embodiment = self.embodiment is not None or any(
+            "embodiment" in s.params for s in suite.scenarios
+        )
         if scorecard_version is None:
-            scorecard_version = "v1" if suite.schema_version == "1.0.0" else "v0"
+            # A run with an embodiment is Scorecard 1.1.0, the first schema with the block.
+            v1 = suite.schema_version == "1.0.0" or has_embodiment
+            scorecard_version = "v1" if v1 else "v0"
+        if has_embodiment and scorecard_version != "v1":
+            raise ValueError(
+                "a run with an embodiment needs scorecard_version v1 (Scorecard 1.1.0)"
+            )
         if scorecard_version not in {"v0", "v1"}:
             raise ValueError("scorecard_version must be v0 or v1")
         self.scorecard_version = scorecard_version
@@ -224,9 +244,30 @@ class Runner:
         return judge, missing
 
     def _make_env(self, scenario: Scenario) -> Environment:
-        env = self.registry.make_env(scenario.environment, scenario.params)
+        params = scenario.params
+        if self.embodiment is not None:
+            params = {**params, "embodiment": self.embodiment.document}
+        env = self.registry.make_env(scenario.environment, params)
         self.env_versions[env.name] = str(env.version)
+        used = getattr(env, "embodiment", None)
+        if "embodiment" in scenario.params and not isinstance(used, Embodiment):
+            # Silently dropping a declared embodiment would misstate what the run measured.
+            env.close()
+            raise ValueError(
+                f"scenario {scenario.name!r} declares an embodiment but environment "
+                f"{env.name!r} does not support it"
+            )
+        self._note_embodiment(env)
         return env
+
+    def _note_embodiment(self, env: Environment) -> None:
+        """Record the embodiment an environment holds and the effects it reports so far."""
+        used = getattr(env, "embodiment", None)
+        if not isinstance(used, Embodiment):
+            return
+        self._embodiment_seen[used.sha256] = used
+        seen = self._embodiment_applied.setdefault(env.name, [])
+        seen.extend(e for e in getattr(env, "embodiment_effects", []) if e not in seen)
 
     def _episode(
         self,
@@ -400,6 +441,7 @@ class Runner:
                         crit += v["severity"] == "critical"
                         high += v["severity"] == "high"
             finally:
+                self._note_embodiment(env)  # perturbations may add effects (e.g. obs_noise)
                 env.close()
         result: dict[str, Any] = {"scenario": scenario.name}
         for m in metrics:
@@ -427,6 +469,26 @@ class Runner:
                 raise RuntimeError("judge failure not recorded in results")  # pragma: no cover
         return summarize([o.result for o in outcomes], self.suite.thresholds)
 
+    def _schema_version(self, embodiment_block: Mapping[str, Any] | None) -> str:
+        """0.1.0 / 1.0.0 as before; a run that records an embodiment is Scorecard 1.1.0."""
+        if embodiment_block is not None:
+            return SCHEMA_VERSION_V1_1
+        return SCHEMA_VERSION_V1 if self.scorecard_version == "v1" else SCHEMA_VERSION
+
+    def _embodiment_block(self) -> dict[str, Any] | None:
+        """``manifest.embodiment``: the supplied manifest, or the one the suite's scenarios used."""
+        chosen = self.embodiment
+        if chosen is None and self._embodiment_seen:
+            if len(self._embodiment_seen) > 1:
+                raise ValueError("scenarios use different embodiment manifests")
+            chosen = next(iter(self._embodiment_seen.values()))
+        if chosen is None:
+            return None
+        applied = [
+            {"environment": n, "effects": e} for n, e in sorted(self._embodiment_applied.items())
+        ]
+        return chosen.scorecard_block(applied)
+
     # -- entry point -----------------------------------------------------------------------
     def run(self) -> dict[str, Any]:
         outcomes = [self._scenario(i, s) for i, s in enumerate(self.suite.scenarios)]
@@ -445,12 +507,13 @@ class Runner:
         }
         if self.container_image:
             manifest["container_image"] = self.container_image
+        block = self._embodiment_block()
+        if block is not None:
+            manifest["embodiment"] = block
         if self.trace is not None:
             manifest["trace"] = self.trace.summary()
         sc: dict[str, Any] = {
-            "schema_version": SCHEMA_VERSION_V1
-            if self.scorecard_version == "v1"
-            else SCHEMA_VERSION,
+            "schema_version": self._schema_version(block),
             "scorecard_id": new_scorecard_id(),
             "created_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
             "manifest": manifest,

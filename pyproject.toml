@@ -20,7 +20,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Typing :: Typed",
 ]
-dependencies = ["pyyaml>=6", "jsonschema>=4.23"]
+dependencies = ["pyyaml>=6", "jsonschema>=4.23", "defusedxml>=0.7.1"]
 
 [project.optional-dependencies]
 gym = ["gymnasium>=1.0"]
@@ -56,6 +56,7 @@ dev = [
     "ruff>=0.6",
     "types-PyYAML",
     "types-jsonschema",
+    "types-defusedxml",
     "cryptography>=43",
     "gymnasium>=1.0",
     "pre-commit>=3.7",
@@ -73,7 +74,9 @@ packages = ["src/provingground"]
 "schemas/sai" = "provingground/sai/schemas"
 "schema/scorecard.v1.schema.json" = "provingground/schema/scorecard.v1.schema.json"
 "schema/suite.v1.schema.json" = "provingground/schema/suite.v1.schema.json"
+"schema/scorecard.v1.1.schema.json" = "provingground/schema/scorecard.v1.1.schema.json"
 "schema/vc" = "provingground/schema/vc"
+"schema/embodiment.v0.schema.json" = "provingground/schema/embodiment.v0.schema.json"
 
 [tool.ruff]
 line-length = 100

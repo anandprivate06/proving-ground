@@ -16,6 +16,8 @@ from provingground._json import loads_bounded
 from provingground.adapters.base import AgentAdapter, AgentError
 from provingground.assessment import SELF_ASSESSED, VERIFIED, assessment_label
 from provingground.backends.docker import DockerBackend, DockerError, DockerLimits
+from provingground.embodiment import load_embodiment
+from provingground.embodiment.cli import add_embodiment_commands
 from provingground.judges import OpenAICompatibleJudge
 from provingground.metrics import PriceTable
 from provingground.plugins import PluginError, Registry, load_registry
@@ -83,6 +85,10 @@ def cmd_run(args: argparse.Namespace) -> int:
         llm_judge = OpenAICompatibleJudge(
             args.llm_judge, base_url=args.base_url, api_key_env=args.api_key_env
         )
+    embodiment = load_embodiment(args.embodiment) if args.embodiment else None
+    if embodiment is not None and args.backend == "docker":
+        print("error: --embodiment is not supported by the docker backend yet", file=sys.stderr)
+        return 2
     trace_path = _trace_path(args)
     if (
         trace_path is not None
@@ -131,6 +137,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 llm_judge=llm_judge,
                 trace=trace_path is not None,
                 scorecard_version=args.scorecard,
+                embodiment=embodiment,
             )
             sc = runner.run()
         finally:
@@ -523,6 +530,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["v0", "v1"],
         help="Scorecard format (default: v1 for v1 suites, otherwise v0)",
     )
+    r.add_argument(
+        "--embodiment",
+        metavar="PATH",
+        help="embodiment manifest (schema/embodiment.v0.schema.json); recorded in the Scorecard",
+    )
     r.set_defaults(func=cmd_run)
 
     v = sub.add_parser("validate", help="validate a Scorecard (v0 or v1; v1 scores are recomputed)")
@@ -629,6 +641,7 @@ def build_parser() -> argparse.ArgumentParser:
     cf.add_argument("--html", type=Path, help="write the HTML report here")
     cf.set_defaults(func=cmd_sai_conformance)
     add_trust_commands(sub)
+    add_embodiment_commands(sub)
     return p
 
 

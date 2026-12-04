@@ -11,9 +11,12 @@ from provingground.schemas import load_json_schema
 
 SCHEMA_VERSION = "0.1.0"
 SCHEMA_VERSION_V1 = "1.0.0"
+SCHEMA_VERSION_V1_1 = "1.1.0"
+V1_FAMILY = (SCHEMA_VERSION_V1, SCHEMA_VERSION_V1_1)
 SCHEMA_FILES = {
     SCHEMA_VERSION: "scorecard.v0.schema.json",
     SCHEMA_VERSION_V1: "scorecard.v1.schema.json",
+    SCHEMA_VERSION_V1_1: "scorecard.v1.1.schema.json",
 }
 
 
@@ -24,7 +27,7 @@ def load_schema(version: str = SCHEMA_VERSION) -> dict[str, Any]:
 
 
 def schema_label(scorecard: Mapping[str, Any]) -> str:
-    return "v1" if scorecard.get("schema_version") == SCHEMA_VERSION_V1 else "v0"
+    return "v1" if scorecard.get("schema_version") in V1_FAMILY else "v0"
 
 
 def validate(scorecard: Mapping[str, Any]) -> None:
@@ -38,3 +41,32 @@ def validate(scorecard: Mapping[str, Any]) -> None:
     jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker()).validate(
         scorecard
     )
+    _check_embodiment(scorecard)
+
+
+def _check_embodiment(scorecard: Mapping[str, Any]) -> None:
+    """If the Scorecard records an embodiment manifest, it must be valid and match its hash.
+
+    Scorecards without ``manifest.embodiment`` (everything before ADR-0016) are unaffected.
+    """
+    block = scorecard.get("manifest", {}).get("embodiment")
+    if block is None:
+        return
+    # Local import keeps this module light for callers that never touch embodiments.
+    from provingground.embodiment import EmbodimentError, embodiment_hash, validate_manifest
+
+    try:
+        validate_manifest(block["document"])
+    except EmbodimentError as exc:
+        raise jsonschema.ValidationError(f"manifest.embodiment.document: {exc}") from exc
+    doc = block["document"]
+    for key in ("name", "version"):
+        if block[key] != doc.get(key):
+            raise jsonschema.ValidationError(
+                f"manifest.embodiment.{key} {block[key]!r} does not match the document's "
+                f"{doc.get(key)!r}"
+            )
+    if embodiment_hash(block["document"]) != block["sha256"]:
+        raise jsonschema.ValidationError(
+            "manifest.embodiment.sha256 does not match the canonical hash of the document"
+        )
