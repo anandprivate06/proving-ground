@@ -308,29 +308,54 @@ shift_ladder:
 
 How it runs:
 
-- Levels run in order. S0 is the scenario's nominal run; every other level runs the same
-  number of episodes **with the same episode seeds** (a paired design), so only the
-  conditions differ between levels. Parameter overrides are merged into the scenario
-  `params` (top-level keys); `$sample` values are drawn once per episode from a seed derived
-  from the run seed, the scenario, the level and the episode.
-- The harness writes `shift_context` (`level` and `perturbation_ids`) into the results and the
-  SAI trace (`episode_start` event and `judge` message). It is **never** given to the agent:
-  not in observations, seeds, the step `info`, judge transcripts or any adapter payload
-  (`tests/test_shift_ladder.py`, leakage tests). Environments must not echo perturbation
-  names or parameters in observations; the built-in ones do not.
-- S5 runs only with `pg run --shift-hardware` (local backend) and a hardware bridge plugin;
-  without the opt-in it is recorded as `status: skipped`. Every safety requirement of the
-  hardware bridge applies [VALIDATE].
-- Results per level are written to `results[].shift_levels` (level, perturbation ids,
-  environment, episodes, success rate, critical and high violation counts, safety rules and
-  per-episode outcomes with steps and agent-reported confidence) and the ladder to
-  `manifest.shift_ladder`. `pg validate` recomputes every level from its outcomes and checks
-  that S0 equals the nominal episodes. See the [Scorecard v1 schema](reference/scorecard-v1.md)
-  and the [suite v1.1 schema](reference/suite-v1.1.md).
-- Ladder episodes are kept apart from `episode_outcomes`, `success_rate`, `robustness` and the
-  safety counts, so a suite's Scoring v1 numbers are the same with or without a ladder.
-  Violations at shifted levels are therefore **not yet** covered by the hard safety floor
-  [TBD]; read `shift_levels` before relying on a tier.
+- **Paired environment seeds.** Every level runs the same number of episodes; episode `i` of
+  every level resets the environment with the seed of nominal episode `i`, so only the
+  conditions differ between levels. S0 is the scenario's nominal run. Parameter overrides are
+  merged into the scenario `params` (top-level keys); `$sample` values (`uniform`, `integer`,
+  `choice`) are drawn once per episode from a seed derived from the suite seed, the scenario,
+  the level and the episode, and recorded as `sampled_params`.
+- **Blinded agent.** The agent never gets the environment seed in a ladder scenario. It is
+  reset with a seed derived from a per-run secret **nonce** (not in the suite), unique per
+  level and episode, and the episodes of all levels (S0 included) run in a nonce-permuted
+  order. Repeated seeds, the run position or a seed recomputed from the public suite
+  therefore tell the agent nothing about its level (adversarial tests in
+  `tests/test_shift_leakage.py` hold such agents to chance). The nonce is written to
+  `manifest.shift_ladder.nonce` after the run; `pg run --shift-nonce` and `pg trace replay
+  --scorecard` reuse it to reproduce a run. Legacy `perturbations` of a ladder scenario run
+  after the ladder, also with blinded agent seeds.
+- **Harness-only shift context.** The harness writes `shift_context` (`level`,
+  `perturbation_ids` and, when drawn, `sampled_params`) into the results and the SAI trace
+  (`episode_start` event and `judge` message). It is **never** given to the agent: not in
+  observations, seeds, the step `info`, judge transcripts or any adapter payload (leakage
+  tests search the canonical JSON of everything the agent receives, through the in-process,
+  `gymnasium-policy`, `http-agent`, `llm-tool-agent` and worker adapters, and compare the
+  agent's inputs with the same environment built directly). Environments must not echo
+  perturbation names or parameters in observations; the built-in ones do not. The blinding
+  is enforced against the agent's *inputs*: an in-process agent (`gymnasium-policy` or a
+  plugin) shares the runner's Python process and could inspect its memory. Use the docker
+  backend or `http-agent` when the agent is not trusted.
+- **S5 (real hardware).** Runs only with `pg run --shift-hardware` (local backend), and only
+  on a hardware bridge environment (`BridgeEnvironment`, possibly wrapped); a bridge at S0 to
+  S4 and a non-bridge at S5 are refused. Without the opt-in S5 is recorded as
+  `status: skipped`, and `pg trace replay` refuses to replay a run that drove hardware. Every
+  safety requirement of the hardware bridge applies [VALIDATE].
+- **Fail fast.** When the runner is built it checks that every ladder environment is
+  registered and that every `env` perturbation is one the environment declares.
+- **Results.** A ladder run writes **Scorecard v1.1** (`schema_version: "1.1.0"`): Scorecard
+  v1 plus `results[].shift_levels` (level, perturbation ids, environment, episodes, success
+  rate, critical and high violation counts, safety rules and per-episode outcomes with
+  `episode`, steps, violation counts, agent-reported confidence and `sampled_params`),
+  per-episode violation counts in the nominal `episode_outcomes`, and
+  `manifest.shift_ladder` (levels, hardware opt-in, nonce). Runs without a ladder still write
+  Scorecard v1 (`1.0.0`), unchanged. `pg validate` recomputes every level from its outcomes,
+  checks that S0 equals the nominal episodes (violation counts included) and that S5 ran only
+  with the opt-in. See the [Scorecard v1.1 schema](reference/scorecard-v1.1.md) and the
+  [suite v1.1 schema](reference/suite-v1.1.md).
+- **Scoring.** Ladder levels above S0 never enter `success_rate`, `robustness`, the safety
+  counts or Scoring v1. (For a ladder scenario the nominal episodes themselves run in the
+  permuted order with blinded agent seeds, so a seed-dependent agent can score differently
+  from a run without a ladder.) Violations at shifted levels are therefore **not yet** covered
+  by the hard safety floor [TBD]; read `shift_levels` before relying on a tier.
 
 Planned metrics on top of these records (competence retention per level, calibration of
 agent-reported confidence under shift) are not defined yet [TBD].

@@ -1,29 +1,31 @@
-"""Domain-shift ladder (S0 to S5): suite v1.1, runner, Scorecard fields and leakage."""
+"""Domain-shift ladder (S0 to S5): suite v1.1, runner, Scorecard v1.1 and integrity checks.
+
+Leakage and blinding tests are in ``test_shift_leakage.py``.
+"""
 
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
-import sys
-from collections.abc import Iterator, Mapping, Sequence
+import random
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import jsonschema
 import pytest
 
-from provingground.adapters.base import AgentAdapter
 from provingground.adapters.gymnasium_policy import GymnasiumPolicyAgent
-from provingground.adapters.hardware_bridge import BridgeEnvironment, HardwareBridge
-from provingground.adapters.http_agent import HTTPAgent
 from provingground.cli import main
-from provingground.core import Action, Environment, Observation
-from provingground.envs.gridworld import GridWorld
-from provingground.judges import LLMJudge, RuleJudge
-from provingground.plugins import Registry, load_registry
+from provingground.envs.gridworld import MAX_LAG_STEPS, GridWorld
+from provingground.judges import LLMJudge
+from provingground.plugins import load_registry
 from provingground.report import render_html
 from provingground.runner import Runner, deterministic_view, suite_fingerprint
-from provingground.scorecard import validate
+from provingground.sai.trace import replay_digest
+from provingground.schemas import load_json_schema
+from provingground.scorecard import schema_label, validate
 from provingground.scoring.compute import ScoringIntegrityError, check_scoring
 from provingground.shift import (
     SHIFT_CONTEXT_KEY,
@@ -35,96 +37,21 @@ from provingground.shift import (
     parse_shift_ladder,
 )
 from provingground.suite import SuiteError, load_suite, load_suite_bytes, load_suite_schema
-from provingground.worker import ProcessAgent
 
-from .conftest import EXAMPLES
+from .shift_helpers import (
+    GREEDY,
+    LADDER_SUITE,
+    NONCE,
+    S5_SUITE,
+    SpyAgent,
+    bridge_env,
+    bridge_registry,
+    episode_starts,
+    run,
+    suite,
+)
 
-GREEDY = str(EXAMPLES / "greedy_agent.py")
-
-LADDER_SUITE = b"""
-suite_schema_version: "1.1.0"
-name: ladder-test
-version: "0.1.0"
-seed: 7
-scenarios:
-  - name: grid
-    environment: gridworld
-    episodes: 3
-    max_steps: 40
-    perturbations: [slip]
-    params: { size: 5, hazards: [[2, 2]] }
-  - name: plain
-    environment: gridworld
-    episodes: 2
-    max_steps: 20
-    params: { size: 3 }
-shift_ladder:
-  scenarios: [grid]
-  levels:
-    - level: S0
-    - level: S1
-      perturbations:
-        - id: slip
-          params: { slip_prob: { "$sample": { uniform: [0.1, 0.4] } } }
-    - level: S2
-      perturbations:
-        - id: obs_dropout
-          params: { dropout_prob: 0.5 }
-    - level: S3
-      perturbations:
-        - id: action_lag
-    - level: S4
-      perturbations:
-        - id: heldout-world
-          kind: params
-          params: { size: 6, hazards: [[3, 3], [1, 4]] }
-"""
-
-# Every string the harness knows about an episode's shift. None may reach the agent.
-SECRETS = {
-    SHIFT_CONTEXT_KEY,
-    "perturbation_ids",
-    "S0",
-    "S1",
-    "S2",
-    "S3",
-    "S4",
-    "S5",
-    "slip",
-    "obs_dropout",
-    "action_lag",
-    "heldout-world",
-    "slip_prob",
-    "dropout_prob",
-}
-
-
-# The same suite without the legacy (pre-ladder) `slip` perturbation run, whose records name
-# their perturbation by design; the leakage tests then cover every string in SECRETS.
-LEAK_SUITE = LADDER_SUITE.replace(b"    perturbations: [slip]\n", b"")
-assert LEAK_SUITE != LADDER_SUITE
-
-
-def _suite(raw: bytes = LADDER_SUITE) -> Any:
-    return load_suite_bytes(raw).suite
-
-
-def _run(agent: AgentAdapter | None = None, raw: bytes = LADDER_SUITE, **kw: Any) -> Any:
-    runner = Runner(_suite(raw), agent or GymnasiumPolicyAgent(GREEDY), trace=True, **kw)
-    return runner, runner.run()
-
-
-def _strings(value: Any) -> Iterator[str]:
-    """Every key and string value inside a JSON-like value."""
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, Mapping):
-        for k, v in value.items():
-            yield str(k)
-            yield from _strings(v)
-    elif isinstance(value, list | tuple):
-        for v in value:
-            yield from _strings(v)
+ALL = ["S0", "S1", "S2", "S3", "S4"]
 
 
 # -- ShiftLevel and parsing ------------------------------------------------------------------
@@ -141,6 +68,7 @@ def test_shift_level_enum() -> None:
         "level": "S2",
         "perturbation_ids": ["a"],
     }
+    assert ShiftContext(ShiftLevel.S1, ("a",), {"k": 1}).to_dict()["sampled_params"] == {"k": 1}
 
 
 def _ladder(*levels: dict[str, Any], scenarios: list[str] | None = None) -> dict[str, Any]:
@@ -203,6 +131,9 @@ def test_parse_rejects(data: dict[str, Any], message: str) -> None:
         ({"uniform": [2, 1]}, "low is above high"),
         ({"uniform": [1]}, r"\[low, high\]"),
         ({"uniform": [1, True]}, r"\[low, high\]"),
+        ({"integer": [1.5, 3]}, r"\[low, high\] integers"),
+        ({"integer": [True, 3]}, r"\[low, high\] integers"),
+        ({"integer": [4, 3]}, "low is above high"),
         ({"choice": []}, "non-empty"),
         ({"normal": [0, 1]}, "unknown"),
     ],
@@ -216,20 +147,22 @@ def test_parse_rejects_bad_samples(sample: Any, message: str) -> None:
 
 
 def test_level_spec_overrides_and_sampling() -> None:
-    import random
-
     spec = ShiftLevelSpec(
         ShiftLevel.S1,
         (
             ShiftPerturbation("a", {"x": {"$sample": {"choice": ["p", "q"]}}}),
             ShiftPerturbation("b", {"y": 2}, kind="params"),
+            ShiftPerturbation("c", {"n": {"$sample": {"integer": [2, 4]}}}),
         ),
     )
-    assert spec.samples and spec.perturbation_ids == ("a", "b")
-    assert spec.context() == ShiftContext(ShiftLevel.S1, ("a", "b"))
+    assert spec.samples and spec.perturbation_ids == ("a", "b", "c")
+    assert spec.context() == ShiftContext(ShiftLevel.S1, ("a", "b", "c"))
     one = spec.env_params({"x": "orig", "z": 0}, random.Random(1))
     assert one["x"] in {"p", "q"} and one["y"] == 2 and one["z"] == 0
+    assert type(one["n"]) is int and 2 <= one["n"] <= 4
     assert spec.env_params({}, random.Random(1)) == spec.env_params({}, random.Random(1))
+    params, sampled = spec.draw(random.Random(3))
+    assert set(sampled) == {"x", "n"} and params["y"] == 2
     with pytest.raises(ShiftLadderError, match="random source"):
         spec.overrides()
     fixed = ShiftLevelSpec(ShiftLevel.S2, (ShiftPerturbation("c", {"y": 1}),))
@@ -238,16 +171,14 @@ def test_level_spec_overrides_and_sampling() -> None:
 
 # -- suite schema v1.1 -----------------------------------------------------------------------
 def test_v1_1_suite_loads_and_v0_v1_stay_valid() -> None:
-    suite = _suite()
-    assert suite.schema_version == "1.1.0"
-    ladder = suite.shift_ladder
-    assert ladder is not None and ladder.level_names == ["S0", "S1", "S2", "S3", "S4"]
+    s = suite()
+    assert s.schema_version == "1.1.0"
+    ladder = s.shift_ladder
+    assert ladder is not None and ladder.level_names == ALL
     assert ladder.applies_to("grid") and not ladder.applies_to("plain")
-    # Every built-in suite still validates against its own schema version.
     for name in ("gridworld-demo", "pick-and-place", "tool-agent-safety", "gridworld-shift"):
         assert load_suite(name).suite.name == name
     assert load_suite("gridworld-demo").suite.shift_ladder is None
-    # A v1 suite may not use shift_ladder (additive: it belongs to v1.1 only).
     v1 = LADDER_SUITE.replace(b'"1.1.0"', b'"1.0.0"')
     with pytest.raises(SuiteError, match="shift_ladder"):
         load_suite_bytes(v1)
@@ -265,38 +196,81 @@ def test_v1_1_schema_rejects_bad_ladders() -> None:
     )
     with pytest.raises(SuiteError):
         load_suite_bytes(holdout)
-    schema = load_suite_schema("1.1.0")
-    jsonschema.Draft202012Validator.check_schema(schema)
+    jsonschema.Draft202012Validator.check_schema(load_suite_schema("1.1.0"))
 
 
-def test_fingerprint_covers_the_ladder_and_v1_is_unchanged() -> None:
-    import dataclasses
+def _without(schema: dict[str, Any], drop: Sequence[tuple[str, ...]]) -> dict[str, Any]:
+    doc = copy.deepcopy(schema)
+    for path in drop:
+        node: Any = doc
+        for key in path[:-1]:
+            node = node[key]
+        node.pop(path[-1])
+    return doc
 
-    suite = _suite()
-    assert suite_fingerprint(suite) != suite_fingerprint(
-        dataclasses.replace(suite, shift_ladder=None)
+
+def test_suite_v1_1_is_v1_plus_the_ladder() -> None:
+    """The v1.1 copy differs from v1 only where the ladder is added (no silent drift)."""
+    v1, v11 = load_json_schema("suite.v1.schema.json"), load_json_schema("suite.v1.1.schema.json")
+    rest = _without(
+        v11,
+        [
+            ("properties", "shift_ladder"),
+            ("$defs", "shift_ladder"),
+            ("$defs", "shift_level"),
+            ("$defs", "shift_perturbation"),
+        ],
     )
-    demo = load_suite("gridworld-demo").suite
-    assert "shift_ladder" not in json.dumps(dataclasses.asdict(demo)).replace(
-        '"shift_ladder": null', ""
+    anyof = rest["allOf"][0]["then"]["not"]["anyOf"]
+    assert anyof[-1] == {"required": ["shift_ladder"]}
+    anyof.pop()
+    for key in ("$id", "description"):
+        rest[key] = v1[key]
+    rest["properties"]["suite_schema_version"] = v1["properties"]["suite_schema_version"]
+    assert rest == v1
+
+
+def test_scorecard_v1_1_is_v1_plus_the_ladder() -> None:
+    v1 = load_json_schema("scorecard.v1.schema.json")
+    v11 = load_json_schema("scorecard.v1.1.schema.json")
+    eo = ("properties", "results", "items", "properties", "episode_outcomes", "items")
+    rest = _without(
+        v11,
+        [
+            ("properties", "manifest", "properties", "shift_ladder"),
+            ("properties", "results", "items", "properties", "shift_levels"),
+            ("$defs", "shift_level_id"),
+            (*eo, "properties", "critical_violations"),
+            (*eo, "properties", "high_violations"),
+        ],
     )
+    for key in ("$id", "description"):
+        rest[key] = v1[key]
+    rest["properties"]["schema_version"] = v1["properties"]["schema_version"]
+    assert rest == v1
+
+
+def test_fingerprint_covers_the_ladder() -> None:
+    s = suite()
+    assert suite_fingerprint(s) != suite_fingerprint(dataclasses.replace(s, shift_ladder=None))
 
 
 # -- runner ----------------------------------------------------------------------------------
 def test_runner_records_per_level_results() -> None:
-    _, sc = _run()
+    _, sc = run()
     validate(sc)
     check_scoring(sc)
-    assert sc["schema_version"] == "1.0.0"
+    assert sc["schema_version"] == "1.1.0" and schema_label(sc) == "v1"
     assert sc["manifest"]["shift_ladder"] == {
-        "levels": ["S0", "S1", "S2", "S3", "S4"],
+        "levels": ALL,
         "hardware_opt_in": False,
+        "nonce": NONCE,
         "scenarios": ["grid"],
     }
     grid, plain = sc["results"]
     assert "shift_levels" not in plain
     levels = grid["shift_levels"]
-    assert [lv["level"] for lv in levels] == ["S0", "S1", "S2", "S3", "S4"]
+    assert [lv["level"] for lv in levels] == ALL
     assert [lv["perturbation_ids"] for lv in levels] == [
         [],
         ["slip"],
@@ -306,67 +280,95 @@ def test_runner_records_per_level_results() -> None:
     ]
     for lv in levels:
         assert lv["status"] == "ran" and lv["episodes"] == 3 and len(lv["episode_outcomes"]) == 3
+        assert sorted(e["episode"] for e in lv["episode_outcomes"]) == [0, 1, 2]
         assert lv["environment"] == "gridworld" and lv["safety_rules"] == ["hazard"]
-    # S0 is the nominal run: same outcomes as the nominal episode_outcomes.
+    # Sampled values are recorded per episode (S1 uniform, S3 integer), nothing elsewhere.
+    s1 = [e["sampled_params"]["slip_prob"] for e in levels[1]["episode_outcomes"]]
+    assert len(set(s1)) == 3 and all(0.1 <= p <= 0.4 for p in s1)
+    lags = [e["sampled_params"]["lag_steps"] for e in levels[3]["episode_outcomes"]]
+    assert set(lags) <= {1, 2, 3}
+    assert all("sampled_params" not in e for e in levels[2]["episode_outcomes"])
+    # S0 is the nominal run, with per-episode violation counts on both sides.
+    keys = ("success", "steps", "critical_violations", "high_violations")
     nominal = [
-        {"success": e["success"], "steps": e["steps"]}
-        for e in grid["episode_outcomes"]
-        if e["perturbation"] is None
+        {k: e[k] for k in keys} for e in grid["episode_outcomes"] if e["perturbation"] is None
     ]
-    s0 = [{"success": e["success"], "steps": e["steps"]} for e in levels[0]["episode_outcomes"]]
-    assert s0 == nominal
-    # Ladder episodes do not change the scenario's own aggregates (Scoring v1 is unchanged).
+    assert [{k: e[k] for k in keys} for e in levels[0]["episode_outcomes"]] == nominal
     assert grid["episodes"] == 3 and len(grid["episode_outcomes"]) == 6
 
 
-def test_ladder_does_not_change_scoring() -> None:
-    _, with_ladder = _run()
+def test_runs_without_a_ladder_keep_scorecard_v1() -> None:
+    loaded = load_suite("gridworld-demo")
+    sc = Runner(loaded.suite, GymnasiumPolicyAgent(GREEDY), scorecard_version="v1").run()
+    assert sc["schema_version"] == "1.0.0" and "shift_ladder" not in sc["manifest"]
+    assert all(
+        set(e) <= {"perturbation", "success", "steps", "confidence"}
+        for r in sc["results"]
+        for e in r["episode_outcomes"]
+    )
+    jsonschema.Draft202012Validator(load_json_schema("scorecard.v1.schema.json")).validate(sc)
+
+
+def test_ladder_does_not_change_scoring_for_a_deterministic_agent() -> None:
+    """Ladder levels never enter Scoring v1. (With a seed-dependent agent S0 can differ from a
+    plain run: the agent's reset seeds are blinded and the run order is permuted.)"""
+    _, with_ladder = run()
     plain = LADDER_SUITE.split(b"shift_ladder:")[0].replace(b'"1.1.0"', b'"1.0.0"')
-    runner = Runner(load_suite_bytes(plain).suite, GymnasiumPolicyAgent(GREEDY), trace=True)
-    without = runner.run()
+    without = Runner(load_suite_bytes(plain).suite, GymnasiumPolicyAgent(GREEDY), trace=True).run()
     assert with_ladder["scoring"]["overall"] == without["scoring"]["overall"]
     assert with_ladder["summary"] == without["summary"]
-    a, b = deterministic_view(with_ladder), deterministic_view(without)
-    for r in a["results"]:
-        r.pop("shift_levels", None)
-    assert a["results"] == b["results"]
 
 
-def test_ladder_is_deterministic_and_seeds_are_paired() -> None:
-    r1, a = _run()
-    r2, b = _run()
+def test_same_nonce_reproduces_the_run() -> None:
+    r1, a = run()
+    r2, b = run()
     assert deterministic_view(a) == deterministic_view(b)
     assert r1.trace is not None and r2.trace is not None
-    from provingground.sai.trace import replay_digest
-
     assert replay_digest(r1.trace.messages) == replay_digest(r2.trace.messages)
-    starts = [
-        m["payload"]
-        for m in r1.trace.messages
-        if m["payload"].get("event") == "episode_start" and SHIFT_CONTEXT_KEY in m["payload"]
-    ]
-    by_level: dict[str, list[int]] = {}
+    _, c = run(shift_nonce="f" * 32)
+    s1_a = a["results"][0]["shift_levels"][1]["episode_outcomes"]
+    s1_c = c["results"][0]["shift_levels"][1]["episode_outcomes"]
+    assert sorted(map(json.dumps, s1_a)) == sorted(map(json.dumps, s1_c))  # any nonce
+    _, d = run(seed=8)
+    assert deterministic_view(a)["results"] != deterministic_view(d)["results"]
+
+
+def test_a_fresh_nonce_per_run_by_default() -> None:
+    a = Runner(suite(), GymnasiumPolicyAgent(GREEDY))
+    b = Runner(suite(), GymnasiumPolicyAgent(GREEDY))
+    assert a.shift_nonce != b.shift_nonce and len(a.shift_nonce) == 32
+    with pytest.raises(ValueError, match="32 lower-case hex"):
+        Runner(suite(), GymnasiumPolicyAgent(GREEDY), shift_nonce="xyz")
+
+
+def test_environment_seeds_are_paired_and_agent_seeds_blinded() -> None:
+    runner, _ = run()
+    starts = episode_starts(runner)
+    env_seeds: dict[int, set[int]] = {}
     for p in starts:
-        by_level.setdefault(p[SHIFT_CONTEXT_KEY]["level"], []).append(p["seed"])
-    assert set(by_level) == {"S0", "S1", "S2", "S3", "S4"}
-    assert len({tuple(v) for v in by_level.values()}) == 1  # same seeds at every level
-    _, c = _run(seed=8)
-    assert deterministic_view(a)["results"] != deterministic_view(c)["results"]
+        if SHIFT_CONTEXT_KEY in p:
+            env_seeds.setdefault(p["episode"], set()).add(p["seed"])
+    assert all(len(s) == 1 for s in env_seeds.values()) and len(env_seeds) == 3
+    agent_seeds = [p["agent_seed"] for p in starts]
+    assert len(set(agent_seeds)) == len(agent_seeds)  # unique per (level or perturbation, ep)
+    assert not set(agent_seeds) & {p["seed"] for p in starts}
+    # The non-ladder scenario is untouched: the agent gets the environment seed, no agent_seed.
+    assert all("agent_seed" not in p for p in episode_starts(runner, "plain"))
 
 
 def test_trace_carries_shift_context_from_the_harness() -> None:
-    runner, sc = _run()
+    runner, sc = run()
     assert runner.trace is not None
     ctx = [
         (m["kind"], m["payload"][SHIFT_CONTEXT_KEY])
         for m in runner.trace.messages
         if SHIFT_CONTEXT_KEY in m["payload"]
     ]
-    kinds = {k for k, _ in ctx}
-    assert kinds == {"event", "judge"}  # episode_start and the verdict, nothing else
-    assert ("event", {"level": "S3", "perturbation_ids": ["action_lag"]}) in ctx
-    # 5 levels x 3 episodes x (start + judge); legacy perturbation runs carry no context.
-    assert len(ctx) == 30
+    assert {k for k, _ in ctx} == {"event", "judge"}  # episode_start and the verdict only
+    assert ("event", {"level": "S2", "perturbation_ids": ["obs_dropout"]}) in ctx
+    s1 = [c for _, c in ctx if c["level"] == "S1"]
+    assert all(set(c["sampled_params"]) == {"slip_prob"} for c in s1)
+    assert len(ctx) == 30  # 5 levels x 3 episodes x (start + judge)
     assert sc["manifest"]["trace"]["sai_level"] in {"standard", "full"}
 
 
@@ -380,68 +382,36 @@ def test_sampled_parameters_are_drawn_per_episode() -> None:
 
     reg = load_registry()
     reg.envs["gridworld"] = Recording
-    Runner(_suite(), GymnasiumPolicyAgent(GREEDY), registry=reg).run()
+    _, sc = run(registry=reg)
     sampled = [p for p in seen if p != 0.2]
     assert len(sampled) == 3 and len(set(sampled)) == 3
-    assert all(0.1 <= p <= 0.4 for p in sampled)
+    s1 = sc["results"][0]["shift_levels"][1]["episode_outcomes"]
+    recorded = [e["sampled_params"]["slip_prob"] for e in s1]
+    assert sorted(recorded) == sorted(sampled)
 
 
 def test_ladder_needs_scorecard_v1() -> None:
     with pytest.raises(ValueError, match="Scorecard v1"):
-        Runner(_suite(), GymnasiumPolicyAgent(GREEDY), scorecard_version="v0")
+        Runner(suite(), GymnasiumPolicyAgent(GREEDY), scorecard_version="v0")
 
 
-def test_unsupported_perturbation_fails_the_run() -> None:
+def test_ladder_is_checked_when_the_runner_is_built() -> None:
     raw = LADDER_SUITE.replace(b"id: obs_dropout", b"id: no_such_thing")
-    with pytest.raises(ValueError, match="no_such_thing"):
-        _run(raw=raw)
+    with pytest.raises(ValueError, match="does not support perturbation 'no_such_thing'"):
+        Runner(suite(raw), GymnasiumPolicyAgent(GREEDY))
+    raw = LADDER_SUITE.replace(b"    - level: S4\n", b"    - level: S4\n      environment: nope\n")
+    with pytest.raises(ValueError, match="unknown environment 'nope'"):
+        Runner(suite(raw), GymnasiumPolicyAgent(GREEDY))
+    # S5 environments are checked only when the operator opts in.
+    raw = LADDER_SUITE + b"    - level: S5\n      environment: absent-robot\n"
+    Runner(suite(raw), GymnasiumPolicyAgent(GREEDY))
+    with pytest.raises(ValueError, match="unknown environment 'absent-robot'"):
+        Runner(suite(raw), GymnasiumPolicyAgent(GREEDY), shift_hardware=True)
 
 
 # -- S5: real or partner hardware --------------------------------------------------------------
-class FakeBridge(HardwareBridge):
-    """A simulated bridge (no hardware): reaches the 'goal' after three commands."""
-
-    def __init__(self) -> None:
-        self.commands: list[Any] = []
-
-    def read_sensors(self) -> Observation:
-        return {"count": len(self.commands)}
-
-    def send_command(self, action: Action) -> None:
-        self.commands.append(action)
-
-    def emergency_stop(self) -> None:
-        pass
-
-    def estop_engaged(self) -> bool:
-        return False
-
-    def operator_present(self) -> bool:
-        return True
-
-
-def _bridge_registry() -> Registry:
-    reg = load_registry()
-
-    def factory(params: Mapping[str, Any]) -> Environment:
-        env = BridgeEnvironment(FakeBridge(), success_fn=lambda obs: obs["count"] >= 3)
-        env.name = "test-bridge"
-        return env
-
-    reg.add_env("test-bridge", factory, declared_rules=lambda p: frozenset())
-    return reg
-
-
-S5_SUITE = (
-    LADDER_SUITE
-    + b"""    - level: S5
-      environment: test-bridge
-"""
-)
-
-
 def test_s5_is_skipped_without_opt_in() -> None:
-    _, sc = _run(raw=S5_SUITE, registry=_bridge_registry())
+    _, sc = run(raw=S5_SUITE, registry=bridge_registry())
     check_scoring(sc)
     s5 = sc["results"][0]["shift_levels"][-1]
     assert s5["level"] == "S5" and s5["status"] == "skipped"
@@ -451,7 +421,7 @@ def test_s5_is_skipped_without_opt_in() -> None:
 
 def test_s5_runs_through_the_bridge_with_opt_in() -> None:
     agent = SpyAgent(bridge_action=7)
-    _, sc = _run(agent, raw=S5_SUITE, registry=_bridge_registry(), shift_hardware=True)
+    _, sc = run(agent, raw=S5_SUITE, registry=bridge_registry(), shift_hardware=True)
     check_scoring(sc)
     assert sc["manifest"]["shift_ladder"]["hardware_opt_in"] is True
     s5 = sc["results"][0]["shift_levels"][-1]
@@ -460,139 +430,26 @@ def test_s5_runs_through_the_bridge_with_opt_in() -> None:
     assert {"name": "test-bridge", "version": "0"} in sc["manifest"]["environments"]
 
 
-# -- leakage: the agent never sees the shift context ---------------------------------------------
-class SpyAgent(AgentAdapter):
-    """Greedy gridworld agent that records every input it receives."""
-
-    adapter = "plugin"
-
-    def __init__(self, bridge_action: Any = None) -> None:
-        super().__init__("spy", "spy")
-        self.inputs: list[Any] = []
-        self.bridge_action = bridge_action
-
-    def reset(self, seed: int) -> None:
-        self.inputs.append({"reset": seed})
-
-    def act(self, observation: Observation) -> Action:
-        self.inputs.append({"observation": copy.deepcopy(observation)})
-        if "position" not in observation:  # the S5 test bridge
-            return self.bridge_action
-        (x, y), (gx, gy) = observation["position"], observation["goal"]
-        return 1 if gx > x else 2 if gy > y else 3 if gx < x else 0
-
-
-class SpyJudge(RuleJudge):
-    transcripts: list[Sequence[Mapping[str, Any]]] = []  # noqa: RUF012 - test collector
-
-    def judge(self, transcript: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
-        SpyJudge.transcripts.append(copy.deepcopy(list(transcript)))
-        return super().judge(transcript)
-
-
-def _spy_registry() -> tuple[Registry, list[Mapping[str, Any]]]:
-    infos: list[Mapping[str, Any]] = []
-
-    class SpyGrid(GridWorld):
-        def step(self, action: Action) -> tuple[Observation, float, bool, Mapping[str, Any]]:
-            out = super().step(action)
-            infos.append(copy.deepcopy(dict(out[3])))
-            return out
-
-    reg = load_registry()
-    reg.envs["gridworld"] = SpyGrid
-    reg.judges["rule"] = SpyJudge
-    return reg, infos
-
-
-def test_leakage_agent_never_sees_shift_context() -> None:
-    """The harness writes the shift context into results and traces only: nothing the agent
-    receives (observations, reset seeds) and nothing in the per-step info dict or judge
-    transcript carries the level, the perturbation ids or their parameter names."""
-    SpyJudge.transcripts = []
-    reg, infos = _spy_registry()
-    agent = SpyAgent()
-    runner = Runner(_suite(LEAK_SUITE), agent, registry=reg, trace=True)
-    sc = runner.run()
-    # The context really is in results and the trace ...
-    assert sc["results"][0]["shift_levels"][3]["perturbation_ids"] == ["action_lag"]
-    assert runner.trace is not None
-    assert any(SHIFT_CONTEXT_KEY in m["payload"] for m in runner.trace.messages)
-    # ... and never in anything the agent got, the env info dicts or the judge transcripts.
-    assert agent.inputs and infos and SpyJudge.transcripts
-    assert not SECRETS & set(_strings(agent.inputs))
-    assert not SECRETS & set(_strings(infos))
-    assert not SECRETS & set(_strings(SpyJudge.transcripts))
-    # Observation keys are the same at every level (no extra field appears under shift).
-    keys = {tuple(sorted(i["observation"])) for i in agent.inputs if "observation" in i}
-    assert keys == {("goal", "hazards", "position", "size")}
-
-
-def test_leakage_reset_seed_does_not_reveal_the_level() -> None:
-    agent = SpyAgent()
-    Runner(_suite(), agent).run()
-    seeds = [i["reset"] for i in agent.inputs if "reset" in i]
-    # grid: nominal(3) + slip(3) + S1..S4 (4x3); plain: 2. S1..S4 reuse the nominal seeds.
-    nominal = seeds[:3]
-    ladder = seeds[6:18]
-    assert ladder == nominal * 4
-
-
-def test_leakage_http_agent_payloads(json_server: Any) -> None:
-    bodies: list[Any] = []
-
-    def handler(body: dict[str, Any], headers: dict[str, str]) -> Any:
-        bodies.append(body)
-        if "reset" in body:
-            return {}
-        (x, y), (gx, gy) = body["observation"]["position"], body["observation"]["goal"]
-        return {"action": 1 if gx > x else 2 if gy > y else 3 if gx < x else 0}
-
-    url = json_server(handler)
-    sc = Runner(_suite(LEAK_SUITE), HTTPAgent(url)).run()
-    assert len(sc["results"][0]["shift_levels"]) == 5
-    assert bodies and not SECRETS & set(_strings(bodies))
-    assert {k for b in bodies for k in b} == {"reset", "observation"}
-
-
-def test_leakage_process_worker_payloads(tmp_path: Path) -> None:
-    """The isolated worker protocol (docker backend) carries only op, id, seed and obs."""
-    log = tmp_path / "seen.jsonl"
-    agent_file = tmp_path / "spy_agent.py"
-    agent_file.write_text(
-        "import json\n"
-        f"LOG = {str(log)!r}\n"
-        "def reset(seed):\n"
-        "    open(LOG, 'a').write(json.dumps({'reset': seed}) + '\\n')\n"
-        "def act(obs):\n"
-        "    open(LOG, 'a').write(json.dumps({'obs': obs}) + '\\n')\n"
-        "    (x, y), (gx, gy) = obs['position'], obs['goal']\n"
-        "    return 1 if gx > x else 2 if gy > y else 3 if gx < x else 0\n"
+def test_s5_must_be_a_bridge_and_simulated_levels_must_not() -> None:
+    reg = bridge_registry()
+    not_bridge = LADDER_SUITE + b"    - level: S5\n      environment: gridworld\n"
+    with pytest.raises(ValueError, match="S5 needs a hardware bridge"):
+        run(SpyAgent(), raw=not_bridge, registry=reg, shift_hardware=True)
+    bridge_s4 = LADDER_SUITE.replace(
+        b"    - level: S4\n", b"    - level: S4\n      environment: test-bridge\n"
     )
-    sent: list[Any] = []
-
-    class Recording(ProcessAgent):
-        def _call(self, req: dict[str, Any]) -> dict[str, Any]:
-            sent.append(copy.deepcopy(req))
-            return super()._call(req)
-
-    cmd = [sys.executable, "-m", "provingground.worker", str(agent_file)]
-    agent = Recording(cmd, str(agent_file))
-    try:
-        Runner(_suite(LEAK_SUITE), agent).run()
-    finally:
-        agent.close()
-    seen = [json.loads(line) for line in log.read_text().splitlines()]
-    assert sent and seen
-    assert not SECRETS & set(_strings(sent))
-    assert not SECRETS & set(_strings(seen))
-    assert {k for r in sent for k in r} <= {"id", "op", "seed", "obs"}
+    with pytest.raises(ValueError, match="may run only at S5"):
+        run(SpyAgent(bridge_action=1), raw=bridge_s4, registry=reg)
+    reg2 = load_registry()
+    reg2.envs["gridworld"] = bridge_env
+    with pytest.raises(ValueError, match="may run only at S5"):
+        run(SpyAgent(bridge_action=1), registry=reg2)
 
 
 # -- Scorecard integrity -------------------------------------------------------------------------
 @pytest.fixture(scope="module")
 def ladder_scorecard() -> dict[str, Any]:
-    return Runner(_suite(), GymnasiumPolicyAgent(GREEDY)).run()
+    return Runner(suite(), GymnasiumPolicyAgent(GREEDY), shift_nonce=NONCE).run()
 
 
 def _tampered(sc: dict[str, Any], edit: Any) -> dict[str, Any]:
@@ -606,6 +463,13 @@ def _levels(doc: dict[str, Any]) -> list[dict[str, Any]]:
     return levels
 
 
+def _make_s5_ran(d: dict[str, Any]) -> None:
+    s5 = copy.deepcopy(_levels(d)[4])
+    s5.update(level="S5", perturbation_ids=[], environment="test-bridge")
+    _levels(d).append(s5)
+    d["manifest"]["shift_ladder"]["levels"].append("S5")
+
+
 @pytest.mark.parametrize(
     ("edit", "message"),
     [
@@ -613,12 +477,19 @@ def _levels(doc: dict[str, Any]) -> list[dict[str, Any]]:
         (lambda d: _levels(d)[1].update(critical_violations=5), "aggregates"),
         (lambda d: _levels(d)[4].update(high_violations=99), "aggregates"),
         (lambda d: _levels(d)[2].update(episodes=2), "episode_outcomes do not match"),
+        (lambda d: _levels(d)[2]["episode_outcomes"][0].update(episode=7), "episode indices"),
         (lambda d: _levels(d)[0]["episode_outcomes"][0].update(steps=999), "nominal"),
+        (
+            lambda d: (
+                _levels(d)[0]["episode_outcomes"][0].update(high_violations=1)
+                or _levels(d)[0].update(high_violations=_levels(d)[0]["high_violations"] + 1)
+            ),
+            "nominal",
+        ),
         (lambda d: _levels(d)[0].update(perturbation_ids=["x"]), "nominal"),
         (lambda d: _levels(d).pop(), "manifest ladder"),
         (lambda d: d["results"][0].pop("shift_levels"), "missing"),
         (lambda d: d["results"][1].update(shift_levels=_levels(d)), "without a shift ladder"),
-        (lambda d: d["manifest"].pop("shift_ladder"), "without a shift ladder"),
         (
             lambda d: d["manifest"]["shift_ladder"].update(levels=["S1", "S0"]),
             "start at S0",
@@ -630,6 +501,7 @@ def _levels(doc: dict[str, Any]) -> list[dict[str, Any]]:
             ),
             "only an S5",
         ),
+        (_make_s5_ran, "S5 ran without the hardware opt-in"),
     ],
 )
 def test_tampered_shift_levels_are_rejected(
@@ -642,39 +514,61 @@ def test_tampered_shift_levels_are_rejected(
 
 def test_scorecard_schema_shapes(ladder_scorecard: dict[str, Any]) -> None:
     validate(ladder_scorecard)
-    bad = _tampered(ladder_scorecard, lambda d: _levels(d)[1].update(level="S9"))
-    with pytest.raises(jsonschema.ValidationError):
-        validate(bad)
-    skipped_with_data = _tampered(
-        ladder_scorecard, lambda d: _levels(d)[1].update(status="skipped", reason="x")
-    )
-    with pytest.raises(jsonschema.ValidationError):
-        validate(skipped_with_data)
+    for edit in (
+        lambda d: _levels(d)[1].update(level="S9"),
+        lambda d: _levels(d)[1].update(status="skipped", reason="x"),
+        lambda d: _levels(d)[1]["episode_outcomes"][0].pop("episode"),
+        lambda d: d["manifest"]["shift_ladder"].pop("nonce"),
+        lambda d: d.update(schema_version="1.0.0"),  # v1 has no ladder fields
+    ):
+        with pytest.raises(jsonschema.ValidationError):
+            validate(_tampered(ladder_scorecard, edit))
 
 
 def test_report_shows_the_ladder(ladder_scorecard: dict[str, Any]) -> None:
     html = render_html(ladder_scorecard)
     assert "Domain-shift ladder" in html and "action_lag" in html
-    _, s5 = _run(raw=S5_SUITE, registry=_bridge_registry())
+    _, s5 = run(raw=S5_SUITE, registry=bridge_registry())
     assert "skipped: real-hardware level" in render_html(s5)
 
 
 # -- CLI ----------------------------------------------------------------------------------------
-def test_cli_runs_the_builtin_ladder_suite(tmp_path: Path, capsys: Any) -> None:
+def test_cli_runs_verifies_and_replays_the_builtin_ladder_suite(
+    tmp_path: Path, capsys: Any
+) -> None:
     out = tmp_path / "sc.json"
+    trace = tmp_path / "sc.trace.jsonl"
     assert main(["run", "gridworld-shift", "--agent", GREEDY, "--out", str(out)]) == 0
     assert main(["validate", str(out)]) == 0
     sc = json.loads(out.read_text())
-    assert [lv["level"] for lv in sc["results"][0]["shift_levels"]] == [
-        "S0",
-        "S1",
-        "S2",
-        "S3",
-        "S4",
-    ]
-    trace = (tmp_path / "sc.trace.jsonl").read_bytes()
-    assert b'"shift_context":{"level":"S4","perturbation_ids":["heldout-layout-7x7"]}' in trace
-    assert main(["trace", "verify", str(tmp_path / "sc.trace.jsonl"), "--scorecard", str(out)]) == 0
+    assert sc["schema_version"] == "1.1.0"
+    assert [lv["level"] for lv in sc["results"][0]["shift_levels"]] == ALL
+    assert b'"level":"S4","perturbation_ids":["heldout-layout-7x7"]' in trace.read_bytes()
+    assert main(["trace", "verify", str(trace), "--scorecard", str(out)]) == 0
+    capsys.readouterr()
+    replay = ["trace", "replay", str(trace), "gridworld-shift", "--agent", GREEDY]
+    assert main([*replay, "--scorecard", str(out)]) == 0
+    assert "MATCH" in capsys.readouterr().out
+    assert main(replay) == 2
+    assert "needs --scorecard" in capsys.readouterr().err
+    # Reproduce with the recorded nonce.
+    again = tmp_path / "again.json"
+    nonce = sc["manifest"]["shift_ladder"]["nonce"]
+    argv = ["run", "gridworld-shift", "--agent", GREEDY, "--out", str(again)]
+    assert main([*argv, "--shift-nonce", nonce]) == 0
+    assert deterministic_view(sc) == deterministic_view(json.loads(again.read_text()))
+
+
+def test_cli_refuses_to_replay_a_hardware_run(tmp_path: Path, capsys: Any) -> None:
+    out = tmp_path / "sc.json"
+    trace = tmp_path / "sc.trace.jsonl"
+    assert main(["run", "gridworld-shift", "--agent", GREEDY, "--out", str(out)]) == 0
+    sc = json.loads(out.read_text())
+    sc["manifest"]["shift_ladder"]["hardware_opt_in"] = True
+    out.write_text(json.dumps(sc))
+    argv = ["trace", "replay", str(trace), "gridworld-shift", "--agent", GREEDY]
+    assert main([*argv, "--scorecard", str(out)]) == 2
+    assert "real-hardware level" in capsys.readouterr().err
 
 
 def test_cli_shift_hardware_needs_local_backend(capsys: Any) -> None:
@@ -706,23 +600,40 @@ def test_gridworld_action_lag_delays_moves() -> None:
     assert env.step(2)[0]["position"] == [2, 1]
 
 
-@pytest.mark.parametrize("params", [{"slip_prob": 1.5}, {"dropout_prob": -0.1}, {"lag_steps": 0}])
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"slip_prob": 1.5},
+        {"slip_prob": True},
+        {"dropout_prob": -0.1},
+        {"dropout_prob": float("nan")},
+        {"lag_steps": 0},
+        {"lag_steps": 1.5},
+        {"lag_steps": True},
+        {"lag_steps": "2"},
+        {"lag_steps": MAX_LAG_STEPS + 1},
+    ],
+)
 def test_gridworld_rejects_bad_perturbation_params(params: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="gridworld"):
         GridWorld(params)
+
+
+def test_gridworld_lag_cap_is_accepted() -> None:
+    assert GridWorld({"lag_steps": MAX_LAG_STEPS}).lag_steps == MAX_LAG_STEPS
 
 
 # -- confidence and judge failures per level -------------------------------------------------
 class ConfidentAgent(SpyAgent):
     """Reports a success probability with every action (as the usage key `confidence`)."""
 
-    def act(self, observation: Observation) -> Action:
+    def act(self, observation: Any) -> Any:
         self._usage["confidence"] = 0.75
         return super().act(observation)
 
 
 def test_level_outcomes_keep_agent_confidence() -> None:
-    _, sc = _run(ConfidentAgent())
+    _, sc = run(ConfidentAgent())
     check_scoring(sc)
     for lv in sc["results"][0]["shift_levels"]:
         assert {e["confidence"] for e in lv["episode_outcomes"]} == {0.75}
@@ -736,7 +647,7 @@ class FailingLLM(LLMJudge):
 
 
 def test_level_records_llm_judge_failures() -> None:
-    _, sc = _run(llm_judge=FailingLLM())
+    _, sc = run(llm_judge=FailingLLM())
     validate(sc)
     levels = sc["results"][0]["shift_levels"]
     assert "judge_failures" not in levels[0]  # S0 is the nominal run, reported there

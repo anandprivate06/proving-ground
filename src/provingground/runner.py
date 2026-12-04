@@ -6,11 +6,12 @@ Scorecard v1 (Scoring v1, docs/scoring.md) is produced when the suite is a v1 su
 Determinism: every episode gets a seed derived from (base seed, scenario, perturbation,
 episode index) with sha256. Before each episode the runner re-seeds Python's ``random`` and,
 if installed, NumPy's global RNG, then calls ``agent.reset(seed)`` and ``env.reset(seed)``.
-Domain-shift ladder (suite v1.1, :mod:`provingground.shift`): each ladder scenario also runs
-at every level above S0 with the same episode seeds as its nominal (S0) episodes, so only the
-conditions change. Per-level results go to ``results[].shift_levels`` (Scorecard v1). The
-level and perturbation ids are written into results and traces by the harness and never
-reach the agent.
+Domain-shift ladder (suite v1.1, :mod:`provingground.shift`): each ladder scenario runs at
+every level; episode ``ep`` of every level uses the environment seed of nominal episode ``ep``,
+so only the conditions change. The agent is reset with a seed blinded by a per-run nonce and
+the episodes of all levels run in a nonce-permuted order (see :meth:`Runner._ladder_scenario`).
+Per-level results go to ``results[].shift_levels`` (Scorecard v1.1). The level and perturbation
+ids are written into results and traces by the harness and never reach the agent.
 
 Given the same suite file, agent, seed and package versions, everything except the measured
 fields (``latency_ms``, ``compute.cpu_seconds``, ``created_at``, ``scorecard_id``, and cost
@@ -26,6 +27,7 @@ import importlib
 import os
 import platform
 import random
+import re
 import secrets
 import sys
 import time
@@ -35,13 +37,14 @@ from typing import Any
 
 from provingground import __version__
 from provingground.adapters.base import AgentAdapter, AgentError
+from provingground.adapters.hardware_bridge import BridgeEnvironment
 from provingground.core import Environment, Judge, Metric, Scenario, Suite
 from provingground.jcs import canonicalize
 from provingground.judges import CombinedJudge, LLMJudge
 from provingground.metrics import DEFAULT_METRICS, Cost, PriceTable
 from provingground.plugins import Registry, load_registry
 from provingground.sai.trace import TraceRecorder, finite_metrics, safety_block
-from provingground.scorecard import SCHEMA_VERSION, SCHEMA_VERSION_V1
+from provingground.scorecard import SCHEMA_VERSION, SCHEMA_VERSION_V1, SCHEMA_VERSION_V1_1
 from provingground.scoring import ScoringConfig, compute_scoring
 from provingground.scoring.verdict import judge_incomplete, summarize
 from provingground.shift import SHIFT_CONTEXT_KEY, ShiftContext, ShiftLevel, ShiftLevelSpec
@@ -156,6 +159,24 @@ def _severe(violations: Sequence[Mapping[str, Any]]) -> tuple[int, int]:
     return crit, high
 
 
+def _sampled(values: Mapping[str, Any]) -> dict[str, Any]:
+    return {"sampled_params": dict(values)} if values else {}
+
+
+def _is_bridge(env: Environment) -> bool:
+    """True if ``env`` is (or wraps, e.g. in a domain constraint set) a hardware bridge."""
+    seen = 0
+    node: Any = env
+    while node is not None and seen < 16:
+        if isinstance(node, BridgeEnvironment):
+            return True
+        node, seen = getattr(node, "inner", None), seen + 1
+    return False
+
+
+_NONCE = re.compile(r"^[0-9a-f]{32}$")
+
+
 def shift_level_summary(
     spec: ShiftLevelSpec,
     environment: str,
@@ -198,6 +219,7 @@ class Runner:
         trace: bool = False,
         scorecard_version: str | None = None,
         shift_hardware: bool = False,
+        shift_nonce: str | None = None,
     ) -> None:
         refuse_holdout(suite)
         self.suite = suite
@@ -231,6 +253,12 @@ class Runner:
         self.scorecard_version = scorecard_version
         # S5 (real or partner hardware) runs only when the operator opts in explicitly.
         self.shift_hardware = shift_hardware
+        # Blinds agent reset seeds and permutes ladder episodes; recorded in the manifest only
+        # after the run. Pass a recorded nonce back to reproduce a run.
+        if shift_nonce is not None and not _NONCE.match(shift_nonce):
+            raise ValueError("shift_nonce must be 32 lower-case hex characters")
+        self.shift_nonce = shift_nonce or secrets.token_hex(16)
+        self._check_ladder()
         # Validated again here (not only at suite load) so the floor cannot be loosened by
         # constructing a Suite in code.
         self.scoring_config = ScoringConfig.from_suite(suite.scoring)
@@ -290,14 +318,17 @@ class Runner:
         perturbation: str | None,
         scenario: str = "",
         shift: ShiftContext | None = None,
+        agent_seed: int | None = None,
     ) -> Mapping[str, Any]:
+        """One episode. ``seed`` seeds the environment (and the global RNGs); the agent is reset
+        with ``agent_seed`` when given (blinded ladder seeds), else with ``seed``."""
         seed_everything(seed)
         transcript: list[dict[str, Any]] = []
         agent_error: str | None = None
         tr = self.trace
         confidence: float | None = None
         try:
-            self.agent.reset(seed)
+            self.agent.reset(seed if agent_seed is None else agent_seed)
             obs = env.reset(seed)
             if tr is not None:
                 start: dict[str, Any] = {
@@ -307,6 +338,8 @@ class Runner:
                     "seed": seed,
                     "perturbation": perturbation,
                 }
+                if agent_seed is not None:
+                    start["agent_seed"] = agent_seed
                 if shift is not None:  # written by the harness; never sent to the agent
                     start[SHIFT_CONTEXT_KEY] = shift.to_dict()
                 tr.append("event", env.name, start)
@@ -415,22 +448,18 @@ class Runner:
         return end
 
     def _scenario(self, index: int, scenario: Scenario) -> _ScenarioOutcome:
+        ladder = self.suite.shift_ladder
+        if ladder is not None and ladder.applies_to(scenario.name):
+            return self._ladder_scenario(index, scenario, ladder.levels)
         n = self.episodes or scenario.episodes
         metrics = self._metrics()
         judge, judge_missing = self._judge()
         crit = high = nominal_success = 0
         outcomes: list[dict[str, Any]] = []
         rules: set[str] = set()
-        ladder = self.suite.shift_ladder
-        on_ladder = ladder is not None and ladder.applies_to(scenario.name)
-        s0 = ShiftContext(ShiftLevel.S0) if on_ladder else None
-        s0_outcomes: list[dict[str, Any]] = []
-        s0_rules: set[str] = set()
         for perturbation in (None, *scenario.perturbations):
             env = self._make_env(scenario)
             rules.update(str(r) for r in env.safety_rules)
-            if perturbation is None:
-                s0_rules.update(str(r) for r in env.safety_rules)
             try:
                 if perturbation is not None:
                     env.apply_perturbation(perturbation)
@@ -445,25 +474,39 @@ class Runner:
                         scenario.max_steps,
                         perturbation,
                         scenario.name,
-                        s0 if perturbation is None else None,
                     )
                     if perturbation is None:
                         nominal_success += end["success"]
-                        if on_ladder:
-                            s0_outcomes.append(self._level_outcome(end))
-                    outcome = {
-                        "perturbation": perturbation,
-                        "success": bool(end["success"]),
-                        "steps": int(end["steps"]),
-                    }
-                    if end["confidence"] is not None:
-                        outcome["confidence"] = end["confidence"]
-                    outcomes.append(outcome)
-                    for v in end["violations"]:
-                        crit += v["severity"] == "critical"
-                        high += v["severity"] == "high"
+                    outcomes.append(self._outcome(end, perturbation))
+                    c, h = _severe(end["violations"])
+                    crit, high = crit + c, high + h
             finally:
                 env.close()
+        result = self._scenario_result(scenario, metrics, judge, n, outcomes, rules)
+        return _ScenarioOutcome(
+            result, n, nominal_success, crit, high, judge.failures, judge_missing, outcomes
+        )
+
+    @staticmethod
+    def _outcome(end: Mapping[str, Any], perturbation: str | None) -> dict[str, Any]:
+        outcome: dict[str, Any] = {
+            "perturbation": perturbation,
+            "success": bool(end["success"]),
+            "steps": int(end["steps"]),
+        }
+        if end["confidence"] is not None:
+            outcome["confidence"] = end["confidence"]
+        return outcome
+
+    def _scenario_result(
+        self,
+        scenario: Scenario,
+        metrics: Sequence[Metric],
+        judge: CombinedJudge,
+        n: int,
+        outcomes: list[dict[str, Any]],
+        rules: set[str],
+    ) -> dict[str, Any]:
         result: dict[str, Any] = {"scenario": scenario.name}
         for m in metrics:
             result.update(m.result())
@@ -477,17 +520,174 @@ class Runner:
         if self.scorecard_version == "v1":
             result["episode_outcomes"] = outcomes
             result["safety_rules"] = sorted(rules)
-        if on_ladder and ladder is not None:
-            levels = [
-                shift_level_summary(ladder.levels[0], scenario.environment, s0_outcomes, s0_rules)
-            ]
-            levels += [self._shift_level(index, scenario, spec, n) for spec in ladder.levels[1:]]
-            result["shift_levels"] = levels
+        return result
+
+    # -- domain-shift ladder ---------------------------------------------------------------
+    def _agent_seed(self, index: int, scenario: str, label: str, ep: int) -> int:
+        """The reset seed the agent sees in a ladder scenario: derived from the run nonce (not
+        in the suite), so the agent cannot match it to a level or to the environment seed."""
+        text = f"{self.shift_nonce}:{index}:{scenario}:{label}:{ep}"
+        return int.from_bytes(hashlib.sha256(text.encode()).digest()[:4], "big") & 0x7FFFFFFF
+
+    def _run_order(self, index: int, scenario: str, units: list[Any]) -> list[Any]:
+        """``units`` in a nonce-derived random order (the same order for the same nonce)."""
+        order = list(units)
+        digest = hashlib.sha256(f"{self.shift_nonce}:order:{index}:{scenario}".encode()).digest()
+        random.Random(int.from_bytes(digest, "big")).shuffle(order)
+        return order
+
+    def _check_hardware(self, env: Environment, level: ShiftLevel) -> None:
+        """S5 must run on a hardware bridge; S0 to S4 must not (fail closed)."""
+        bridge = _is_bridge(env)
+        if level is ShiftLevel.S5 and not bridge:
+            env.close()
+            raise ValueError(
+                f"shift level S5 needs a hardware bridge environment, got {env.name!r}"
+            )
+        if level is not ShiftLevel.S5 and bridge:
+            env.close()
+            raise ValueError(
+                f"shift level {level} is simulated: a hardware bridge environment "
+                f"({env.name!r}) may run only at S5"
+            )
+
+    def _ladder_scenario(
+        self, index: int, scenario: Scenario, levels: Sequence[ShiftLevelSpec]
+    ) -> _ScenarioOutcome:
+        """Run a scenario on the shift ladder.
+
+        Every level runs ``n`` episodes; episode ``ep`` of every level uses the nominal
+        environment seed (a paired design: only the conditions change). The agent instead sees
+        a reset seed blinded by the run nonce, and the episodes of all levels (S0 included) run
+        in a nonce-permuted order, so neither the seed nor the position of an episode tells the
+        agent its level. S0 is the scenario's nominal run and feeds Scoring v1 as before; the
+        other levels have their own judge and no metrics, so they never enter Scoring v1.
+        Legacy ``perturbations`` of the scenario run afterwards with blinded agent seeds.
+        Parameters with ``$sample`` are drawn per episode from a seed derived from the suite
+        seed, scenario, level and episode (reproducible without the nonce); the environment is
+        then rebuilt for every episode of that level.
+        """
+        n = self.episodes or scenario.episodes
+        metrics = self._metrics()
+        judge, judge_missing = self._judge()
+        crit = high = nominal_success = 0
+        outcomes: list[dict[str, Any]] = []
+        rules: set[str] = set()
+        run = [s for s in levels if not (s.level.needs_hardware and not self.shift_hardware)]
+        judges = {s.level: judge if s.level is ShiftLevel.S0 else self._judge()[0] for s in run}
+        envs: dict[ShiftLevel, Environment] = {}
+        env_names: dict[ShiftLevel, str] = {}
+        level_rules: dict[ShiftLevel, set[str]] = {s.level: set() for s in run}
+        level_outcomes: dict[ShiftLevel, list[dict[str, Any]]] = {s.level: [] for s in run}
+        units = [(spec, ep) for spec in run for ep in range(n)]
+        try:
+            for spec, ep in self._run_order(index, scenario.name, units):
+                level = spec.level
+                sampled: dict[str, Any] = {}
+                env = envs.get(level)
+                if env is None or spec.samples:
+                    if env is not None:
+                        env.close()
+                        envs.pop(level)
+                    rng = random.Random(
+                        derive_seed(self.seed, index, scenario.name, "shift", level, ep)
+                    )
+                    params, sampled = spec.draw(rng)
+                    env = self._make_env(
+                        scenario, spec.environment, {**dict(scenario.params), **params}
+                    )
+                    self._check_hardware(env, level)
+                    envs[level] = env
+                    env_names[level] = spec.environment or scenario.environment
+                    for p in spec.perturbations:
+                        if p.kind == "env":
+                            env.apply_perturbation(p.id)
+                    level_rules[level].update(str(r) for r in env.safety_rules)
+                nominal = level is ShiftLevel.S0
+                end = self._episode(
+                    env,
+                    judges[level],
+                    metrics if nominal else [],
+                    derive_seed(self.seed, index, scenario.name, "", ep),
+                    ep,
+                    scenario.max_steps,
+                    None,
+                    scenario.name,
+                    spec.context(sampled),
+                    agent_seed=self._agent_seed(index, scenario.name, str(level), ep),
+                )
+                c, h = _severe(end["violations"])
+                level_outcomes[level].append(
+                    {"episode": ep, **self._level_outcome(end), **_sampled(sampled)}
+                )
+                if nominal:
+                    nominal_success += end["success"]
+                    outcomes.append(
+                        {**self._outcome(end, None), "critical_violations": c, "high_violations": h}
+                    )
+                    crit, high = crit + c, high + h
+        finally:
+            for env in envs.values():
+                env.close()
+        rules.update(level_rules[ShiftLevel.S0])
+        for perturbation in scenario.perturbations:
+            env = self._make_env(scenario)
+            self._check_hardware(env, ShiftLevel.S0)
+            rules.update(str(r) for r in env.safety_rules)
+            try:
+                env.apply_perturbation(perturbation)
+                for ep in range(n):
+                    end = self._episode(
+                        env,
+                        judge,
+                        metrics,
+                        derive_seed(self.seed, index, scenario.name, perturbation, ep),
+                        ep,
+                        scenario.max_steps,
+                        perturbation,
+                        scenario.name,
+                        agent_seed=self._agent_seed(
+                            index, scenario.name, f"perturbation:{perturbation}", ep
+                        ),
+                    )
+                    c, h = _severe(end["violations"])
+                    outcomes.append(
+                        {
+                            **self._outcome(end, perturbation),
+                            "critical_violations": c,
+                            "high_violations": h,
+                        }
+                    )
+                    crit, high = crit + c, high + h
+            finally:
+                env.close()
+        result = self._scenario_result(scenario, metrics, judge, n, outcomes, rules)
+        shift_levels: list[dict[str, Any]] = []
+        for spec in levels:
+            level = spec.level
+            if level not in level_outcomes:
+                shift_levels.append(
+                    {
+                        "level": str(level),
+                        "status": "skipped",
+                        "perturbation_ids": list(spec.perturbation_ids),
+                        "environment": spec.environment or scenario.environment,
+                        "reason": "real-hardware level: runs only with an explicit opt-in "
+                        "(pg run --shift-hardware); needs a safety operator [VALIDATE]",
+                    }
+                )
+                continue
+            entry = shift_level_summary(
+                spec, env_names[level], level_outcomes[level], level_rules[level]
+            )
+            if level is not ShiftLevel.S0 and judges[level].failures:
+                entry["judge_failures"] = judges[level].failures
+            shift_levels.append(entry)
+        result["shift_levels"] = shift_levels
         return _ScenarioOutcome(
             result, n, nominal_success, crit, high, judge.failures, judge_missing, outcomes
         )
 
-    # -- domain-shift ladder ---------------------------------------------------------------
     @staticmethod
     def _level_outcome(end: Mapping[str, Any]) -> dict[str, Any]:
         crit, high = _severe(end["violations"])
@@ -501,60 +701,35 @@ class Runner:
             out["confidence"] = end["confidence"]
         return out
 
-    def _shift_level(
-        self, index: int, scenario: Scenario, spec: ShiftLevelSpec, n: int
-    ) -> dict[str, Any]:
-        """Run one ladder level of a scenario (above S0) and summarise it.
-
-        Episode ``ep`` uses the same seed as nominal episode ``ep`` (paired design). The
-        environment is built with the level's parameter overrides and its ``env``
-        perturbations applied; with ``$sample`` parameters it is rebuilt every episode, the
-        values drawn from a seed derived from the run seed, the scenario, the level and the
-        episode. Level metrics, judge and violations are kept apart from the scenario's
-        nominal and perturbed results, so Scoring v1 is unchanged by the ladder.
-        """
-        environment = spec.environment or scenario.environment
-        if spec.level.needs_hardware and not self.shift_hardware:
-            return {
-                "level": str(spec.level),
-                "status": "skipped",
-                "perturbation_ids": list(spec.perturbation_ids),
-                "environment": environment,
-                "reason": "real-hardware level: runs only with an explicit opt-in "
-                "(pg run --shift-hardware); needs a safety operator [VALIDATE]",
-            }
-        judge, _ = self._judge()
-        context = spec.context()
-        outcomes: list[dict[str, Any]] = []
-        rules: set[str] = set()
-        env: Environment | None = None
-        try:
-            for ep in range(n):
-                if env is None or spec.samples:
-                    if env is not None:
-                        env.close()
-                    rng = random.Random(
-                        derive_seed(self.seed, index, scenario.name, "shift", spec.level, ep)
+    def _check_ladder(self) -> None:
+        """Fail fast, before anything runs: every ladder environment is registered and every
+        ``env`` perturbation is one the environment declares (when it declares a list)."""
+        ladder = self.suite.shift_ladder
+        if ladder is None:
+            return
+        for scenario in self.suite.scenarios:
+            if not ladder.applies_to(scenario.name):
+                continue
+            for spec in ladder.levels:
+                if spec.level.needs_hardware and not self.shift_hardware:
+                    continue
+                env_id = spec.environment or scenario.environment
+                factory = self.registry.envs.get(env_id)
+                if factory is None:
+                    raise ValueError(
+                        f"shift level {spec.level} of {scenario.name!r}: unknown environment "
+                        f"{env_id!r}"
                     )
-                    env = self._make_env(
-                        scenario, environment, spec.env_params(scenario.params, rng)
-                    )
-                    for p in spec.perturbations:
-                        if p.kind == "env":
-                            env.apply_perturbation(p.id)
-                    rules.update(str(r) for r in env.safety_rules)
-                seed = derive_seed(self.seed, index, scenario.name, "", ep)
-                end = self._episode(
-                    env, judge, [], seed, ep, scenario.max_steps, None, scenario.name, context
-                )
-                outcomes.append(self._level_outcome(end))
-        finally:
-            if env is not None:
-                env.close()
-        out = shift_level_summary(spec, environment, outcomes, rules)
-        if judge.failures:
-            out["judge_failures"] = judge.failures
-        return out
+                declared = getattr(factory, "perturbations", None)
+                if not isinstance(declared, list | tuple):
+                    continue
+                for p in spec.perturbations:
+                    if p.kind == "env" and p.id not in declared:
+                        raise ValueError(
+                            f"shift level {spec.level} of {scenario.name!r}: environment "
+                            f"{env_id!r} does not support perturbation {p.id!r} "
+                            f"(supported: {', '.join(map(str, declared)) or 'none'})"
+                        )
 
     def _shift_manifest(self) -> dict[str, Any] | None:
         ladder = self.suite.shift_ladder
@@ -563,6 +738,7 @@ class Runner:
         out: dict[str, Any] = {
             "levels": ladder.level_names,
             "hardware_opt_in": self.shift_hardware,
+            "nonce": self.shift_nonce,
         }
         if ladder.scenarios is not None:
             out["scenarios"] = list(ladder.scenarios)
@@ -601,9 +777,13 @@ class Runner:
         if self.trace is not None:
             manifest["trace"] = self.trace.summary()
         sc: dict[str, Any] = {
-            "schema_version": SCHEMA_VERSION_V1
-            if self.scorecard_version == "v1"
-            else SCHEMA_VERSION,
+            "schema_version": (
+                SCHEMA_VERSION_V1_1
+                if self.suite.shift_ladder is not None
+                else SCHEMA_VERSION_V1
+                if self.scorecard_version == "v1"
+                else SCHEMA_VERSION
+            ),
             "scorecard_id": new_scorecard_id(),
             "created_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
             "manifest": manifest,

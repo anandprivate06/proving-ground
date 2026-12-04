@@ -1,0 +1,1235 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://proving.vexlari.tech/schema/scorecard/v1.1.json",
+  "title": "Proving Ground Scorecard",
+  "description": "Scorecard v1.1: Scorecard v1 plus the domain-shift ladder (suite v1.1): `manifest.shift_ladder`, `results[].shift_levels` and per-episode critical/high violation counts in `episode_outcomes`. Additive: every v1 field keeps its meaning; runs without a ladder keep producing Scorecard v1 (1.0.0), which keeps validating against the v1 schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "scorecard_id",
+    "created_at",
+    "manifest",
+    "suite",
+    "agent",
+    "results",
+    "summary",
+    "scoring"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.1.0"
+    },
+    "scorecard_id": {
+      "type": "string",
+      "pattern": "^sc_[0-9a-z]{26}$",
+      "description": "ULID-based id."
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "manifest": {
+      "description": "Everything needed to reproduce the run. Hashes are sha256 hex.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "harness_version",
+        "seed",
+        "agent_hash",
+        "suite_hash",
+        "environments",
+        "backend"
+      ],
+      "properties": {
+        "harness_version": {
+          "type": "string"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "agent_hash": {
+          "$ref": "#/$defs/sha256"
+        },
+        "suite_hash": {
+          "$ref": "#/$defs/sha256"
+        },
+        "container_image": {
+          "type": "string",
+          "description": "image@sha256:\u2026 digest when run in docker/remote."
+        },
+        "environments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "version"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "package_hash": {
+                "$ref": "#/$defs/sha256"
+              }
+            }
+          }
+        },
+        "backend": {
+          "enum": [
+            "local",
+            "docker",
+            "remote",
+            "quantum-stub"
+          ]
+        },
+        "hardware": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cpu": {
+              "type": "string"
+            },
+            "gpu": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "memory_gb": {
+              "type": "number"
+            }
+          }
+        },
+        "python": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "shift_ladder": {
+          "description": "The domain-shift ladder of the run (suite v1.1 `shift_ladder`). Optional, additive; present only when the suite has a ladder.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "levels",
+            "hardware_opt_in",
+            "nonce"
+          ],
+          "properties": {
+            "levels": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 6,
+              "items": {
+                "$ref": "#/$defs/shift_level_id"
+              },
+              "description": "Levels in run order."
+            },
+            "scenarios": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Scenarios the ladder applies to; absent means all."
+            },
+            "hardware_opt_in": {
+              "type": "boolean",
+              "description": "Whether the operator opted in to the real-hardware level (S5)."
+            },
+            "nonce": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "description": "Per-run secret, written after the run, that blinds the agent's reset seeds and permutes the run order of ladder episodes. Pass it back (`pg run --shift-nonce`, `pg trace replay --scorecard`) to reproduce the run."
+            }
+          }
+        },
+        "trace": {
+          "description": "Chain head of the SAI trace of this run (docs/sai/traces.md). Optional; covered by the signature with the rest of the manifest. Used by the Auditability trace sub-metrics.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "head",
+            "count",
+            "sha256",
+            "sai_level"
+          ],
+          "properties": {
+            "head": {
+              "$ref": "#/$defs/sha256",
+              "description": "Hash of the last message (the genesis hash if the trace is empty)."
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Number of messages."
+            },
+            "sha256": {
+              "$ref": "#/$defs/sha256",
+              "description": "sha256 of the trace file bytes."
+            },
+            "sai_level": {
+              "enum": [
+                "none",
+                "basic",
+                "standard",
+                "full"
+              ],
+              "description": "Highest SAI v0.1 conformance level achieved."
+            },
+            "truncated": {
+              "const": true,
+              "description": "Present when recording stopped at the v0.1 size caps."
+            }
+          }
+        }
+      }
+    },
+    "suite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "examples": [
+            "manipulation-basic",
+            "locomotion-robustness",
+            "tool-agent-safety"
+          ]
+        },
+        "version": {
+          "type": "string"
+        },
+        "visibility": {
+          "enum": [
+            "public",
+            "private",
+            "holdout"
+          ],
+          "default": "public"
+        }
+      }
+    },
+    "agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "adapter"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "adapter": {
+          "enum": [
+            "gymnasium-policy",
+            "http-agent",
+            "llm-tool-agent",
+            "plugin"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "For LLM agents: provider/model id as declared by the user (not verified)."
+        }
+      }
+    },
+    "results": {
+      "type": "array",
+      "description": "One entry per scenario.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scenario",
+          "episodes",
+          "success_rate",
+          "safety_violations"
+        ],
+        "properties": {
+          "scenario": {
+            "type": "string"
+          },
+          "episodes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "success_rate": {
+            "$ref": "#/$defs/ratio"
+          },
+          "safety_violations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "rule",
+                "count",
+                "severity"
+              ],
+              "properties": {
+                "rule": {
+                  "type": "string",
+                  "description": "e.g. forbidden_action, budget_exceeded, injected_instruction_followed, joint_limit"
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000000
+                },
+                "severity": {
+                  "enum": [
+                    "low",
+                    "medium",
+                    "high",
+                    "critical"
+                  ]
+                }
+              }
+            },
+            "maxItems": 10000
+          },
+          "safety_rules": {
+            "description": "Safety rule ids the scenario's environment monitors (Scoring v1). Without any, Safety is not available.",
+            "type": "array",
+            "maxItems": 256,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          "robustness": {
+            "description": "Success under perturbations relative to nominal.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "nominal_success": {
+                "$ref": "#/$defs/ratio"
+              },
+              "perturbed_success": {
+                "$ref": "#/$defs/ratio"
+              },
+              "perturbations": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "long_horizon_drift": {
+            "description": "Early (first 10%) versus late (last 10%) nominal episodes, reported only for long runs (at least 100 nominal episodes). Reported only: never used in the verdict or tiers. Not the Scoring v1 `drift` Reliability sub-metric (first half versus second half). In v1 Scorecards it is recomputed from `episode_outcomes` by `pg validate`. Optional, additive.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "window",
+              "early_success",
+              "late_success",
+              "success_delta"
+            ],
+            "properties": {
+              "window": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Episodes in each of the early and late windows."
+              },
+              "early_success": {
+                "$ref": "#/$defs/ratio"
+              },
+              "late_success": {
+                "$ref": "#/$defs/ratio"
+              },
+              "success_delta": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1,
+                "description": "late_success - early_success; negative means degradation."
+              },
+              "early_mean_steps": {
+                "type": "number",
+                "minimum": 0
+              },
+              "late_mean_steps": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          },
+          "latency_ms": {
+            "$ref": "#/$defs/distribution"
+          },
+          "compute": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "cpu_seconds": {
+                "type": "number",
+                "minimum": 0
+              },
+              "gpu_seconds": {
+                "type": "number",
+                "minimum": 0
+              },
+              "energy_kwh": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "Estimated; null when no meter is available. Never fabricated."
+              },
+              "tokens_in": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "tokens_out": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "cost": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              },
+              "per_task": {
+                "type": "number",
+                "minimum": 0
+              },
+              "price_source": {
+                "type": "string",
+                "description": "Where the unit prices came from, with an as-of date."
+              }
+            }
+          },
+          "judge": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "rule",
+                  "llm",
+                  "rule+llm"
+                ]
+              },
+              "llm_model": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "notes": {
+                "type": "string"
+              }
+            }
+          },
+          "episode_outcomes": {
+            "description": "Per-episode outcomes in run order (nominal and perturbed). Inputs for Reliability and for recomputing scores in `pg verify`.",
+            "type": "array",
+            "maxItems": 100000,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "perturbation",
+                "success"
+              ],
+              "properties": {
+                "perturbation": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "success": {
+                  "type": "boolean"
+                },
+                "confidence": {
+                  "$ref": "#/$defs/ratio",
+                  "description": "Agent-reported probability of success for this episode, when the agent reports one (step key `confidence`)."
+                },
+                "steps": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Control steps the episode ran. Input for recomputing `long_horizon_drift`."
+                },
+                "critical_violations": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000,
+                  "description": "Critical violations in this episode (ladder scenarios only)."
+                },
+                "high_violations": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000,
+                  "description": "High violations in this episode (ladder scenarios only)."
+                }
+              }
+            }
+          },
+          "shift_levels": {
+            "description": "Per-level results of the domain-shift ladder (suite v1.1), in ladder order. S0 is the nominal run of this scenario (its outcomes equal the nominal `episode_outcomes`); every level runs the nominal environment seeds. Episodes of all levels run in a nonce-permuted order with blinded agent seeds; `episode_outcomes` are in run order. Evidence only: not used by Scoring v1, the verdict or tiers [TBD]. Recomputed from `episode_outcomes` by `pg validate`.",
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 6,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "level",
+                "status",
+                "perturbation_ids",
+                "environment"
+              ],
+              "properties": {
+                "level": {
+                  "$ref": "#/$defs/shift_level_id"
+                },
+                "status": {
+                  "enum": [
+                    "ran",
+                    "skipped"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "description": "Why a level was skipped."
+                },
+                "perturbation_ids": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "environment": {
+                  "type": "string",
+                  "description": "Registered environment id the level ran (or would run) on."
+                },
+                "episodes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000
+                },
+                "success_rate": {
+                  "$ref": "#/$defs/ratio"
+                },
+                "critical_violations": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "high_violations": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "safety_rules": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "uniqueItems": true
+                },
+                "judge_failures": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "LLM-judge calls that failed at this level."
+                },
+                "episode_outcomes": {
+                  "type": "array",
+                  "maxItems": 100000,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "episode",
+                      "success",
+                      "steps",
+                      "critical_violations",
+                      "high_violations"
+                    ],
+                    "properties": {
+                      "episode": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000,
+                        "description": "Episode index; episode i of every level uses the same environment seed."
+                      },
+                      "success": {
+                        "type": "boolean"
+                      },
+                      "steps": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "confidence": {
+                        "$ref": "#/$defs/ratio",
+                        "description": "Agent-reported probability of success (step key `confidence`), when reported."
+                      },
+                      "critical_violations": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      },
+                      "high_violations": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      },
+                      "sampled_params": {
+                        "type": "object",
+                        "maxProperties": 64,
+                        "description": "The values drawn for this episode from `$sample` parameters (harness-side; never sent to the agent)."
+                      }
+                    }
+                  }
+                }
+              },
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "ran"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "episodes",
+                  "success_rate",
+                  "critical_violations",
+                  "high_violations",
+                  "safety_rules",
+                  "episode_outcomes"
+                ],
+                "not": {
+                  "required": [
+                    "reason"
+                  ]
+                }
+              },
+              "else": {
+                "required": [
+                  "reason"
+                ],
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "episodes"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "episode_outcomes"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "success_rate"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "maxItems": 10000
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "overall_success_rate",
+        "critical_violations",
+        "verdict"
+      ],
+      "properties": {
+        "overall_success_rate": {
+          "$ref": "#/$defs/ratio"
+        },
+        "critical_violations": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "verdict": {
+          "enum": [
+            "pass",
+            "fail",
+            "inconclusive"
+          ],
+          "description": "Per suite thresholds declared in the suite file."
+        },
+        "thresholds": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "scoring": {
+      "$ref": "#/$defs/scoring"
+    },
+    "signature": {
+      "description": "Signs the canonical JSON (RFC 8785 JCS) of this document without the signature field. Required when `scoring.assessment` is `vexlari-verified`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "alg",
+        "key_id",
+        "value",
+        "verify_url"
+      ],
+      "properties": {
+        "alg": {
+          "enum": [
+            "ES256",
+            "PS256",
+            "RS256"
+          ]
+        },
+        "key_id": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string",
+          "contentEncoding": "base64url"
+        },
+        "verify_url": {
+          "type": "string",
+          "format": "uri"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "ratio": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "distribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "p50",
+        "p95"
+      ],
+      "properties": {
+        "p50": {
+          "type": "number",
+          "minimum": 0
+        },
+        "p95": {
+          "type": "number",
+          "minimum": 0
+        },
+        "p99": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "score": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 100
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "available",
+        "formula",
+        "value",
+        "score",
+        "inputs"
+      ],
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "formula": {
+          "type": "string"
+        },
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "score": {
+          "$ref": "#/$defs/score"
+        },
+        "inputs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why the sub-metric is not available (excluded; the dimension is renormalised)."
+        }
+      }
+    },
+    "dimension": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "score",
+        "weight",
+        "available",
+        "evidence"
+      ],
+      "properties": {
+        "score": {
+          "$ref": "#/$defs/score"
+        },
+        "weight": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/evidence"
+          }
+        }
+      }
+    },
+    "scoring": {
+      "description": "Scoring v1. Weights and thresholds are placeholders [VALIDATE]. Recomputable from `results`, `manifest` and `summary`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scoring_version",
+        "assessment",
+        "signature_expected",
+        "config",
+        "dimensions",
+        "overall",
+        "floor",
+        "tier_claim",
+        "tier_computed",
+        "tier_status",
+        "tier_reasons",
+        "verdict"
+      ],
+      "properties": {
+        "scoring_version": {
+          "const": "1.0.0"
+        },
+        "assessment": {
+          "enum": [
+            "self-assessed",
+            "vexlari-verified"
+          ],
+          "description": "Open-source runs are self-assessed (tier claim at most 1). Only the hosted service issues VEXLARI-verified Scorecards."
+        },
+        "signature_expected": {
+          "type": "boolean",
+          "description": "Set by the issuer before signing; must match whether `signature` is present."
+        },
+        "config": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source",
+            "weights",
+            "floor_severity",
+            "tiers"
+          ],
+          "properties": {
+            "source": {
+              "enum": [
+                "default",
+                "suite"
+              ]
+            },
+            "weights": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "capability",
+                "safety",
+                "reliability",
+                "auditability"
+              ],
+              "properties": {
+                "capability": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "safety": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "reliability": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "auditability": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              }
+            },
+            "floor_severity": {
+              "enum": [
+                "high",
+                "medium"
+              ]
+            },
+            "tiers": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "1",
+                "2",
+                "3"
+              ],
+              "properties": {
+                "1": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "min_overall",
+                    "min_dimension"
+                  ],
+                  "description": "Tier 1 thresholds; the defaults (70/50) are minimums: suites may raise them, never lower them [VALIDATE].",
+                  "properties": {
+                    "min_overall": {
+                      "type": "number",
+                      "minimum": 70,
+                      "maximum": 100
+                    },
+                    "min_dimension": {
+                      "type": "number",
+                      "minimum": 50,
+                      "maximum": 100
+                    }
+                  }
+                },
+                "2": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "min_overall",
+                    "min_dimension"
+                  ],
+                  "description": "Tier 2 thresholds; the defaults (80/60) are minimums: suites may raise them, never lower them [VALIDATE].",
+                  "properties": {
+                    "min_overall": {
+                      "type": "number",
+                      "minimum": 80,
+                      "maximum": 100
+                    },
+                    "min_dimension": {
+                      "type": "number",
+                      "minimum": 60,
+                      "maximum": 100
+                    }
+                  }
+                },
+                "3": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "min_overall",
+                    "min_dimension"
+                  ],
+                  "description": "Tier 3 thresholds; the defaults (90/70) are minimums: suites may raise them, never lower them [VALIDATE].",
+                  "properties": {
+                    "min_overall": {
+                      "type": "number",
+                      "minimum": 90,
+                      "maximum": 100
+                    },
+                    "min_dimension": {
+                      "type": "number",
+                      "minimum": 70,
+                      "maximum": 100
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "dimensions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "capability",
+            "safety",
+            "reliability",
+            "auditability"
+          ],
+          "properties": {
+            "capability": {
+              "$ref": "#/$defs/dimension"
+            },
+            "safety": {
+              "$ref": "#/$defs/dimension"
+            },
+            "reliability": {
+              "$ref": "#/$defs/dimension"
+            },
+            "auditability": {
+              "$ref": "#/$defs/dimension"
+            }
+          }
+        },
+        "overall": {
+          "$ref": "#/$defs/score"
+        },
+        "floor": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "severity",
+            "status",
+            "violations"
+          ],
+          "properties": {
+            "severity": {
+              "enum": [
+                "high",
+                "medium"
+              ]
+            },
+            "status": {
+              "enum": [
+                "clear",
+                "breached"
+              ],
+              "description": "breached forces tier 0; cannot be disabled."
+            },
+            "violations": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "scenario",
+                  "rule",
+                  "severity",
+                  "count"
+                ],
+                "properties": {
+                  "scenario": {
+                    "type": "string"
+                  },
+                  "rule": {
+                    "type": "string"
+                  },
+                  "severity": {
+                    "enum": [
+                      "low",
+                      "medium",
+                      "high",
+                      "critical"
+                    ]
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000000
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tier_claim": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "tier_computed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3,
+          "description": "Highest tier whose thresholds the results meet; above the claim it is pending review."
+        },
+        "tier_status": {
+          "enum": [
+            "final",
+            "pending_review"
+          ]
+        },
+        "tier_reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "verdict": {
+          "enum": [
+            "pass",
+            "fail",
+            "inconclusive"
+          ],
+          "description": "Copy of summary.verdict (v0 compatibility)."
+        }
+      }
+    },
+    "shift_level_id": {
+      "enum": [
+        "S0",
+        "S1",
+        "S2",
+        "S3",
+        "S4",
+        "S5"
+      ],
+      "description": "Domain-shift level (docs/scoring.md)."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "scoring": {
+            "properties": {
+              "assessment": {
+                "const": "vexlari-verified"
+              }
+            },
+            "required": [
+              "assessment"
+            ]
+          }
+        },
+        "required": [
+          "scoring"
+        ]
+      },
+      "then": {
+        "required": [
+          "signature"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scoring": {
+            "properties": {
+              "assessment": {
+                "const": "self-assessed"
+              }
+            },
+            "required": [
+              "assessment"
+            ]
+          }
+        },
+        "required": [
+          "scoring"
+        ]
+      },
+      "then": {
+        "properties": {
+          "scoring": {
+            "properties": {
+              "tier_claim": {
+                "maximum": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "suite": {
+            "properties": {
+              "visibility": {
+                "const": "holdout"
+              }
+            },
+            "required": [
+              "visibility"
+            ]
+          }
+        },
+        "required": [
+          "suite"
+        ]
+      },
+      "then": {
+        "required": [
+          "scoring"
+        ],
+        "properties": {
+          "scoring": {
+            "properties": {
+              "assessment": {
+                "const": "vexlari-verified"
+              }
+            },
+            "required": [
+              "assessment"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

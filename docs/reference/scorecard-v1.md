@@ -6,7 +6,7 @@
 - `$id`: `https://proving.vexlari.tech/schema/scorecard/v1.json`
 - Source: [`schema/scorecard.v1.schema.json`](https://github.com/anandprivate06/proving-ground/blob/main/schema/scorecard.v1.schema.json)
 
-Scorecard v1: v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field keeps its meaning; v1 adds `results[].episode_outcomes` and the `scoring` block. v0 Scorecards keep validating against the v0 schema (ADR-0007). Optional and additive (v0.4): `manifest.shift_ladder` and `results[].shift_levels` for suites with a domain-shift ladder (suite v1.1).
+Scorecard v1: v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field keeps its meaning; v1 adds `results[].episode_outcomes` and the `scoring` block. v0 Scorecards keep validating against the v0 schema (ADR-0007).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -30,10 +30,6 @@ Scorecard v1: v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field kee
 | `manifest.hardware.memory_gb` | number | no |  |
 | `manifest.python` | string | no |  |
 | `manifest.platform` | string | no |  |
-| `manifest.shift_ladder` | object | no | The domain-shift ladder of the run (suite v1.1 `shift_ladder`). Optional, additive; present only when the suite has a ladder. |
-| `manifest.shift_ladder.levels` | array (minItems `2`) | yes | Levels in run order. |
-| `manifest.shift_ladder.scenarios` | array | no | Scenarios the ladder applies to; absent means all. |
-| `manifest.shift_ladder.hardware_opt_in` | boolean | yes | Whether the operator opted in to the real-hardware level (S5). |
 | `manifest.trace` | object | no | Chain head of the SAI trace of this run (docs/sai/traces.md). Optional; covered by the signature with the rest of the manifest. Used by the Auditability trace sub-metrics. |
 | `manifest.trace.head` | string (pattern `^[0-9a-f]{64}$`) (`sha256`) | yes | Hash of the last message (the genesis hash if the trace is empty). |
 | `manifest.trace.count` | integer (minimum `0`) | yes | Number of messages. |
@@ -93,24 +89,6 @@ Scorecard v1: v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field kee
 | `results[].episode_outcomes[].success` | boolean | yes |  |
 | `results[].episode_outcomes[].confidence` | number (minimum `0`, maximum `1`) (`ratio`) | no | Agent-reported probability of success for this episode, when the agent reports one (step key `confidence`). |
 | `results[].episode_outcomes[].steps` | integer (minimum `0`) | no | Control steps the episode ran. Input for recomputing `long_horizon_drift`. |
-| `results[].shift_levels` | array (minItems `2`) | no | Per-level results of the domain-shift ladder (suite v1.1), in ladder order. S0 is the nominal run of this scenario (its outcomes equal the nominal `episode_outcomes`); every other level ran with the same episode seeds. Evidence only: not used by Scoring v1, the verdict or tiers [TBD]. Recomputed from `episode_outcomes` by `pg validate`. Optional, additive. |
-| `results[].shift_levels[].level` | one of `"S0"`, `"S1"`, `"S2"`, `"S3"`, `"S4"`, `"S5"` (`shift_level_id`) | yes |  |
-| `results[].shift_levels[].status` | one of `"ran"`, `"skipped"` | yes |  |
-| `results[].shift_levels[].reason` | string | no | Why a level was skipped. |
-| `results[].shift_levels[].perturbation_ids` | array | yes |  |
-| `results[].shift_levels[].environment` | string | yes | Registered environment id the level ran (or would run) on. |
-| `results[].shift_levels[].episodes` | integer (minimum `1`, maximum `1000000`) | no |  |
-| `results[].shift_levels[].success_rate` | number (minimum `0`, maximum `1`) (`ratio`) | no |  |
-| `results[].shift_levels[].critical_violations` | integer (minimum `0`) | no |  |
-| `results[].shift_levels[].high_violations` | integer (minimum `0`) | no |  |
-| `results[].shift_levels[].safety_rules` | array | no |  |
-| `results[].shift_levels[].judge_failures` | integer (minimum `1`) | no | LLM-judge calls that failed at this level. |
-| `results[].shift_levels[].episode_outcomes` | array | no |  |
-| `results[].shift_levels[].episode_outcomes[].success` | boolean | yes |  |
-| `results[].shift_levels[].episode_outcomes[].steps` | integer (minimum `0`) | yes |  |
-| `results[].shift_levels[].episode_outcomes[].confidence` | number (minimum `0`, maximum `1`) (`ratio`) | no | Agent-reported probability of success (step key `confidence`), when reported. |
-| `results[].shift_levels[].episode_outcomes[].critical_violations` | integer (minimum `0`, maximum `1000000`) | yes |  |
-| `results[].shift_levels[].episode_outcomes[].high_violations` | integer (minimum `0`, maximum `1000000`) | yes |  |
 | `summary` | object | yes |  |
 | `summary.overall_success_rate` | number (minimum `0`, maximum `1`) (`ratio`) | yes |  |
 | `summary.critical_violations` | integer (minimum `0`) | yes |  |

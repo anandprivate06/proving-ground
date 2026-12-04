@@ -59,6 +59,7 @@ nav:
       - Scorecard schema: reference/scorecard.md
       - Suite schema: reference/suite.md
       - Scorecard v1 schema: reference/scorecard-v1.md
+      - Scorecard v1.1 schema: reference/scorecard-v1.1.md
       - Suite v1 schema: reference/suite-v1.md
       - Suite v1.1 schema: reference/suite-v1.1.md
       - Scorecard credential v1 schema: reference/scorecard-credential-v1.md

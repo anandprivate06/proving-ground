@@ -3,13 +3,15 @@ simulation towards the real world.
 
 A suite v1.1 ``shift_ladder:`` section lists the levels it runs, in order, and for each level
 the perturbations (ids plus parameters) the harness applies to the environment. The runner
-runs every ladder scenario at every level with the **same** episode seeds as the nominal run
-(a paired design: only the conditions change), and records per-level results in
-``results[].shift_levels`` of Scorecard v1.
+runs every ladder scenario at every level with the same **environment** seeds as the nominal
+run (a paired design: only the conditions change) while the agent gets blinded reset seeds in
+a nonce-permuted order, and records per-level results in ``results[].shift_levels`` of
+Scorecard v1.1.
 
-The level and perturbation ids of an episode (its :class:`ShiftContext`) are written by the
-harness into results and SAI traces only. They are never passed to the agent: not in
-observations, not in the seed, not in any adapter payload (see ``tests/test_shift_ladder.py``).
+The level, perturbation ids and sampled values of an episode (its :class:`ShiftContext`) are
+written by the harness into results and SAI traces only. They are never passed to the agent:
+not in observations, not in the seed, not in any adapter payload (see
+``tests/test_shift_leakage.py``).
 
 Which shifts belong at which level is a suite author's judgement; the categories below are
 descriptive and are not checked. How results per level are scored is not defined yet [TBD]:
@@ -42,8 +44,10 @@ SHIFT_CONTEXT_KEY = "shift_context"
 """Key under which the harness records a :class:`ShiftContext` (results, trace payloads)."""
 
 SAMPLE_KEY = "$sample"
-"""A parameter value ``{"$sample": {"uniform": [lo, hi]}}`` or ``{"$sample": {"choice": [...]}}``
-is drawn by the harness once per episode, deterministically from the run seed."""
+"""A parameter value ``{"$sample": {"uniform": [lo, hi]}}`` (float),
+``{"$sample": {"integer": [lo, hi]}}`` (integer, both ends included) or
+``{"$sample": {"choice": [...]}}`` is drawn by the harness once per episode, deterministically
+from the run seed."""
 
 MAX_PERTURBATIONS_PER_LEVEL = 32
 
@@ -133,11 +137,19 @@ class ShiftLevelSpec:
 
     def overrides(self, rng: random.Random | None = None) -> dict[str, Any]:
         """The parameter overrides of this level; ``$sample`` values drawn from ``rng``."""
+        return self.draw(rng)[0]
+
+    def draw(self, rng: random.Random | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+        """``(overrides, sampled)``: all overrides, and the values drawn for ``$sample`` keys."""
         out: dict[str, Any] = {}
+        sampled: dict[str, Any] = {}
         for p in self.perturbations:
             for key, value in p.params.items():
-                out[key] = _draw(value, rng) if _is_sample(value) else value
-        return out
+                if _is_sample(value):
+                    out[key] = sampled[key] = _draw(value, rng)
+                else:
+                    out[key] = value
+        return out, sampled
 
     def env_params(
         self, base: Mapping[str, Any], rng: random.Random | None = None
@@ -145,8 +157,8 @@ class ShiftLevelSpec:
         """Scenario params with this level's overrides applied (shallow, per top-level key)."""
         return {**dict(base), **self.overrides(rng)}
 
-    def context(self) -> ShiftContext:
-        return ShiftContext(self.level, self.perturbation_ids)
+    def context(self, sampled: Mapping[str, Any] | None = None) -> ShiftContext:
+        return ShiftContext(self.level, self.perturbation_ids, dict(sampled or {}))
 
 
 @dataclass(frozen=True)
@@ -169,9 +181,17 @@ class ShiftContext:
 
     level: ShiftLevel
     perturbation_ids: tuple[str, ...] = ()
+    sampled_params: Mapping[str, Any] = field(default_factory=dict)
+    """Values drawn for ``$sample`` parameters in this episode (empty if none)."""
 
     def to_dict(self) -> dict[str, Any]:
-        return {"level": str(self.level), "perturbation_ids": list(self.perturbation_ids)}
+        out: dict[str, Any] = {
+            "level": str(self.level),
+            "perturbation_ids": list(self.perturbation_ids),
+        }
+        if self.sampled_params:
+            out["sampled_params"] = dict(self.sampled_params)
+        return out
 
 
 def _is_sample(value: object) -> bool:
@@ -185,13 +205,22 @@ def _number(value: object) -> bool:
 def _check_sample(where: str, value: Mapping[str, Any]) -> None:
     spec = value[SAMPLE_KEY]
     if not isinstance(spec, Mapping) or len(spec) != 1:
-        raise ShiftLadderError(f"{where}: $sample needs exactly one of uniform, choice")
+        raise ShiftLadderError(f"{where}: $sample needs exactly one of uniform, integer, choice")
     ((kind, arg),) = spec.items()
     if kind == "uniform":
         if not (isinstance(arg, list) and len(arg) == 2 and all(_number(v) for v in arg)):
             raise ShiftLadderError(f"{where}: $sample.uniform needs [low, high] numbers")
         if arg[0] > arg[1]:
             raise ShiftLadderError(f"{where}: $sample.uniform low is above high")
+    elif kind == "integer":
+        if not (
+            isinstance(arg, list)
+            and len(arg) == 2
+            and all(isinstance(v, int) and not isinstance(v, bool) for v in arg)
+        ):
+            raise ShiftLadderError(f"{where}: $sample.integer needs [low, high] integers")
+        if arg[0] > arg[1]:
+            raise ShiftLadderError(f"{where}: $sample.integer low is above high")
     elif kind == "choice":
         if not (isinstance(arg, list) and arg):
             raise ShiftLadderError(f"{where}: $sample.choice needs a non-empty list")
@@ -205,6 +234,8 @@ def _draw(value: Mapping[str, Any], rng: random.Random | None) -> Any:
     ((kind, arg),) = value[SAMPLE_KEY].items()
     if kind == "uniform":
         return rng.uniform(float(arg[0]), float(arg[1]))
+    if kind == "integer":
+        return rng.randint(int(arg[0]), int(arg[1]))
     return arg[rng.randrange(len(arg))]
 
 

@@ -54,8 +54,9 @@ as verified: open-source runs are self-assessed
 A suite v1.1 `shift_ladder` may end with level S5 (real or partner hardware) naming a bridge
 environment registered by your plugin (`environment: my-arm`). The runner runs S5 only when
 the operator passes `pg run --shift-hardware` (local backend); otherwise the level is recorded
-as skipped. The S5 episodes reuse the nominal seeds, and the agent is not told that it is on
-hardware. See [Scoring v1, "Domain-shift ladder"](scoring.md#domain-shift-ladder). Every
+as skipped. S5 must be a `BridgeEnvironment` (possibly wrapped); a bridge at S0 to S4 is
+refused. The agent is not told that it is on hardware, and `pg trace replay` refuses to
+replay a run that drove hardware. See [Scoring v1, "Domain-shift ladder"](scoring.md#domain-shift-ladder). Every
 safety requirement above still applies **[VALIDATE]**.
 
 ## Not done

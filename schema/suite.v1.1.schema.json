@@ -438,7 +438,7 @@
         "params": {
           "type": "object",
           "maxProperties": 64,
-          "description": "Overrides merged into the scenario params (top-level keys). A value `{\"$sample\": {\"uniform\": [low, high]}}` or `{\"$sample\": {\"choice\": [...]}}` is drawn once per episode from the run seed. Two perturbations of a level may not set the same key."
+          "description": "Overrides merged into the scenario params (top-level keys). A value `{\"$sample\": {\"uniform\": [low, high]}}` (float), `{\"$sample\": {\"integer\": [low, high]}}` (integer, ends included) or `{\"$sample\": {\"choice\": [...]}}` is drawn once per episode from the suite seed, level and episode (recorded as `sampled_params`). Two perturbations of a level may not set the same key."
         },
         "description": {
           "type": "string"

@@ -74,6 +74,7 @@ packages = ["src/provingground"]
 "schema/scorecard.v1.schema.json" = "provingground/schema/scorecard.v1.schema.json"
 "schema/suite.v1.schema.json" = "provingground/schema/suite.v1.schema.json"
 "schema/suite.v1.1.schema.json" = "provingground/schema/suite.v1.1.schema.json"
+"schema/scorecard.v1.1.schema.json" = "provingground/schema/scorecard.v1.1.schema.json"
 "schema/vc" = "provingground/schema/vc"
 
 [tool.ruff]

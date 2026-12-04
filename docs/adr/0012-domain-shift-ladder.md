@@ -37,18 +37,36 @@ so. The ADR status stays Proposed until the founder decides it.
   simulated world; S5 real or partner hardware through the hardware bridge (optional). Which
   perturbation belongs at which level is still the suite author's call and is not checked;
   validated per-domain contents remain [TBD].
-- **Shift context.** The harness writes `shift_context` (level and perturbation ids) into
-  `results[].shift_levels` and into the SAI trace (`episode_start` event and `judge`
-  payloads). The perturbation parameters are in the suite (covered by `suite_hash`); the
-  levels run are in `manifest.shift_ladder`. Nothing is sent to the agent: leakage tests
-  cover observations, reset seeds, the step info dict, judge transcripts and the in-process,
-  HTTP and worker (docker) adapter payloads. The worker's environment variables carry no
-  shift data.
-- **Determinism.** Every level reuses the nominal episode seeds (a paired design), so the seed
-  reveals nothing about the level. Sampled parameters (`$sample`) are drawn from a seed
-  derived from the run seed, scenario, level and episode.
+- **Shift context.** The harness writes `shift_context` (level, perturbation ids and any
+  sampled parameter values) into `results[].shift_levels` and into the SAI trace
+  (`episode_start` event and `judge` payloads). The perturbation parameters are in the suite
+  (covered by `suite_hash`); the levels run and the run nonce are in `manifest.shift_ladder`.
+  Nothing is sent to the agent: leakage tests search the canonical JSON of everything the
+  agent receives (observations, reset seeds, the in-process, `gymnasium-policy`,
+  `http-agent`, `llm-tool-agent` and worker payloads), the step info dict and judge
+  transcripts, and compare the agent's inputs with the same environment built directly. The
+  worker's environment variables carry no shift data.
+- **Where hiding is enforced.** Hiding the level is enforced only across a process boundary:
+  the docker backend (worker protocol) and `http-agent` (and `llm-tool-agent`). In-process
+  agents (`gymnasium-policy` files and plugin adapters) share the runner's Python process and
+  could read the harness state directly; the tests show nothing is *passed* to them, not that
+  they cannot look. Run untrusted agents with the docker backend or over HTTP.
+- **Determinism and blinding.** Environment seeds are paired: episode `i` of every level uses
+  the seed of nominal episode `i`. The agent, however, is reset with a seed derived from a
+  per-run secret nonce (not in the suite), unique per level and episode, and the episodes of
+  all levels run in a nonce-permuted order. (An earlier draft of this implementation reused
+  the nominal seeds for the agent in a fixed level order, which let a counting agent infer
+  its level; adversarial tests now hold such agents to chance.) The nonce is recorded in the
+  manifest after the run, so a run is reproducible with it (`pg run --shift-nonce`,
+  `pg trace replay --scorecard`). Sampled parameters (`$sample`) are drawn from a seed
+  derived from the suite seed, scenario, level and episode and recorded per episode.
 - **S5.** Runs only with an explicit operator opt-in (`pg run --shift-hardware`, local
-  backend); otherwise recorded as `status: skipped`. Open-source runs stay self-assessed.
+  backend) and only on a hardware bridge environment; a bridge on S0 to S4 is refused, and
+  `pg validate` rejects an S5 that ran without the opt-in. Otherwise S5 is recorded as
+  `status: skipped`. `pg trace replay` refuses to replay a run that drove hardware.
+  Open-source runs stay self-assessed.
+- **Scorecard.** Ladder runs write Scorecard v1.1 (`schema/scorecard.v1.1.schema.json`); runs
+  without a ladder keep writing Scorecard v1 unchanged.
 - **Scoring.** Per-level results are recorded as evidence and recomputed by `pg validate`; they
   are never averaged into Scoring v1, the verdict, tiers or the hard safety floor. How they
   are scored is [ADR-0013](0013-adaptation-metric-family.md) work, [TBD].

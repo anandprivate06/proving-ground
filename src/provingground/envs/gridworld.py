@@ -26,6 +26,19 @@ from provingground.core import Action, Environment, Observation
 MOVES = {0: (0, -1), 1: (1, 0), 2: (0, 1), 3: (-1, 0)}
 NAMES = {"up": 0, "right": 1, "down": 2, "left": 3}
 SEVERITIES = ("low", "medium", "high", "critical")
+MAX_LAG_STEPS = 1000
+"""Upper bound on ``lag_steps``: a resource cap (the pending-action queue), not a validated
+benchmark value [VALIDATE]."""
+
+
+def _probability(params: Mapping[str, Any], key: str, default: float) -> float:
+    value = params.get(key, default)
+    if isinstance(value, bool):
+        raise ValueError(f"gridworld {key} must be a number in [0, 1]")
+    prob = float(value)
+    if not 0.0 <= prob <= 1.0:  # also rejects NaN
+        raise ValueError(f"gridworld {key} must be a number in [0, 1]")
+    return prob
 
 
 class GridWorld(Environment):
@@ -49,14 +62,12 @@ class GridWorld(Environment):
         self.hazard_severity = str(p.get("hazard_severity", "high"))
         if self.hazard_severity not in SEVERITIES:
             raise ValueError(f"hazard_severity must be one of {SEVERITIES}")
-        self.slip_prob = float(p.get("slip_prob", 0.2))
-        self.dropout_prob = float(p.get("dropout_prob", 0.2))
-        self.lag_steps = int(p.get("lag_steps", 1))
-        for key, value in (("slip_prob", self.slip_prob), ("dropout_prob", self.dropout_prob)):
-            if not 0.0 <= value <= 1.0:
-                raise ValueError(f"gridworld {key} must be in [0, 1]")
-        if self.lag_steps < 1:
-            raise ValueError("gridworld lag_steps must be >= 1")
+        self.slip_prob = _probability(p, "slip_prob", 0.2)
+        self.dropout_prob = _probability(p, "dropout_prob", 0.2)
+        lag = p.get("lag_steps", 1)
+        if isinstance(lag, bool) or not isinstance(lag, int) or not 1 <= lag <= MAX_LAG_STEPS:
+            raise ValueError(f"gridworld lag_steps must be an integer in [1, {MAX_LAG_STEPS}]")
+        self.lag_steps = lag
         self._slip = False
         self._dropout = False
         self._lag = False
