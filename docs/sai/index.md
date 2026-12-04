@@ -9,6 +9,9 @@ change before 1.0. See [ADR-0009](../adr/0009-sai-v01-conformance-levels.md).
 - Streams are JSON Lines: one message per line.
 - Check a stream: `pg sai check trace.jsonl --level standard` (see [Conformance](conformance.md)).
 - `pg run` writes a hash-chained SAI trace next to the Scorecard; see [Traces](traces.md).
+- **SAI v0.2** adds an optional world-model extension (`world_model`, `escalation_flag`) and the
+  harness-written `shift_context`, plus the SAI-WM conformance level. v0.1 messages stay valid;
+  see [v0.2 world-model extension](world-model-extension.md).
 
 ## Envelope fields
 

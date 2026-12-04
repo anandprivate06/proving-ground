@@ -224,8 +224,35 @@ def _check_sample(where: str, value: Mapping[str, Any]) -> None:
     elif kind == "choice":
         if not (isinstance(arg, list) and arg):
             raise ShiftLadderError(f"{where}: $sample.choice needs a non-empty list")
+        for i, item in enumerate(arg):
+            problem = sample_value_problem(item)
+            if problem:
+                raise ShiftLadderError(f"{where}: $sample.choice[{i}] {problem}")
     else:
         raise ShiftLadderError(f"{where}: unknown $sample kind {kind!r}")
+
+
+SAMPLE_VALUE_SCHEMA_REF = "sample_value"
+"""Name of the one shared JSON-Schema definition of a sampled value: ``$defs/sample_value`` in
+both ``schemas/sai/v0.2/message.schema.json`` (where traces record ``sampled_params``) and
+``schema/suite.v1.1.schema.json`` (where suites declare ``$sample.choice``). A test keeps the two
+copies identical; :func:`sample_value_problem` validates against the SAI one."""
+
+
+def sample_value_problem(value: Any) -> str | None:
+    """Why ``value`` cannot be a sampled parameter value, or None if it can."""
+    import jsonschema
+
+    from provingground.sai.schemas import load_message_schema
+
+    schema = load_message_schema("0.2")
+    sub = {"$ref": f"#/$defs/{SAMPLE_VALUE_SCHEMA_REF}", "$defs": schema["$defs"]}
+    if jsonschema.Draft202012Validator(sub).is_valid(value):
+        return None
+    return (
+        "must be a scalar, a string of at most 256 characters, or a list (at most two levels, "
+        "64 items each) of those"
+    )
 
 
 def _draw(value: Mapping[str, Any], rng: random.Random | None) -> Any:

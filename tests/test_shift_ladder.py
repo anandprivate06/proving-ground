@@ -221,6 +221,8 @@ def test_suite_v1_1_is_v1_plus_the_ladder() -> None:
             ("$defs", "shift_ladder"),
             ("$defs", "shift_level"),
             ("$defs", "shift_perturbation"),
+            ("$defs", "sample_value"),
+            ("$defs", "sample_spec"),
         ],
     )
     anyof = rest["allOf"][0]["then"]["not"]["anyOf"]
@@ -240,6 +242,7 @@ def test_scorecard_v1_1_is_v1_plus_the_ladder_and_the_embodiment_block() -> None
         v11,
         [
             ("properties", "manifest", "properties", "shift_ladder"),
+            ("properties", "manifest", "properties", "trace", "properties", "sai_wm"),
             ("properties", "manifest", "properties", "embodiment"),
             (*eo, "properties", "episode"),
             ("properties", "results", "items", "properties", "shift_levels"),
