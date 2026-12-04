@@ -4,6 +4,8 @@
 The project is maintained by its founder, Anand Mishra, at HECOD Blockchain Inc. (Vancouver,
 BC). Additional maintainers will be listed here when added **[TBD]**.
 
+Maintainer entity (HECOD Blockchain Inc. vs VEXLARI): [DECIDE: founder]
+
 ## Decisions
 Significant decisions (schemas, scoring, signing, suite policy) are proposed as an ADR in
 `docs/adr/` through a pull request, discussed there, and recorded with status

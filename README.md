@@ -7,6 +7,11 @@ an "OS for everything". Scorecards and tiers are evidence about how an agent beh
 versioned suite; they are not legal certification and do not mean compliance with any
 regulation or standard.
 
+> **Positioning update, 4 Dec 2026.** The current release is v0.3.1. Proving Ground is being
+> positioned as the crash-test rating for world-model robots (competence and calibrated
+> confidence kept when crossing from simulation to the real world). The text below is unchanged
+> and still applies; see [vision](docs/vision.md) and the [roadmap](docs/roadmap.md).
+
 [![PyPI](https://img.shields.io/pypi/v/vexlari-proving-ground)](https://pypi.org/project/vexlari-proving-ground/)
 [![Python](https://img.shields.io/pypi/pyversions/vexlari-proving-ground)](https://pypi.org/project/vexlari-proving-ground/)
 [![Licence](https://img.shields.io/pypi/l/vexlari-proving-ground)](https://github.com/anandprivate06/proving-ground/blob/main/LICENSE)

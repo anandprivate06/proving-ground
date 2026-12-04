@@ -4,6 +4,34 @@ Status is tracked in [STATUS.md](https://github.com/anandprivate06/proving-groun
 Dates are targets, not commitments. Items marked **[VALIDATE]** need expert review before they
 are presented as anything more than a draft.
 
+Current release: **v0.3.1**. Updated 4 Dec 2026.
+
+| Stage | Scope | Status |
+|---|---|---|
+| R0 | Harness core | Done (v0.1.x) |
+| R1 | SAI v0.1 + hash-chained traces | Done |
+| R2 | Scoring v1 + tiers | Done (v0.2.0) |
+| R3 | Pick-and-place battery + shift ladder | Battery done, shift ladder in progress |
+| R3.5 | Adaptation metrics + SAI v0.2 (SAI-WM) + toy world-model agent + humanoid-adaptation suite (v0.4.0) | In progress |
+| R4 | GatedRuntime backend + HardwareBridge interface + pilot playbook | Planned |
+| R5 | First partner pilot (S5 on partner hardware) **[VALIDATE]** | Planned |
+| R6 | DomainSuite outlines (finance, education, power) | Stay outline-only |
+| R7 | Trust layer | Signing + transparency log + public witness done; Bitcoin anchoring optional, off by default |
+| R8 | Ecosystem / standard | Needs a robotics-safety advisor first |
+
+Planned workstreams outside the R-numbering:
+
+- **Real-to-sim** (year-1 product): import a customer's robot and scene into the harness
+  ([ADR-0017](adr/0017-real-to-sim-scene-import.md)). Planned.
+- **India scenario pack** **[VALIDATE]**: scenarios for Indian deployment settings, reviewed by
+  local domain experts before any claim. Planned.
+
+Scorecards and tiers are evidence, not legal certification.
+
+## Previous roadmap (superseded 4 Dec 2026)
+
+Kept for history; the table above replaces it.
+
 | Stage | Scope |
 |---|---|
 | R0 | Current harness: core, runner, adapters, metrics, judges, docker backend, starter suites, Scorecard v0, signature verification (v0.1.x) |
