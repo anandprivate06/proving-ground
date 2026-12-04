@@ -41,6 +41,14 @@ Field reference: [Suite schema](reference/suite.md). Rules of thumb:
   Use stable, snake_case rule names.
 - **Perturbations** are named; the environment must support them (`apply_perturbation`).
 
+## Domain-shift ladder (suite v1.1)
+
+To run the same task under increasing domain shift (S0 nominal simulation up to S5 real
+hardware), use `suite_schema_version: "1.1.0"` and add a `shift_ladder:` section. See
+[Scoring v1, "Domain-shift ladder"](scoring.md#domain-shift-ladder) and the
+[suite v1.1 schema](reference/suite-v1.1.md). The built-in `gridworld-shift` suite is a
+worked example.
+
 ## Shipping suites
 
 - In this repo: add `src/provingground/suites/<name>.yaml` (it becomes a built-in, listed

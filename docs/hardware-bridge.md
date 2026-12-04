@@ -49,6 +49,69 @@ the operator's identity outside the Scorecard, and do not publish Scorecards of 
 as verified: open-source runs are self-assessed
 ([ADR-0008](adr/0008-self-assessed-vs-verified.md)).
 
+## Domain-shift level S5
+
+A suite v1.1 `shift_ladder` may end with level S5 (real or partner hardware) naming a bridge
+environment registered by your plugin (`environment: my-arm`). The runner runs S5 only when
+the operator passes `pg run --shift-hardware` (local backend); otherwise the level is recorded
+as skipped. S5 must be a `BridgeEnvironment` (possibly wrapped); a bridge at S0 to S4 is
+refused. The agent is not told that it is on hardware, and `pg trace replay` refuses to
+replay a run that drove hardware. See [Scoring v1, "Domain-shift ladder"](scoring.md#domain-shift-ladder). Every
+safety requirement above still applies **[VALIDATE]**.
+
 ## Not done
 Drivers, latency compensation, hardware-in-the-loop timing guarantees, operator-presence
 hardware, and any validation. Roadmap R3 **[VALIDATE]**.
+
+## ROS 2 transport (R4, ADR-0020)
+*(Update: the sections above describe the interface and the original stub, which stay. The
+`hardware-ros2` environment and a ROS 2 transport now exist; "no drivers" still holds, since
+there are no robot-specific drivers, and the real transport is **[verify]** until tested with a
+partner.)*
+
+`provingground.adapters.ros2` implements the interface over ROS 2 (`rclpy`, imported lazily; a
+clear `Ros2NotInstalledError` if ROS 2 is missing; the optional extra `ros2` names the feature,
+the packages come from the ROS 2 distribution, for example Jazzy **[verify]**).
+
+| Piece | Role |
+|---|---|
+| `BridgeConfig` | topic, service and QoS names, timeouts and second-layer command bounds from a JSON file ([schema](reference/bridge.md), example `examples/bridge/humanoid_ros2_bridge.v0.json`); no defaults for timeouts or numbers |
+| `Ros2Transport` | what the bridge needs from ROS 2: publish the command, latest message per topic, the e-stop service, a clock, spin |
+| `RclpyTransport` | the real transport (`std_msgs`, `sensor_msgs/JointState`, `std_srvs/Trigger`) |
+| `FakeRos2Transport` | deterministic simulated robot for tests, CI and dry runs, with injection of e-stop, heartbeat loss, sensor loss, operator leaving, latency, command rejection and a failing stop service |
+| `Ros2HardwareBridge` | a `HardwareBridge` over a transport: read sensors, send commands, e-stop, operator presence |
+| `Ros2BridgeEnv` (`hardware-ros2`) | the **S5 environment**; needs the opt-in below |
+
+### Safety behaviour
+- **The e-stop is always authoritative.** An engaged e-stop, a missing or stale e-stop message
+  (unknown counts as engaged), a missing heartbeat, a stale sensor stream, repeated controller
+  rejections, or controller limits looser than declared all end the run: the bridge calls the
+  controller's stop service and the environment reports a **critical** violation (`estop_engaged`,
+  `heartbeat_lost`, `link_lost`, `operator_absent`, `command_rejected_limit`,
+  `controller_limits_mismatch`). A stopped session stays stopped: the harness has no way to clear
+  or override an e-stop, and later episodes fail closed without sending anything (`session_unsafe`).
+- **Limits are enforced by the robot's own controller.** The harness records the limits declared
+  in the embodiment manifest (in the Scorecard's `manifest.embodiment`) and, with
+  `verify_controller_limits`, checks that the controller *reports* limits no looser than declared
+  before it starts. The bridge's command bounds and rate limit are a second layer only, take the
+  tighter of manifest and config, and never loosen either. A clamp is recorded as a violation of
+  the configured severity.
+- **No command without a live session**: every precondition is re-checked before each command.
+- Timeouts and thresholds come from the config and are **[VALIDATE]**.
+
+### S5 opt-in
+S5 (real hardware) runs only with the operator's explicit `pg run --shift-hardware`
+([shift ladder](scoring.md#domain-shift-ladder)); the runner refuses an environment that drives
+hardware without it, and `Ros2BridgeEnv` refuses to construct without it (defence in depth).
+S5 also needs a pilot with a signed agreement and the [playbook](pilots/playbook.md). Bridge
+events (fail-closed reasons, clamps, rejections) go into the SAI trace in order and the trace is
+hash-chained like any other, so `pg trace verify` covers a hardware run.
+
+```console
+pg run my-s5-suite --agent my_agent.py --embodiment robot.json --shift-hardware
+```
+Use `transport: fake` in the scenario params for a dry run on the fake robot (still behind the
+opt-in, to keep the path identical).
+
+INTEGRATION POINT: the ladder-level S5 gate is the shift ladder's; the check in the runner's
+environment construction is additional.

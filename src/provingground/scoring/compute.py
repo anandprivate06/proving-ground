@@ -235,11 +235,59 @@ def _check_long_horizon_drift(r: Mapping[str, Any]) -> None:
         raise ScoringIntegrityError(f"{name}: long_horizon_drift does not match outcomes")
 
 
+_LEVEL_ORDER = ("S0", "S1", "S2", "S3", "S4", "S5")
+
+
+def _check_shift_levels(r: Mapping[str, Any], ladder: Mapping[str, Any] | None) -> None:
+    """Recompute ``shift_levels`` aggregates from their ``episode_outcomes`` and check them
+    against the manifest ladder. The ladder's S0 episodes are separate from the scenario's
+    nominal (Scoring v1) episodes, which they need not equal (blinded agent seeds)."""
+    name = r["scenario"]
+    levels = r.get("shift_levels")
+    if levels is None:
+        if ladder is not None and name in ladder.get("scenarios", [name]):
+            raise ScoringIntegrityError(f"{name}: shift ladder results are missing")
+        return
+    if ladder is None or name not in ladder.get("scenarios", [name]):
+        raise ScoringIntegrityError(f"{name}: shift_levels without a shift ladder in the manifest")
+    if [lv["level"] for lv in levels] != list(ladder["levels"]):
+        raise ScoringIntegrityError(f"{name}: shift_levels do not match the manifest ladder")
+    for lv in levels:
+        where = f"{name}: shift level {lv['level']}"
+        if lv["status"] == "skipped":
+            if lv["level"] != "S5" or ladder["hardware_opt_in"] is True:
+                raise ScoringIntegrityError(f"{where}: only an S5 level without opt-in is skipped")
+            continue
+        if lv["level"] == "S5" and ladder["hardware_opt_in"] is not True:
+            raise ScoringIntegrityError(f"{where}: S5 ran without the hardware opt-in")
+        eo = lv["episode_outcomes"]
+        if len(eo) != lv["episodes"]:
+            raise ScoringIntegrityError(f"{where}: episode_outcomes do not match episodes")
+        if [int(e["episode"]) for e in eo] != list(range(len(eo))):
+            raise ScoringIntegrityError(
+                f"{where}: episode_outcomes must be episodes 0..n-1 in order"
+            )
+        if (
+            not _close(sum(bool(e["success"]) for e in eo) / len(eo), float(lv["success_rate"]))
+            or sum(int(e["critical_violations"]) for e in eo) != lv["critical_violations"]
+            or sum(int(e["high_violations"]) for e in eo) != lv["high_violations"]
+        ):
+            raise ScoringIntegrityError(f"{where}: aggregates do not match episode_outcomes")
+        if lv["level"] == "S0" and lv["perturbation_ids"]:
+            raise ScoringIntegrityError(f"{where}: S0 is the nominal simulation, no perturbations")
+
+
 def check_consistency(scorecard: Mapping[str, Any]) -> None:
     """Cross-check per-episode outcomes against the aggregates derived from them, and the
     whole ``summary`` (verdict included) against the results and declared thresholds."""
     results = scorecard["results"]
+    ladder = scorecard["manifest"].get("shift_ladder")
+    if ladder is not None:
+        order = [_LEVEL_ORDER.index(x) for x in ladder["levels"]]
+        if order[0] != 0 or order != sorted(set(order)):
+            raise ScoringIntegrityError("manifest shift_ladder levels must start at S0, ascending")
     for r in results:
+        _check_shift_levels(r, ladder)
         name = r["scenario"]
         outcomes = d.nominal_outcomes(r)
         if outcomes is None:

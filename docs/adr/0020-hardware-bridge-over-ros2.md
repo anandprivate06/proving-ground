@@ -25,3 +25,10 @@ What was checked: the ROS 2 documentation states Jazzy Jalisco (released 23 May 
 - Safety responsibility stays with the controller and the partner.
 - A ROS 2 distribution choice (for example Jazzy) is per partner.
 - Pilot setup is slow by design.
+
+## Implementation status (4 Dec 2026, additive; the decision above is unchanged)
+The interface, a ROS 2 transport (`rclpy`, lazy import, **[verify]** until tested with a
+partner), a deterministic fake transport, the `hardware-ros2` S5 environment behind the
+`--shift-hardware` opt-in, and the pilot playbook (R4) are implemented: see
+[Hardware bridge](../hardware-bridge.md) and [Pilot playbook](../pilots/playbook.md). Robot- and
+site-specific safety validation is not done and remains **[VALIDATE]**.

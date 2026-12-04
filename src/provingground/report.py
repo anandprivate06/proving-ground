@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from html import escape
 from typing import Any
 
@@ -179,6 +179,43 @@ def _scoring_section(scoring: Mapping[str, Any], label: tuple[str, str]) -> str:
 </section>"""
 
 
+def _shift_section(results: Sequence[Mapping[str, Any]]) -> str:
+    """Per-level table for scenarios run on a domain-shift ladder (empty if there are none)."""
+    rows = []
+    for r in results:
+        for lv in r.get("shift_levels", ()):
+            ran = lv["status"] == "ran"
+            rows.append(
+                "<tr>"
+                f'<th scope="row">{_e(r["scenario"])}</th><td>{_e(lv["level"])}</td>'
+                f"<td>{_e(', '.join(lv['perturbation_ids']) or '-')}</td>"
+                f"<td>{_e(lv['environment'])}</td>"
+                f"<td>{_e(lv['episodes']) if ran else '&mdash;'}</td>"
+                f"<td>{_pct(lv['success_rate']) if ran else _e('skipped: ' + lv['reason'])}</td>"
+                f"<td>{_e(lv['critical_violations']) if ran else '&mdash;'}</td>"
+                f"<td>{_e(lv['high_violations']) if ran else '&mdash;'}</td></tr>"
+            )
+    if not rows:
+        return ""
+    head = "".join(
+        f'<th scope="col">{h}</th>'
+        for h in (
+            "Scenario",
+            "Level",
+            "Perturbations",
+            "Environment",
+            "Episodes",
+            "Success",
+            "Critical",
+            "High",
+        )
+    )
+    return (
+        "<table><caption>Domain-shift ladder (evidence only, not scored yet)</caption>"
+        f"<thead><tr>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table>"
+    )
+
+
 def render_html(sc: Mapping[str, Any], *, keyset: Keyset | None = None) -> str:
     """Render ``sc``; ``keyset`` defaults to the pinned VEXLARI keyset shipped in the package."""
     summary = sc["summary"]
@@ -240,6 +277,7 @@ def render_html(sc: Mapping[str, Any], *, keyset: Keyset | None = None) -> str:
         + "</tr></thead><tbody>"
         + "".join(rows)
         + "</tbody></table>"
+        + _shift_section(sc["results"])
     )
     signed = (
         "signed (verify with <code>pg verify</code>)"

@@ -1,4 +1,4 @@
-"""Generate docs/reference/{scorecard,suite}[-v1].md from the JSON Schemas.
+"""Generate docs/reference/{scorecard,suite}[-v1, -v1.1].md from the JSON Schemas.
 
 Usage: python scripts/gen_schema_docs.py [--check]
 """
@@ -21,6 +21,7 @@ TARGETS = {
     ),
     "suite.v1.schema.json": ("reference/suite-v1.md", "Suite v1 schema reference"),
     "bridge.v0.schema.json": ("reference/bridge.md", "ROS 2 bridge config schema reference"),
+    "suite.v1.1.schema.json": ("reference/suite-v1.1.md", "Suite v1.1 schema reference"),
     "embodiment.v0.schema.json": (
         "reference/embodiment.md",
         "Embodiment manifest schema reference",
@@ -60,6 +61,8 @@ def _walk(
     for name, child in target.get("properties", {}).items():
         _walk(child, f"{path}.{name}" if path else name, name in req, defs, rows)
     items = target.get("items")
+    if isinstance(items, dict) and "$ref" in items:
+        items = defs[items["$ref"].split("/")[-1]]
     if isinstance(items, dict) and items.get("type") == "object":
         _walk_items(items, f"{path}[]", defs, rows)
 

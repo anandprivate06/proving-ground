@@ -42,6 +42,7 @@ nav:
   - Scoring v1: scoring.md
   - Embodiment manifest: embodiment.md
   - Hardware bridge (stub): hardware-bridge.md
+  - Pilot playbook: pilots/playbook.md
   - Architecture: architecture.md
   - SAI v0.1:
       - Overview: sai/index.md
@@ -62,8 +63,10 @@ nav:
       - Scorecard v1 schema: reference/scorecard-v1.md
       - Scorecard v1.1 schema: reference/scorecard-v1-1.md
       - Suite v1 schema: reference/suite-v1.md
+      - Suite v1.1 schema: reference/suite-v1.1.md
       - Scorecard credential v1 schema: reference/scorecard-credential-v1.md
       - Embodiment manifest schema: reference/embodiment.md
+      - ROS 2 bridge config schema: reference/bridge.md
       - Releasing: releasing.md
   - Project:
       - Roadmap: roadmap.md

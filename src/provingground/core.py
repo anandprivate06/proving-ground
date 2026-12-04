@@ -5,7 +5,10 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+if TYPE_CHECKING:
+    from provingground.shift import ShiftLadder
 
 Observation = Any
 Action = Any
@@ -101,10 +104,13 @@ class Suite:
     scoring: Mapping[str, Any] = field(default_factory=dict)
     """Suite v1 ``scoring:`` block (weights, floor_severity, tiers); empty means defaults."""
     schema_version: str = "0.1.0"
-    """``suite_schema_version`` of the source file: ``0.1.0`` (v0) or ``1.0.0`` (v1)."""
+    """``suite_schema_version`` of the source file: ``0.1.0`` (v0), ``1.0.0`` (v1) or
+    ``1.1.0`` (v1.1)."""
     holdout_sha256: str | None = None
     """For ``visibility: holdout``: the hash of the hosted definition. Such a suite has no
     scenarios or seed here and is never run by the open-source runner."""
+    shift_ladder: ShiftLadder | None = None
+    """Suite v1.1 ``shift_ladder:`` section (domain-shift levels S0 to S5); ``None`` if absent."""
 
 
 class Metric(ABC):

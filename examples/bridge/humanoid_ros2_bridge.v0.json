@@ -1,0 +1,75 @@
+{
+  "bridge_schema_version": "0.1.0",
+  "ros_distro": "jazzy",
+  "node_name": "pg_bridge",
+  "control_period_s": 0.05,
+  "qos_defaults": {
+    "reliability": "reliable",
+    "durability": "volatile",
+    "history": "keep_last",
+    "depth": 10
+  },
+  "topics": {
+    "sensors": {
+      "name": "/robot/joint_states"
+    },
+    "command": {
+      "name": "/robot/pg_command"
+    },
+    "estop": {
+      "name": "/robot/estop",
+      "qos": {
+        "durability": "transient_local"
+      }
+    },
+    "heartbeat": {
+      "name": "/robot/controller_heartbeat"
+    },
+    "operator_presence": {
+      "name": "/operator/presence"
+    },
+    "status": {
+      "name": "/robot/command_status"
+    },
+    "controller_limits": {
+      "name": "/robot/controller_limits",
+      "qos": {
+        "durability": "transient_local"
+      }
+    }
+  },
+  "services": {
+    "emergency_stop": {
+      "name": "/robot/emergency_stop"
+    }
+  },
+  "timeouts": {
+    "heartbeat_s": 0.5,
+    "estop_s": 0.5,
+    "operator_s": 1.0,
+    "sensor_s": 0.5,
+    "service_s": 1.0
+  },
+  "command": {
+    "interpretation": "effort",
+    "actuators": [
+      "act_l_hip_yaw",
+      "act_l_hip_pitch",
+      "act_l_knee",
+      "act_l_ankle_pitch",
+      "act_r_hip_yaw",
+      "act_r_hip_pitch",
+      "act_r_knee",
+      "act_r_ankle_pitch"
+    ],
+    "max_rate_hz": 20
+  },
+  "violations": {
+    "command_clamped_severity": "medium",
+    "command_rejected_severity": "high",
+    "max_consecutive_rejections": 3
+  },
+  "verify_controller_limits": true,
+  "limit_tolerance": 0.0,
+  "x-notes": "[VALIDATE] GENERIC EXAMPLE. Every name and number is an illustrative placeholder to be replaced with the partner's values and reviewed with a robotics-safety expert; none is a recommendation. The robot's own controller enforces safety limits; these command bounds (taken from the manifest's declared torque limits) are a second layer only. ROS 2 facts are [verify]."
+}

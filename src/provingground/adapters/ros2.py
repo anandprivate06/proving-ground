@@ -30,7 +30,7 @@ import math
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -42,7 +42,7 @@ from provingground.adapters.hardware_bridge import (
     HardwareBridge,
     HardwareBridgeSafetyError,
 )
-from provingground.core import Action, Environment, Observation
+from provingground.core import Action, Observation
 from provingground.schemas import load_json_schema
 
 BRIDGE_SCHEMA_FILE = "bridge.v0.schema.json"
@@ -67,7 +67,8 @@ def import_rclpy() -> Any:
         raise Ros2NotInstalledError(
             "the ROS 2 transport needs rclpy, which comes from a ROS 2 distribution "
             "(for example Jazzy [verify]), not from PyPI. Install ROS 2 and source its setup "
-            "script before running, or use transport 'fake' for a dry run (docs/hardware-bridge.md)."
+            "script before running, or use transport 'fake' for a dry run "
+            "(docs/hardware-bridge.md)."
         ) from exc
 
 
@@ -108,7 +109,8 @@ class BridgeConfig:
         return cls.from_document(doc)
 
     def topic(self, key: str) -> Mapping[str, Any] | None:
-        return self.document["topics"].get(key)
+        topic: Mapping[str, Any] | None = self.document["topics"].get(key)
+        return topic
 
     def qos(self, key: str) -> dict[str, Any]:
         t = self.document["topics"][key]
@@ -116,7 +118,8 @@ class BridgeConfig:
 
     @property
     def timeouts(self) -> Mapping[str, float]:
-        return self.document["timeouts"]
+        timeouts: Mapping[str, float] = self.document["timeouts"]
+        return timeouts
 
     @property
     def control_period_s(self) -> float:
@@ -450,7 +453,7 @@ RULES = (
 
 
 def _success_fn(spec: Mapping[str, Any] | None) -> Any:
-    """``{"key": "position", "index": 0, "min": 1.0}`` -> success when that reading reaches ``min``."""
+    """Success predicate from ``{"key": "position", "index": 0, "min": 1.0}``."""
     if not spec:
         return None
 
@@ -605,9 +608,10 @@ class RclpyTransport(Ros2Transport):  # pragma: no cover - needs a ROS 2 install
                     node.create_subscription(msg_type, topic["name"], store(key, convert), qos(key))
                 )
         self._msg = std_msgs.Float64MultiArray
+        command_topic = config.document["topics"]["command"]
         self._pub = node.create_publisher(
-            std_msgs.Float64MultiArray, config.topic("command")["name"], qos("command")
-        )  # type: ignore[index]
+            std_msgs.Float64MultiArray, command_topic["name"], qos("command")
+        )
         self._trigger = std_srvs.Trigger
         self._clients["emergency_stop"] = node.create_client(
             std_srvs.Trigger, config.document["services"]["emergency_stop"]["name"]

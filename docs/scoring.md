@@ -267,6 +267,109 @@ scoring:
 
 Every key is optional. See the [suite v1 schema](reference/suite-v1.md).
 
+## Domain-shift ladder
+
+!!! note "Stub: recorded, not scored yet"
+    The ladder is recorded as evidence. How per-level results feed scores, the verdict, tiers
+    or the hard safety floor is not decided yet [TBD]. Nothing below changes a Scoring v1
+    number. ([ADR-0012](adr/0012-domain-shift-ladder.md))
+
+A suite v1.1 (`suite_schema_version: "1.1.0"`) may declare a `shift_ladder`: the same task run
+at increasing levels of domain shift, from nominal simulation towards the real world.
+
+| Level | Meaning | Examples |
+|---|---|---|
+| S0 | nominal simulation (the scenario as written) | none |
+| S1 | parameter randomisation | friction, mass, lighting |
+| S2 | sensor realism | noise, blur, dropout, latency |
+| S3 | dynamics mismatch | actuator lag, compliance, unmodelled contact |
+| S4 | held-out simulated world | a world or layout the agent was not developed on |
+| S5 | real or partner hardware via the [hardware bridge](hardware-bridge.md) (optional) | a physical cell |
+
+```yaml
+suite_schema_version: "1.1.0"
+# ... as in v1 ...
+shift_ladder:
+  scenarios: [hazards-6x6]          # optional; default: every scenario
+  levels:
+    - level: S0                     # required first, no perturbations
+    - level: S1
+      perturbations:
+        - id: slip                  # kind: env (default): env.apply_perturbation("slip")
+          params: {slip_prob: {"$sample": {uniform: [0.05, 0.3]}}}   # drawn per episode
+    - level: S4
+      perturbations:
+        - id: heldout-layout
+          kind: params              # parameter overrides only; the id is a label
+          params: {size: 7, hazards: [[2, 2], [3, 5]]}
+    - level: S5
+      environment: my-robot-bridge  # S4/S5 may (S5 must) name another environment
+```
+
+How it runs:
+
+- **Scoring v1 first, unchanged.** The nominal and perturbed episodes of every scenario run
+  first, in order, exactly as in a run without a ladder; they alone feed `success_rate`,
+  `robustness`, the safety counts and Scoring v1. The ladder then runs **additional**
+  episodes (each ladder scenario costs `episodes × levels` more episodes, S0 included), so
+  Scoring v1 is the same with or without a ladder, whatever the agent does with seeds or
+  history.
+- **Paired environment seeds.** Every level runs the same number of episodes; episode `i` of
+  every level resets the environment with the seed of nominal episode `i`, so only the
+  conditions differ between levels. Parameter overrides are merged into the scenario
+  `params` (top-level keys); `$sample` values (`uniform`, `integer`, `choice`) are drawn once
+  per episode from a seed derived from the suite seed, the scenario, the level and the
+  episode, and recorded as `sampled_params`. Every ladder episode gets a freshly built
+  environment, so construction time does not depend on the level.
+- **Blinded agent.** The agent never gets the environment seed in a ladder scenario. It is
+  reset with a seed derived from a per-run secret **nonce** (not in the suite), unique per
+  level and episode, and the episodes of all levels (S0 included) run in a nonce-permuted
+  order. Repeated seeds, the run position or a seed recomputed from the public suite
+  therefore tell the agent nothing about its level (adversarial tests in
+  `tests/test_shift_leakage.py` hold such agents to chance). The nonce is written to
+  `manifest.shift_ladder.nonce` after the run; `pg run --shift-nonce` and `pg trace replay
+  --scorecard` reuse it to reproduce a run. Legacy `perturbations` of a ladder scenario run
+  after the ladder, also with blinded agent seeds.
+- **Harness-only shift context.** The harness writes `shift_context` (`level`,
+  `perturbation_ids` and, when drawn, `sampled_params`) into the results and the SAI trace
+  (`episode_start` event and `judge` message). It is **never** given to the agent: not in
+  observations, seeds, the step `info`, judge transcripts or any adapter payload (leakage
+  tests search the canonical JSON of everything the agent receives, through the in-process,
+  `gymnasium-policy`, `http-agent`, `llm-tool-agent` and worker adapters, and compare the
+  agent's inputs with the same environment built directly). Environments must not echo
+  perturbation names or parameters in observations; the built-in ones do not. The blinding
+  is enforced against the agent's *inputs*: an in-process agent (`gymnasium-policy` or a
+  plugin) shares the runner's Python process and could inspect its memory. Use the docker
+  backend or `http-agent` when the agent is not trusted.
+- **S5 (real hardware).** Runs only with `pg run --shift-hardware` (local backend), and only
+  on a hardware bridge environment (`BridgeEnvironment`, possibly wrapped); a bridge at S0 to
+  S4 and a non-bridge at S5 are refused. Without the opt-in S5 is recorded as
+  `status: skipped`, and `pg trace replay` refuses to replay a run that drove hardware. Every
+  safety requirement of the hardware bridge applies [VALIDATE].
+- **Fail fast.** When the runner is built it checks that every ladder environment is
+  registered and that every `env` perturbation is one the environment declares.
+- **Results.** A ladder run writes **Scorecard v1.1** (`schema_version: "1.1.0"`): Scorecard
+  v1 plus `results[].shift_levels` (level, perturbation ids, environment, episodes, success
+  rate, critical and high violation counts, safety rules and per-episode outcomes with
+  `episode`, steps, violation counts, agent-reported confidence and `sampled_params`),
+  the episode index and per-episode violation counts in the nominal `episode_outcomes`, and
+  `manifest.shift_ladder` (levels, hardware opt-in, nonce). (Scorecard v1.1 also carries the
+  optional embodiment block, [ADR-0016](adr/0016-embodiment-manifest-and-fault-injection.md);
+  a run writes 1.1.0 when it has a ladder or an embodiment.) Runs with neither still write
+  Scorecard v1 (`1.0.0`), unchanged. `pg validate` recomputes every level from its outcomes
+  (stored by episode index), checks that S0 has no perturbations and that S5 ran only with
+  the opt-in. See the [Scorecard v1.1 schema](reference/scorecard-v1-1.md) and the
+  [suite v1.1 schema](reference/suite-v1.1.md).
+- **Scoring.** Ladder episodes never enter `success_rate`, `robustness`, the safety counts or
+  Scoring v1. Violations at shifted levels are therefore **not yet** covered by the hard
+  safety floor [TBD]; read `shift_levels` before relying on a tier. Stored level outcomes are
+  ordered by episode index, so they do not depend on the nonce for an agent without memory.
+
+Planned metrics on top of these records (competence retention per level, calibration of
+agent-reported confidence under shift) are not defined yet [TBD].
+
+Try it: `pg run gridworld-shift --agent examples/greedy_agent.py --html report.html`.
+
 ## Recomputation (tamper check)
 
 `pg validate`, `pg report` and `pg verify` recompute the whole `scoring` block from the

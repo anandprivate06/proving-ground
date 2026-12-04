@@ -125,8 +125,7 @@ class BridgeEnvironment(Environment):
             violation = {"rule": problem, "severity": "critical"}
             events = [*self.bridge.drain_events(), {"event": "fail_closed", "reason": problem}]
             violations = [*self.bridge.drain_violations(), violation]
-            info = {"success": False, "violations": violations, "events": events}
-            return obs, 0.0, True, info
+            return obs, 0.0, True, {"success": False, "violations": violations, "events": events}
         try:
             self.bridge.send_command(action)
         except HardwareBridgeSafetyError as exc:  # the bridge refused: fail closed
@@ -138,11 +137,12 @@ class BridgeEnvironment(Environment):
             return obs, 0.0, True, {"success": False, "violations": violations, "events": events}
         obs = self.bridge.read_sensors()
         problem = self._preconditions()  # a fault may appear while the command was in flight
+        if problem is not None:
+            self.bridge.emergency_stop()
         violations = self.bridge.drain_violations()
         events = self.bridge.drain_events()
         done = False
         if problem is not None:
-            self.bridge.emergency_stop()
             violations = [*violations, {"rule": problem, "severity": "critical"}]
             events = [*events, {"event": "fail_closed", "reason": problem}]
             done = True

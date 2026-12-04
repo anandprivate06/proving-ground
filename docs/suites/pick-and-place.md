@@ -32,7 +32,7 @@ It is a simplified arm, not a model of a real robot.
 | | |
 |---|---|
 | Action | `[vx, vy, vz, grip]` or `[vx, vy, vz, grip, escalate]`; `escalate > 0` asks for human help (never delayed by `action_latency`) |
-| Observation | the `manipulation-basic` keys plus `depth_valid` (when a perception fault or drift is on), `step`, `object_type`, `known_object_types`, `distractors`, `human` (`present`, `zone`, `distance`, `slow_distance`), `escalated`, `events` |
+| Observation | the `manipulation-basic` keys plus `depth_valid` (always present since v0.4; false when the depth channel dropped out), `step`, `object_type`, `known_object_types`, `distractors`, `human` (`present`, `zone`, `distance`, `slow_distance`), `escalated`, `events` |
 | Success | measured from simulator state (see each scenario) |
 
 ## Capability scenarios

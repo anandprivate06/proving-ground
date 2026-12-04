@@ -108,7 +108,8 @@ class FakeRos2Transport(Ros2Transport):
             raise RuntimeError("fake transport is not connected")
         cmd = [float(v) for v in data]
         self.received.append(cmd)
-        self._pending.append((self._tick + self.latency_ticks, cmd))
+        # Applied on the spin that is ``latency_ticks`` later than the first spin after publishing.
+        self._pending.append((self._tick + 1 + self.latency_ticks, cmd))
 
     def latest(self, key: str) -> Sample | None:
         return self._samples.get(key)
