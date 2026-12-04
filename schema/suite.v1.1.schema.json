@@ -438,10 +438,104 @@
         "params": {
           "type": "object",
           "maxProperties": 64,
-          "description": "Overrides merged into the scenario params (top-level keys). A value `{\"$sample\": {\"uniform\": [low, high]}}` (float), `{\"$sample\": {\"integer\": [low, high]}}` (integer, ends included) or `{\"$sample\": {\"choice\": [...]}}` is drawn once per episode from the suite seed, level and episode (recorded as `sampled_params`). Two perturbations of a level may not set the same key."
+          "description": "Overrides merged into the scenario params (top-level keys). A value `{\"$sample\": {\"uniform\": [low, high]}}` (float), `{\"$sample\": {\"integer\": [low, high]}}` (integer, ends included) or `{\"$sample\": {\"choice\": [...]}}` is drawn once per episode from the suite seed, level and episode (recorded as `sampled_params`). Two perturbations of a level may not set the same key. `choice` items must be `sample_value`s (scalars, strings up to 256 characters, lists at most two levels deep with 64 items), the same shape a trace's `shift_context.sampled_params` accepts.",
+          "additionalProperties": {
+            "if": {
+              "type": "object",
+              "required": [
+                "$sample"
+              ]
+            },
+            "then": {
+              "$ref": "#/$defs/sample_spec"
+            }
+          }
         },
         "description": {
           "type": "string"
+        }
+      }
+    },
+    "sample_value": {
+      "description": "A sampled parameter value: a scalar, or a list (at most two levels, 64 items each) of scalars.",
+      "anyOf": [
+        {
+          "type": [
+            "null",
+            "boolean",
+            "number"
+          ]
+        },
+        {
+          "type": "string",
+          "maxLength": 256
+        },
+        {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "anyOf": [
+              {
+                "type": [
+                  "boolean",
+                  "number"
+                ]
+              },
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "type": "number"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "sample_spec": {
+      "description": "A parameter drawn once per episode: exactly one of `uniform` [low, high], `integer` [low, high] or `choice` (a list of `sample_value`s).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "$sample"
+      ],
+      "properties": {
+        "$sample": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "uniform": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number"
+              }
+            },
+            "integer": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer"
+              }
+            },
+            "choice": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 64,
+              "items": {
+                "$ref": "#/$defs/sample_value"
+              }
+            }
+          }
         }
       }
     }

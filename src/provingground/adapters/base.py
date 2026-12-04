@@ -9,6 +9,9 @@ from typing import Any, ClassVar
 
 from provingground.core import Action, Observation
 
+SAI_EXTENSION_KEYS = ("world_model", "escalation_flag", "shift_context")
+"""Keys an adapter picks up from an agent reply for the runner to check (SAI v0.2)."""
+
 
 class AgentError(RuntimeError):
     """The agent could not be loaded or failed to produce an action."""
@@ -32,6 +35,9 @@ class AgentAdapter:
     Subclasses set ``adapter`` (a Scorecard ``agent.adapter`` value; plugins use ``"plugin"``)
     and implement :meth:`act`. :meth:`usage` returns and clears per-step usage counters
     (``tokens_in``, ``tokens_out``, ``gpu_seconds``) that metrics aggregate.
+    :meth:`sai_extension` returns and clears the SAI v0.2 fields the agent reported with its
+    last action (``world_model``, ``escalation_flag``); the runner validates them and records
+    them in the trace. Anything else, including ``shift_context``, is rejected by the runner.
     """
 
     adapter: ClassVar[str] = "plugin"
@@ -41,6 +47,7 @@ class AgentAdapter:
         self.name = name or ref
         self.model = model
         self._usage: dict[str, float] = {}
+        self._sai_ext: dict[str, Any] = {}
 
     def reset(self, seed: int) -> None:
         """Called before each episode with that episode's seed."""
@@ -57,6 +64,17 @@ class AgentAdapter:
     def usage(self) -> Mapping[str, Any]:
         out, self._usage = self._usage, {}
         return out
+
+    def sai_extension(self) -> Mapping[str, Any]:
+        """SAI v0.2 fields reported with the last action (returned once, then cleared)."""
+        out, self._sai_ext = getattr(self, "_sai_ext", {}), {}
+        return out
+
+    def _set_sai_extension(self, source: object) -> None:
+        """Keep the SAI v0.2 keys of an agent reply (``world_model``, ``escalation_flag`` and,
+        so the runner can reject it visibly, ``shift_context``). Values are not trusted here."""
+        if isinstance(source, Mapping):
+            self._sai_ext = {k: source[k] for k in SAI_EXTENSION_KEYS if k in source}
 
     def close(self) -> None:
         """Release resources."""
