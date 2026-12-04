@@ -77,6 +77,7 @@ packages = ["src/provingground"]
 "schema/scorecard.v1.1.schema.json" = "provingground/schema/scorecard.v1.1.schema.json"
 "schema/vc" = "provingground/schema/vc"
 "schema/embodiment.v0.schema.json" = "provingground/schema/embodiment.v0.schema.json"
+"schema/capture.v0.schema.json" = "provingground/schema/capture.v0.schema.json"
 
 [tool.ruff]
 line-length = 100

@@ -43,6 +43,7 @@ from provingground.envs.manipulation import PickPlaceEnv
 from provingground.envs.pick_place_battery import PickPlaceBatteryEnv
 from provingground.envs.tool_sandbox import ToolSandbox
 from provingground.judges import RuleJudge
+from provingground.realtosim.env import SceneEnv
 from provingground.sai import schemas as sai_schemas
 from provingground.suite import SuiteError, load_suite_bytes
 
@@ -193,6 +194,7 @@ def _register_builtins(reg: Registry) -> None:
     reg.add_env("mujoco-pick-place-battery", PickPlaceBatteryEnv)
     reg.add_env("hardware-bridge", HardwareBridgeEnv)
     reg.add_env("mujoco-locomotion", LocomotionEnv)
+    reg.add_env("mujoco-scene", SceneEnv)
     reg.add_adapter("gymnasium-policy", GymnasiumPolicyAgent)
     reg.add_adapter("http-agent", HTTPAgent)
     reg.add_adapter("llm-tool-agent", LLMToolAgent)

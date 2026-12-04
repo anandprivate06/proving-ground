@@ -24,6 +24,8 @@ TARGETS = {
         "reference/embodiment.md",
         "Embodiment manifest schema reference",
     ),
+
+    "capture.v0.schema.json": ("reference/capture.md", "Capture bundle schema reference"),
     "vc/scorecard-credential.v1.schema.json": (
         "reference/scorecard-credential-v1.md",
         "Scorecard credential v1 schema reference",
