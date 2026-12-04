@@ -258,8 +258,14 @@ def test_every_builtin_env_shows_the_same_observation_shape_at_every_level(
         load_registry().make_env(s.environment, s.params).close()
     except Exception as exc:  # the robotics extras (MuJoCo) are not installed here
         pytest.skip(f"{s.environment} unavailable: {type(exc).__name__}")
+    perts = list(s.perturbations)
+    for chunk in (perts[i : i + 4] for i in range(0, len(perts), 4)):  # S1..S4 per ladder
+        _check_shapes(suite_name, s, chunk)
+
+
+def _check_shapes(suite_name: str, s: Any, perturbations: list[str]) -> None:
     levels = ["    - level: S0"]
-    for i, p in enumerate(s.perturbations[:5], start=1):
+    for i, p in enumerate(perturbations, start=1):
         levels.append(f"    - level: S{i}\n      perturbations: [{{ id: {p} }}]")
     raw = (
         f'suite_schema_version: "1.1.0"\nname: leak-{suite_name}\nversion: "0.1.0"\nseed: 3\n'
@@ -285,7 +291,7 @@ def test_every_builtin_env_shows_the_same_observation_shape_at_every_level(
     shapes = {json.dumps(_shape(obs), sort_keys=True) for episode in seen for obs in episode}
     assert len(shapes) == 1, shapes
     text = canonicalize(seen).decode()
-    names = [*s.perturbations, *LEVELS, "S5", SHIFT_CONTEXT_KEY, "perturbation_ids"]
+    names = [*perturbations, *LEVELS, "S5", SHIFT_CONTEXT_KEY, "perturbation_ids"]
     assert [x for x in names if x in text] == []
 
 
