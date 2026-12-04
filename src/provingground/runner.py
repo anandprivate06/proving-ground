@@ -320,11 +320,15 @@ class Runner:
         scenario: Scenario,
         environment: str | None = None,
         params: Mapping[str, Any] | None = None,
+        *,
+        ladder: bool = False,
     ) -> Environment:
         params = scenario.params if params is None else params
         if self.embodiment is not None:
             params = {**params, "embodiment": self.embodiment.document}
         name = environment or scenario.environment
+        # The opt-in comes only from the operator's flag: never from the suite or caller params.
+        params = {k: v for k, v in params.items() if k != "shift_hardware"}
         if getattr(self.registry.envs.get(name), "requires_hardware_opt_in", False):
             # S5: real hardware runs only on the operator's explicit opt-in (ADR-0012/0020).
             if not self.shift_hardware:
@@ -334,17 +338,34 @@ class Runner:
                 )
             params = {**params, "shift_hardware": True}
         env = self.registry.make_env(name, params)
+        try:
+            self._check_new_env(env, scenario, name, ladder=ladder)
+        except BaseException:
+            env.close()  # never leak a constructed environment (for a bridge: stop and release)
+            raise
+        return env
+
+    def _check_new_env(
+        self, env: Environment, scenario: Scenario, name: str, *, ladder: bool
+    ) -> None:
+        """Checks on a freshly constructed environment; the caller closes it if one raises."""
+        if _is_bridge(env) and not self.shift_hardware and not ladder:
+            # Any hardware bridge, however it was registered or wrapped, needs the opt-in. (A
+            # ladder scenario runs _check_hardware next, which also refuses a bridge outside S5,
+            # and S5 levels are skipped without the opt-in.)
+            raise ValueError(
+                f"environment {name!r} is a hardware bridge (S5) and needs the explicit operator "
+                "opt-in: pg run --shift-hardware [VALIDATE]"
+            )
         self.env_versions[env.name] = str(env.version)
         used = getattr(env, "embodiment", None)
         if "embodiment" in scenario.params and not isinstance(used, Embodiment):
             # Silently dropping a declared embodiment would misstate what the run measured.
-            env.close()
             raise ValueError(
                 f"scenario {scenario.name!r} declares an embodiment but environment "
                 f"{env.name!r} does not support it"
             )
         self._note_embodiment(env)
-        return env
 
     def _note_embodiment(self, env: Environment) -> None:
         """Record the embodiment an environment holds and the effects it reports so far."""
@@ -539,7 +560,7 @@ class Runner:
         outcomes: list[dict[str, Any]] = []
         rules: set[str] = set()
         for perturbation in (None, *scenario.perturbations):
-            env = self._make_env(scenario)
+            env = self._make_env(scenario, ladder=details)
             rules.update(str(r) for r in env.safety_rules)
             try:
                 if details:  # a ladder scenario: the hardware bridge belongs to S5 only
@@ -572,8 +593,10 @@ class Runner:
                     outcomes.append(outcome)
                     crit, high = crit + c, high + h
             finally:
-                self._note_embodiment(env)  # perturbations may add effects (e.g. obs_noise)
-                env.close()
+                try:
+                    self._note_embodiment(env)  # perturbations may add effects (e.g. obs_noise)
+                finally:
+                    env.close()  # always: for a hardware bridge this is the end-of-run stop
         result = self._scenario_result(scenario, metrics, judge, n, outcomes, rules)
         return _ScenarioOutcome(
             result, n, nominal_success, crit, high, judge.failures, judge_missing, outcomes
@@ -676,7 +699,9 @@ class Runner:
             level = spec.level
             rng = random.Random(derive_seed(self.seed, index, scenario.name, "shift", level, ep))
             params, sampled = spec.draw(rng)
-            env = self._make_env(scenario, spec.environment, {**dict(scenario.params), **params})
+            env = self._make_env(
+                scenario, spec.environment, {**dict(scenario.params), **params}, ladder=True
+            )
             try:
                 self._check_hardware(env, level)
                 for p in spec.perturbations:
@@ -696,8 +721,10 @@ class Runner:
                     agent_seed=self._agent_seed(index, scenario.name, str(level), ep),
                 )
             finally:
-                self._note_embodiment(env)
-                env.close()
+                try:
+                    self._note_embodiment(env)
+                finally:
+                    env.close()
             level_outcomes[level].append(
                 {"episode": ep, **self._level_outcome(end), **_sampled(sampled)}
             )

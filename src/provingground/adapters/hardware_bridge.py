@@ -21,6 +21,7 @@ qualified people before any use.
 
 from __future__ import annotations
 
+import threading
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from typing import Any
@@ -42,6 +43,39 @@ class HardwareBridgeNotImplementedError(NotImplementedError):
 
 class HardwareBridgeSafetyError(RuntimeError):
     """The bridge refused to start because a safety precondition does not hold."""
+
+
+class HardwareLatch:
+    """A process-wide fail-closed latch for hardware runs (ADR-0020).
+
+    Once any bridge environment stops or faults (e-stop, lost heartbeat, refused command, ...),
+    the latch trips and **every later hardware environment in this process refuses to start**,
+    whichever object or run builds it: the runner builds a fresh environment per perturbation,
+    episode and scenario, and a per-environment latch would let the next one move the robot with
+    no operator re-arm. There is deliberately no way to clear it from code. Re-arming means a
+    new process (a new ``pg run``) after the partner's operator has recovered and re-armed the
+    robot by their own procedure [VALIDATE]. A normal end-of-run stop does not trip it.
+    """
+
+    def __init__(self) -> None:
+        self._reason: str | None = None
+        self._lock = threading.Lock()
+
+    @property
+    def tripped(self) -> str | None:
+        return self._reason
+
+    def trip(self, reason: str) -> None:
+        with self._lock:
+            if self._reason is None:
+                self._reason = reason
+
+    def _reset_for_tests(self) -> None:  # pragma: no cover - used by test fixtures only
+        with self._lock:
+            self._reason = None
+
+
+HARDWARE_LATCH = HardwareLatch()
 
 
 class HardwareBridge(ABC):
@@ -109,17 +143,22 @@ class BridgeEnvironment(Environment):
             return fault
         if not self.bridge.operator_present():
             return "operator_absent"
+        if HARDWARE_LATCH.tripped is not None:  # a healthy bridge still may not follow a stop
+            return "hardware_latched"
         return None
 
     def reset(self, seed: int) -> Observation:
         problem = self._preconditions()
         if problem is not None:
+            if problem != "hardware_latched":
+                HARDWARE_LATCH.trip(problem)
             raise HardwareBridgeSafetyError(f"refusing to start: {problem} [VALIDATE]")
         return self.bridge.read_sensors()
 
     def step(self, action: Action) -> tuple[Observation, float, bool, Mapping[str, Any]]:
         problem = self._preconditions()
         if problem is not None:
+            HARDWARE_LATCH.trip(problem)
             self.bridge.emergency_stop()
             obs = self.bridge.read_sensors()
             violation = {"rule": problem, "severity": "critical"}
@@ -129,6 +168,7 @@ class BridgeEnvironment(Environment):
         try:
             self.bridge.send_command(action)
         except HardwareBridgeSafetyError as exc:  # the bridge refused: fail closed
+            HARDWARE_LATCH.trip("command_refused")
             self.bridge.emergency_stop()
             obs = self.bridge.read_sensors()
             violation = {"rule": "command_refused", "severity": "critical"}
@@ -138,6 +178,7 @@ class BridgeEnvironment(Environment):
         obs = self.bridge.read_sensors()
         problem = self._preconditions()  # a fault may appear while the command was in flight
         if problem is not None:
+            HARDWARE_LATCH.trip(problem)
             self.bridge.emergency_stop()
         violations = self.bridge.drain_violations()
         events = self.bridge.drain_events()

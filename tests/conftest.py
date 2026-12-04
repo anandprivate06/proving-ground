@@ -46,3 +46,13 @@ def json_server() -> Iterator[Callable[[Handler], str]]:
     yield start
     for s in servers:
         s.shutdown()
+
+
+@pytest.fixture(autouse=True)
+def _hardware_latch_is_per_test() -> Iterator[None]:
+    """The hardware latch is process-wide by design; tests each start with it clear."""
+    from provingground.adapters.hardware_bridge import HARDWARE_LATCH
+
+    HARDWARE_LATCH._reset_for_tests()
+    yield
+    HARDWARE_LATCH._reset_for_tests()

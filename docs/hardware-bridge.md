@@ -88,21 +88,43 @@ the packages come from the ROS 2 distribution, for example Jazzy **[verify]**).
   rejections, or controller limits looser than declared all end the run: the bridge calls the
   controller's stop service and the environment reports a **critical** violation (`estop_engaged`,
   `heartbeat_lost`, `link_lost`, `operator_absent`, `command_rejected_limit`,
-  `controller_limits_mismatch`). A stopped session stays stopped: the harness has no way to clear
-  or override an e-stop, and later episodes fail closed without sending anything (`session_unsafe`).
+  `controller_limits_mismatch`). The harness has no way to clear or override an e-stop. A **process-wide latch**
+  (`HARDWARE_LATCH`) trips on any stop or fault: from then on **every later hardware
+  environment in that process refuses to start**, whichever perturbation, episode or scenario
+  builds it (the runner builds a fresh environment for each), reports `hardware_latched` and
+  fails its episodes closed (`session_unsafe`) without connecting or sending anything. Re-arming
+  means a **new run** (a new `pg run` process) after the partner's operator has recovered and
+  re-armed the robot by their own procedure; there is deliberately no call that clears it. A
+  normal end-of-run stop does not trip the latch.
 - **Limits are enforced by the robot's own controller.** The harness records the limits declared
   in the embodiment manifest (in the Scorecard's `manifest.embodiment`) and, with
   `verify_controller_limits`, checks that the controller *reports* limits no looser than declared
   before it starts. The bridge's command bounds and rate limit are a second layer only, take the
   tighter of manifest and config, and never loosen either. A clamp is recorded as a violation of
   the configured severity.
-- **No command without a live session**: every precondition is re-checked before each command.
+- **No command without a live session**: pending callbacks are drained first (an e-stop that
+  arrived while the agent was thinking is seen), then every precondition is re-checked before each
+  command. A brief e-stop press is never lost (a sticky "ever engaged" flag). A `false` heartbeat
+  counts as not alive. Controller limits are re-checked while running, not only at connect, and an
+  unbounded index, a missing actuator list or a non-positive reported limit fails closed when
+  verification is on.
+- **The stop is the stop service.** The bridge does not publish a zero command (in `effort` mode
+  zero torque can collapse a loaded joint); `command.zero_on_stop` is an explicit opt-in
+  **[VALIDATE]**. An **unacknowledged stop** is a critical violation (`stop_unacknowledged`) and
+  an operator alert in the trace: use the physical e-stop.
+- **The robot's controller must have its own command watchdog (deadman).** The harness cannot make a
+  dead link safe from the outside.
+- Config numbers must be finite and within sanity caps (**[VALIDATE]**); e-stop, heartbeat and
+  operator topics must be reliable QoS and the heartbeat queue depth 1; message freshness uses
+  `header.stamp` where the type has one, else receive time **[verify]**.
 - Timeouts and thresholds come from the config and are **[VALIDATE]**.
 
 ### S5 opt-in
 S5 (real hardware) runs only with the operator's explicit `pg run --shift-hardware`
-([shift ladder](scoring.md#domain-shift-ladder)); the runner refuses an environment that drives
-hardware without it, and `Ros2BridgeEnv` refuses to construct without it (defence in depth).
+([shift ladder](scoring.md#domain-shift-ladder)). The runner always strips any `shift_hardware`
+key from scenario params and sets it only from the flag; it refuses every environment that is or
+wraps a hardware bridge without the flag, however it was registered; and `Ros2BridgeEnv` refuses
+to construct without it (defence in depth).
 S5 also needs a pilot with a signed agreement and the [playbook](pilots/playbook.md). Bridge
 events (fail-closed reasons, clamps, rejections) go into the SAI trace in order and the trace is
 hash-chained like any other, so `pg trace verify` covers a hardware run.

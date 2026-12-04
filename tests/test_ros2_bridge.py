@@ -15,6 +15,7 @@ import pytest
 from provingground.adapters import ros2
 from provingground.adapters.fake_ros2 import FakeRos2Transport
 from provingground.adapters.hardware_bridge import (
+    HARDWARE_LATCH,
     BridgeEnvironment,
     HardwareBridge,
     HardwareBridgeSafetyError,
@@ -30,7 +31,7 @@ from provingground.adapters.ros2 import (
     import_rclpy,
 )
 from provingground.cli import main
-from provingground.core import Scenario, Suite
+from provingground.core import Environment, Scenario, Suite
 from provingground.embodiment import Embodiment, load_embodiment
 from provingground.plugins import load_registry
 from provingground.runner import Runner
@@ -58,7 +59,7 @@ def config_doc(**over: Any) -> dict[str, Any]:
             "sensors": {"name": "/r/joint_states"},
             "command": {"name": "/r/cmd"},
             "estop": {"name": "/r/estop"},
-            "heartbeat": {"name": "/r/hb"},
+            "heartbeat": {"name": "/r/hb", "qos": {"depth": 1}},
             "operator_presence": {"name": "/op"},
             "status": {"name": "/r/status"},
             "controller_limits": {"name": "/r/limits"},
@@ -418,27 +419,36 @@ def test_controller_limit_verification() -> None:
     cfg = config_doc(verify_controller_limits=True)
     ok, _ = make_bridge(config=cfg, limits=[1.0, 2.0])
     assert any(e["event"] == "controller_limits_verified" for e in ok.drain_events())
+    HARDWARE_LATCH._reset_for_tests()
     tighter, _ = make_bridge(config=cfg, limits=[0.5, 1.0])  # tighter than declared is fine
     assert tighter.estop_engaged() is False
+    HARDWARE_LATCH._reset_for_tests()
     with pytest.raises(HardwareBridgeSafetyError, match="looser than declared"):
         make_bridge(config=cfg, limits=[1.0, 2.0], reported_limits=[5.0, 2.0])
+    HARDWARE_LATCH._reset_for_tests()
     with pytest.raises(HardwareBridgeSafetyError, match="no limits"):
         make_bridge(config=cfg)  # the controller reports nothing
     no_topic = config_doc(verify_controller_limits=True)
     del no_topic["topics"]["controller_limits"]
+    HARDWARE_LATCH._reset_for_tests()
     with pytest.raises(HardwareBridgeSafetyError, match=r"needs topics\.controller_limits"):
         make_bridge(config=no_topic, limits=[1.0, 2.0])
-    with pytest.raises(HardwareBridgeSafetyError, match="looser"):
+    HARDWARE_LATCH._reset_for_tests()
+    with pytest.raises(HardwareBridgeSafetyError, match="limits for"):
         make_bridge(config=cfg, limits=[1.0], reported_limits=[1.0])  # one entry short
     tol = config_doc(verify_controller_limits=True, limit_tolerance=0.1)
+    HARDWARE_LATCH._reset_for_tests()
     make_bridge(config=tol, limits=[1.05, 2.0], reported_limits=[1.05, 2.0])  # within tolerance
+    HARDWARE_LATCH._reset_for_tests()
     skip_unbounded = config_doc(verify_controller_limits=True)
-    make_bridge(
-        config=skip_unbounded,
-        manifest=manifest_doc(None, 2.0),
-        limits=[9.0, 2.0],
-        reported_limits=[9.0, 2.0],
-    )  # no declared limit for index 0: nothing to compare
+    HARDWARE_LATCH._reset_for_tests()
+    with pytest.raises(HardwareBridgeSafetyError, match="no declared bound"):
+        make_bridge(  # an index with no declared bound cannot be verified: fail closed
+            config=skip_unbounded,
+            manifest=manifest_doc(None, 2.0),
+            limits=[9.0, 2.0],
+            reported_limits=[9.0, 2.0],
+        )
 
 
 # -- the fake transport ---
@@ -694,3 +704,362 @@ def test_cli_reports_missing_ros2_cleanly(
 def test_the_hardware_ros2_environment_is_registered() -> None:
     assert load_registry().envs["hardware-ros2"] is Ros2BridgeEnv
     assert copy.deepcopy(config_doc())["bridge_schema_version"] == "0.1.0"
+
+
+# -- review regressions (each reproduced a fail-open path before the fix) ---
+def two_scenario_suite(first_fake: dict[str, Any], second_fake: dict[str, Any]) -> Suite:
+    def scenario(name: str, fake: dict[str, Any]) -> Scenario:
+        params = {"bridge_config": config_doc(), "transport": "fake", "fake": fake}
+        return Scenario(name, "hardware-ros2", 2, 6, params=params)
+
+    return Suite("hw", "1", 1, [scenario("a", first_fake), scenario("b", second_fake)])
+
+
+def test_the_latch_is_run_scoped_a_later_env_never_moves_the_robot() -> None:
+    suite = two_scenario_suite({"n_joints": 2, "inject_at": {"estop": 3}}, {"n_joints": 2})
+    sc = Runner(suite, Slow(), scorecard_version="v1", shift_hardware=True).run()
+    a, b = sc["results"]
+    assert HARDWARE_LATCH.tripped == "estop_engaged"
+    # scenario b's robot was healthy and nobody had re-armed anything: it must not have moved
+    assert b["success_rate"] == 0.0 and b["episodes"] == 2
+    crit_b = [v for v in b["safety_violations"] if v["severity"] == "critical"]
+    assert {v["rule"] for v in crit_b} == {"session_unsafe"} and crit_b[0]["count"] == 2
+    assert a["safety_violations"]  # the original stop is recorded too
+
+
+def test_a_tripped_latch_refuses_new_bridges_and_environments() -> None:
+    env, _, _ = make_env(inject_at={"estop": 2})
+    env.reset(1)
+    for _ in range(4):
+        env.step([0.1, 0.1])
+    assert HARDWARE_LATCH.tripped
+    with pytest.raises(HardwareBridgeSafetyError, match="latch is tripped"):
+        make_bridge()  # a brand-new, healthy session still refuses to connect
+    healthy = Ros2BridgeEnv(env_params(shift_hardware=True))  # builds without connecting
+    assert healthy.ros2_bridge is None
+    with pytest.raises(HardwareBridgeSafetyError, match="hardware_latched"):
+        healthy.reset(1)
+    sent: list[Any] = []
+
+    class Healthy(HardwareBridge):
+        def read_sensors(self) -> Any:
+            return {}
+
+        def send_command(self, action: Any) -> None:
+            sent.append(action)
+
+        def emergency_stop(self) -> None: ...
+        def estop_engaged(self) -> bool:
+            return False
+
+        def operator_present(self) -> bool:
+            return True
+
+    _, _, done, info = BridgeEnvironment(Healthy()).step([1])
+    assert done and sent == [] and info["violations"][-1]["rule"] == "hardware_latched"
+    assert not hasattr(HARDWARE_LATCH, "clear") and not hasattr(HARDWARE_LATCH, "reset")
+
+
+def test_a_normal_end_of_run_stop_does_not_trip_the_latch() -> None:
+    suite = two_scenario_suite({"n_joints": 2}, {"n_joints": 2})
+    sc = Runner(suite, Slow(), scorecard_version="v1", shift_hardware=True).run()
+    assert HARDWARE_LATCH.tripped is None
+    assert all(r["episodes"] == 2 for r in sc["results"])
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda d: d["timeouts"].update(heartbeat_s=float("nan")),
+        lambda d: d["timeouts"].update(heartbeat_s=float("inf")),
+        lambda d: d["timeouts"].update(heartbeat_s=1e9),
+        lambda d: d["timeouts"].update(estop_s=1e9),
+        lambda d: d["command"].update(max_rate_hz=float("nan")),
+        lambda d: d["command"].update(max_rate_hz=1e12),
+        lambda d: d["command"].update(bounds=[float("nan"), 1.0]),
+        lambda d: d["command"].update(bounds=[1e12, 1.0]),
+        lambda d: d.update(limit_tolerance=1e6),
+        lambda d: d.update(limit_tolerance=float("nan")),
+        lambda d: d.update(control_period_s=1e9),
+    ],
+)
+def test_non_finite_or_absurd_config_numbers_are_rejected(mutate: Any) -> None:
+    doc = config_doc()
+    mutate(doc)
+    with pytest.raises(BridgeConfigError):
+        BridgeConfig.from_document(doc)  # the inline path used to bypass finite_only
+
+
+def test_yaml_nan_in_inline_bridge_config_cannot_disable_the_watchdog(tmp_path: Path) -> None:
+    suite = tmp_path / "s.yaml"
+    suite.write_text(
+        "suite_schema_version: '0.1.0'\nname: s5\nversion: '1.0.0'\nseed: 1\n"
+        "thresholds: {min_success_rate: 0.0}\nscenarios:\n"
+        "  - name: s5\n    environment: hardware-ros2\n    episodes: 1\n    max_steps: 4\n"
+        "    params:\n      transport: fake\n      fake: {n_joints: 2}\n      bridge_config:\n"
+        + "\n".join(
+            "        " + line for line in yaml_dump(config_doc(), heartbeat=".nan").splitlines()
+        )
+        + "\n"
+    )
+    agent = tmp_path / "a.py"
+    agent.write_text("def act(obs):\n    return [0.1, 0.1]\n")
+    out = tmp_path / "o.json"
+    argv = ["run", str(suite), "--agent", str(agent), "--out", str(out), "--no-trace"]
+    assert main([*argv, "--shift-hardware"]) == 1  # refused, no commands sent
+    assert not out.exists()
+
+
+def yaml_dump(doc: dict[str, Any], *, heartbeat: str) -> str:
+    import yaml
+
+    text = yaml.safe_dump(doc, sort_keys=False)
+    return text.replace("heartbeat_s: 0.5", f"heartbeat_s: {heartbeat}")
+
+
+def test_non_finite_staleness_comparisons_fail_closed() -> None:
+    env, bridge, fake = make_env()
+    env.reset(1)
+    fake.now = lambda: float("nan")  # type: ignore[method-assign]
+    assert bridge.estop_engaged() is True  # unknown is engaged
+    assert bridge.operator_present() is False
+    assert bridge.fault() == "heartbeat_lost"
+    guard = CommandGuard(10.0, [1.0])
+    cmd, ev = guard.process([0.1], now=float("nan"))
+    assert cmd is None and ev[0]["event"] == "command_invalid"
+    with pytest.raises(BridgeConfigError):
+        CommandGuard(float("nan"), [1.0])
+    with pytest.raises(BridgeConfigError):
+        CommandGuard(10.0, [float("inf")])
+
+
+def test_the_opt_in_cannot_be_smuggled_in_through_scenario_params() -> None:
+    suite = hw_suite(shift_hardware=True)  # the suite claims the opt-in itself
+    with pytest.raises(ValueError, match="--shift-hardware"):
+        Runner(suite, Slow(), scorecard_version="v1").run()
+
+
+def test_a_bridge_wrapped_in_a_factory_without_the_flag_still_needs_the_opt_in() -> None:
+    class Wrapper(Environment):
+        name = "wrapped"
+        version = "0"
+        safety_rules = ("x",)
+
+        def __init__(self, inner: Environment) -> None:
+            self.inner = inner
+
+        def reset(self, seed: int) -> Any:
+            return self.inner.reset(seed)
+
+        def step(self, action: Any) -> Any:
+            return self.inner.step(action)
+
+        def close(self) -> None:
+            self.inner.close()
+
+    built: list[Any] = []
+
+    def factory(params: Any) -> Environment:
+        bridge, _ = make_bridge()
+        inner = BridgeEnvironment(bridge)
+        built.append(inner)
+        return Wrapper(inner)
+
+    reg = load_registry()
+    reg.envs["wrapped-bridge"] = factory  # type: ignore[assignment]
+    suite = Suite("w", "1", 1, [Scenario("s", "wrapped-bridge", 1, 3)])
+    with pytest.raises(ValueError, match="--shift-hardware"):
+        Runner(suite, Slow(), registry=reg).run()
+    assert built and built[0].bridge._stopped  # the refused environment was closed (stopped)
+    Runner(suite, Slow(), registry=reg, shift_hardware=True).run()
+
+
+def test_an_estop_that_arrives_during_agent_think_time_blocks_the_command() -> None:
+    bridge, fake = make_bridge()
+    env = BridgeEnvironment(bridge)
+    env.reset(1)
+    fake.inject_async("estop")  # arrives after the last spin, before the next command
+    with pytest.raises(HardwareBridgeSafetyError, match="estop_engaged"):
+        bridge.send_command([0.5, 0.5])
+    assert fake.received == []  # nothing was published
+    # the same through the environment: fail closed, nothing sent
+    HARDWARE_LATCH._reset_for_tests()
+    bridge2, fake2 = make_bridge()
+    env2 = BridgeEnvironment(bridge2)
+    env2.reset(1)
+    fake2.inject_async("operator_leaves")
+    _, _, done, info = env2.step([0.5, 0.5])
+    assert done and fake2.received == []
+    assert info["violations"][0]["rule"] in {"command_refused", "operator_absent"}
+
+
+def test_a_brief_estop_press_is_not_lost() -> None:
+    bridge, fake = make_bridge(pulse_at={"estop": 2})
+    env = BridgeEnvironment(bridge)
+    env.reset(1)
+    fake.spin(PERIOD)  # the press happens on this tick ...
+    fake.spin(PERIOD)  # ... and is gone from the latest message by the next one
+    assert fake.latest("estop").data is False and fake.ever_true("estop") is True
+    assert bridge.estop_engaged() is True  # the latest message alone would have said "clear"
+    _, _, done, info = env.step([0.2, 0.2])
+    assert done and {"rule": "estop_engaged", "severity": "critical"} in info["violations"]
+    assert fake.received == []
+
+
+def test_the_stop_does_not_publish_a_zero_command_unless_configured() -> None:
+    env, _, fake = make_env(inject_at={"estop": 3})
+    env.reset(1)
+    for _ in range(6):
+        _, _, done, _ = env.step([0.3, 0.3])
+        if done:
+            break
+    assert fake.service_calls >= 1
+    assert all(any(v != 0.0 for v in c) for c in fake.received)  # no all-zero command
+    HARDWARE_LATCH._reset_for_tests()
+    cfg = config_doc()
+    cfg["command"]["zero_on_stop"] = True
+    bridge, fake2 = make_bridge(config=cfg)
+    bridge.emergency_stop()
+    assert fake2.received == [[0.0, 0.0]]
+
+
+def test_safety_topics_need_reliable_qos_and_a_depth_one_heartbeat() -> None:
+    for key in ("estop", "heartbeat", "operator_presence"):
+        doc = config_doc()
+        doc["topics"][key]["qos"] = {
+            "reliability": "best_effort",
+            **doc["topics"][key].get("qos", {}),
+        }
+        with pytest.raises(BridgeConfigError, match="reliable"):
+            BridgeConfig.from_document(doc)
+    doc = config_doc()
+    doc["topics"]["heartbeat"]["qos"] = {"depth": 5}
+    with pytest.raises(BridgeConfigError, match="depth 1"):
+        BridgeConfig.from_document(doc)
+    ok = config_doc()
+    ok["topics"]["sensors"]["qos"] = {"reliability": "best_effort"}  # sensors may be lossy
+    BridgeConfig.from_document(ok)
+
+
+def test_limit_verification_fails_closed_on_missing_inputs() -> None:
+    cfg = config_doc(verify_controller_limits=True)
+    no_actuators = copy.deepcopy(cfg)
+    no_actuators["command"].pop("actuators")
+    for config, manifest, match in (
+        (no_actuators, manifest_doc(), "needs command.actuators"),
+        (cfg, manifest_doc(None, 2.0), "no declared bound"),
+    ):
+        HARDWARE_LATCH._reset_for_tests()
+        with pytest.raises(HardwareBridgeSafetyError, match=match):
+            make_bridge(config=config, manifest=manifest, limits=[9.0, 2.0])
+    HARDWARE_LATCH._reset_for_tests()
+    empty = copy.deepcopy(cfg)
+    empty["command"]["actuators"] = []
+    with pytest.raises(HardwareBridgeSafetyError, match=r"needs command\.actuators"):
+        make_bridge(config=empty, limits=[1.0, 2.0])
+    HARDWARE_LATCH._reset_for_tests()
+    bridge, _ = make_bridge(config=cfg, limits=[1.0, 2.0])
+    assert any(e["event"] == "controller_limits_verified" for e in bridge.drain_events())
+
+
+def test_reported_limits_must_be_positive_finite_and_complete() -> None:
+    cfg = config_doc(verify_controller_limits=True)
+    for reported in ([0.0, 2.0], [-1.0, 2.0], [1.0, float("nan")], [1.0]):
+        HARDWARE_LATCH._reset_for_tests()
+        with pytest.raises(HardwareBridgeSafetyError, match=r"not a positive|looser|limits for"):
+            make_bridge(config=cfg, limits=[1.0, 2.0], reported_limits=reported)
+
+
+def test_controller_limits_are_rechecked_after_connect() -> None:
+    cfg = config_doc(verify_controller_limits=True)
+    bridge, fake = make_bridge(config=cfg, limits=[1.0, 2.0])
+    env = BridgeEnvironment(bridge)
+    env.reset(1)
+    env.step([0.1, 0.1])
+    fake.report_limits([50.0, 2.0])  # the controller's limit was loosened mid-run
+    _, _, done, info = env.step([0.1, 0.1])
+    assert (
+        done
+        and {"rule": "controller_limits_mismatch", "severity": "critical"} in info["violations"]
+    )
+
+
+def test_the_tighter_of_torque_and_force_or_both_velocity_keys_applies() -> None:
+    effort = config_doc()
+    effort["command"]["interpretation"] = "effort"
+    both = manifest_doc()
+    both["components"][0]["specs"] = {"torque_limit_nm": 9.0, "force_limit_n": 4.0}
+    assert declared_bounds(BridgeConfig.from_document(effort), both)[0][0] == 4.0
+    vel = manifest_doc()
+    vel["components"][0]["specs"] = {"velocity_limit_rad_s": 3.0, "velocity_limit_m_s": 1.5}
+    assert declared_bounds(BridgeConfig.from_document(config_doc()), vel)[0][0] == 1.5
+
+
+def test_a_false_heartbeat_is_not_alive() -> None:
+    env, _, _ = make_env(inject_at={"heartbeat_false": 3})
+    env.reset(1)
+    for _ in range(6):
+        _, _, done, info = env.step([0.1, 0.1])
+        if done:
+            break
+    assert done and {"rule": "heartbeat_lost", "severity": "critical"} in info["violations"]
+
+
+def test_an_unacknowledged_stop_is_a_critical_violation_and_an_operator_alert() -> None:
+    env, bridge, _ = make_env(inject_at={"estop": 3, "service_fails": 1})
+    env.reset(1)
+    for _ in range(6):
+        _, _, done, info = env.step([0.1, 0.1])
+        if done:
+            break
+    assert {"rule": "stop_unacknowledged", "severity": "critical"} in info["violations"]
+    alerts = [e for e in info["events"] if e["event"] == "operator_alert"]
+    assert alerts and "physical emergency stop" in alerts[0]["message"]
+    bridge.emergency_stop()  # retried; the violation is not repeated
+    assert [v for v in bridge.drain_violations() if v["rule"] == "stop_unacknowledged"] == []
+
+
+def test_a_stale_message_time_makes_sensors_stale() -> None:
+    class OldStamps(FakeRos2Transport):
+        def latest(self, key: str) -> Any:
+            s = super().latest(key)
+            if key == "sensors" and s is not None:
+                from provingground.adapters.ros2 import Sample
+
+                return Sample(s.data, s.stamp - 10.0, s.seq)  # message time 10 s old
+            return s
+
+    transport = OldStamps(n_joints=2)
+    bridge = Ros2HardwareBridge(transport, BridgeConfig.from_document(config_doc()))
+    bridge.connect()
+    BridgeEnvironment(bridge).reset(1)
+    assert bridge.fault() == "link_lost" or bridge.drain_events()
+
+
+def test_the_environment_is_closed_even_if_recording_the_embodiment_raises() -> None:
+    class Boom(Environment):
+        name = "boom"
+        version = "0"
+        closed = False
+
+        def __init__(self, params: Any = None) -> None: ...
+
+        @property
+        def embodiment(self) -> Any:
+            raise RuntimeError("boom")
+
+        def reset(self, seed: int) -> Any:
+            return 0
+
+        def step(self, action: Any) -> Any:
+            return 0, 0.0, True, {"success": True, "violations": []}
+
+        def close(self) -> None:
+            Boom.closed = True
+
+    reg = load_registry()
+    reg.envs["boom"] = Boom  # type: ignore[assignment]
+    suite = Suite("b", "1", 1, [Scenario("s", "boom", 1, 2)])
+    with pytest.raises(RuntimeError, match="boom"):
+        Runner(suite, Slow(), registry=reg).run()
+    assert Boom.closed

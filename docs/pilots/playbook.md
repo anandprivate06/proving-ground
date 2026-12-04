@@ -110,6 +110,8 @@ Every item must be reviewed by a qualified person before use.
       and have been checked against the embodiment manifest's declared limits. The bridge
       config's `verify_controller_limits` is on, and the controller reports its limits.
       The bridge's command bounds are a second layer only.
+- [ ] The robot's controller has its **own command watchdog (deadman)** that stops the robot if
+      commands or the link stop. The harness cannot provide this from outside.
 - [ ] **Heartbeat and operator-presence** signals are wired; timeouts are agreed
       **[VALIDATE]**; a deliberate heartbeat loss and an operator leaving have been tested and
       stop the robot.
@@ -123,6 +125,12 @@ Every item must be reviewed by a qualified person before use.
 - [ ] Keep the run window short; check temperatures, cabling and the cell between sessions.
 
 **After**
+- [ ] **Unacknowledged stop:** if the trace shows `stop_unacknowledged` or an operator alert, the
+      controller did not confirm the stop. The operator uses the **physical e-stop** at once,
+      and the pilot pauses until the cause is understood.
+- [ ] After any stop or fault the harness **refuses to start any later hardware environment in
+      that run** (run-scoped latch). To continue, the partner's operator recovers and re-arms the
+      robot by the partner's procedure and a **new run** is started; the harness never re-arms.
 - [ ] Record every stop, rejection and fail-closed event (they are in the trace) and review them.
 - [ ] Return the robot to the partner's safe state; confirm nothing was changed in the
       controller by the pilot.

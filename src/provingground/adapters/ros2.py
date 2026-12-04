@@ -14,8 +14,18 @@ Safety design (all **[VALIDATE]** with a robotics-safety expert before any real 
   the controller reports limits no looser than declared. :class:`CommandGuard` adds a rate limit
   and magnitude bounds as a **second layer only**; it takes the tighter of the manifest and the
   config and never loosens either.
-- **No command without a live session**: before every command the bridge re-checks e-stop,
+- **No command without a live session**: before every command the bridge first drains pending
+  callbacks (an e-stop that arrived while the agent was thinking is seen), then re-checks e-stop,
   heartbeat, operator presence and faults, and refuses to send otherwise.
+- **A press is never lost**: the transport keeps a sticky "e-stop ever engaged" flag, so a brief
+  press that the latest message no longer shows still stops the session.
+- **Run-scoped latch**: after any stop or fault no later hardware environment in the process
+  starts (:data:`~provingground.adapters.hardware_bridge.HARDWARE_LATCH`); re-arming is a new
+  process after the partner's operator re-armed the robot.
+- The harness never publishes a "zero command" as a stop unless explicitly configured
+  (``command.zero_on_stop``, off by default [VALIDATE]); the stop service is the stop.
+- The robot's controller must have its own command watchdog (deadman): the harness cannot make a
+  stopped link safe from the outside.
 - Every timeout comes from the bridge config; nothing is defaulted in code.
 
 ``rclpy`` is imported lazily by :class:`RclpyTransport` only; without ROS 2 installed the
@@ -36,8 +46,9 @@ from typing import Any
 
 import jsonschema
 
-from provingground._json import JSONLimitError, loads_bounded
+from provingground._json import JSONLimitError, check_depth, loads_bounded
 from provingground.adapters.hardware_bridge import (
+    HARDWARE_LATCH,
     BridgeEnvironment,
     HardwareBridge,
     HardwareBridgeSafetyError,
@@ -73,6 +84,27 @@ def import_rclpy() -> Any:
 
 
 # -- config -------------------------------------------------------------------------------------
+SAFETY_TOPICS = ("estop", "heartbeat", "operator_presence")
+
+
+def _has_non_finite(value: Any) -> bool:
+    stack = [value]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, float) and not math.isfinite(node):
+            return True
+        if isinstance(node, dict):
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return False
+
+
+def _fresh(age: float, limit: float) -> bool:
+    """True only if both numbers are finite and the age is within the limit (fail closed)."""
+    return math.isfinite(age) and math.isfinite(limit) and age <= limit
+
+
 @dataclass(frozen=True)
 class BridgeConfig:
     """A validated bridge config document."""
@@ -83,6 +115,12 @@ class BridgeConfig:
     def from_document(cls, doc: Any) -> BridgeConfig:
         if not isinstance(doc, dict):
             raise BridgeConfigError("a bridge config must be a JSON object")
+        try:
+            check_depth(doc, 16)
+        except JSONLimitError as exc:
+            raise BridgeConfigError(str(exc)) from exc
+        if _has_non_finite(doc):
+            raise BridgeConfigError("NaN and Infinity are not allowed anywhere in a bridge config")
         validator = jsonschema.Draft202012Validator(load_json_schema(BRIDGE_SCHEMA_FILE))
         errors = [
             f"{'.'.join(str(p) for p in e.absolute_path) or '<root>'}: {e.message[:200]}"
@@ -96,7 +134,20 @@ class BridgeConfig:
         n = len(cmd.get("actuators", ()))
         if "bounds" in cmd and n and len(cmd["bounds"]) != n:
             raise BridgeConfigError("command.bounds must have one entry per command.actuators id")
-        return cls(json.loads(json.dumps(doc)))
+        cfg = cls(json.loads(json.dumps(doc)))
+        for key in SAFETY_TOPICS:
+            if cfg.qos(key)["reliability"] != "reliable":
+                raise BridgeConfigError(
+                    f"topics.{key} must use reliable QoS: a best-effort e-stop, heartbeat or "
+                    "operator signal can be dropped [VALIDATE]"
+                )
+        hb = cfg.qos("heartbeat")
+        if hb["history"] != "keep_last" or hb["depth"] != 1:
+            raise BridgeConfigError(
+                "topics.heartbeat must be keep_last with depth 1: a deeper queue can replay "
+                "stale heartbeats as fresh ones [VALIDATE]"
+            )
+        return cfg
 
     @classmethod
     def load(cls, path: str | Path) -> BridgeConfig:
@@ -133,7 +184,9 @@ def declared_bounds(
     """Per-command-index max |value|, and notes. The tighter of manifest and config; never looser.
 
     The manifest limit is ``torque_limit_nm`` / ``force_limit_n`` for ``effort`` commands and
-    ``velocity_limit_rad_s`` / ``velocity_limit_m_s`` for ``velocity`` commands.
+    ``velocity_limit_rad_s`` / ``velocity_limit_m_s`` for ``velocity`` commands; if a component
+    declares both keys the **minimum** applies. Matching to the controller is by command index
+    (the order of ``command.actuators``), which must be agreed with the partner [VALIDATE].
     """
     cmd = config.document["command"]
     ids: list[str] = list(cmd.get("actuators", []))
@@ -147,18 +200,15 @@ def declared_bounds(
     bounds: list[float | None] = []
     notes: list[str] = []
     for i, aid in enumerate(ids):
-        declared: float | None = None
         specs = (comps.get(aid) or {}).get("specs", {})
-        for k in keys:
-            if k in specs:
-                declared = float(specs[k])
+        declared_all = [float(specs[k]) for k in keys if k in specs]
+        declared = min(declared_all) if declared_all else None
         if aid not in comps and embodiment is not None:
             notes.append(f"command[{i}] {aid!r} is not a component of the manifest")
         if declared is None:
             notes.append(f"command[{i}] {aid!r} has no declared {keys[0].split('_limit')[0]} limit")
-        candidates = [
-            v for v in (declared, explicit[i] if i < len(explicit) else None) if v is not None
-        ]
+        extra = explicit[i] if i < len(explicit) else None
+        candidates = [v for v in (declared, extra) if v is not None]
         bounds.append(min(candidates) if candidates else None)
     return bounds, notes
 
@@ -171,6 +221,10 @@ class CommandGuard:
     """
 
     def __init__(self, max_rate_hz: float, bounds: Sequence[float | None]) -> None:
+        if not (math.isfinite(max_rate_hz) and max_rate_hz > 0):
+            raise BridgeConfigError("max_rate_hz must be a finite number > 0")
+        if any(b is not None and not (math.isfinite(b) and b > 0) for b in bounds):
+            raise BridgeConfigError("command bounds must be finite numbers > 0")
         self.min_interval = 1.0 / max_rate_hz
         self.bounds = list(bounds)
         self._last: float | None = None
@@ -187,6 +241,8 @@ class CommandGuard:
             self.bounds and len(values) != len(self.bounds)
         ):
             return None, [{"event": "command_invalid", "reason": "wrong length or not finite"}]
+        if not math.isfinite(now):
+            return None, [{"event": "command_invalid", "reason": "clock is not finite"}]
         if self._last is not None and now - self._last < self.min_interval - 1e-12:
             return None, [{"event": "command_rate_limited"}]
         out = list(values)
@@ -203,7 +259,13 @@ class CommandGuard:
 # -- transport ------------------------------------------------------------------------------------
 @dataclass(frozen=True)
 class Sample:
-    """The latest message on a topic: payload, receive time on the transport clock, sequence."""
+    """The latest message on a topic: payload, **message time** on the transport clock, sequence.
+
+    The time is the message's ``header.stamp`` where the type has one (sensors) and non-zero, else
+    the receive time. Receive time is only as good as the callback schedule: callbacks are drained
+    fully before every check, and the heartbeat topic is depth 1, so a stale backlog cannot make
+    an old heartbeat look fresh [verify].
+    """
 
     data: Any
     stamp: float
@@ -225,16 +287,29 @@ class Ros2Transport(ABC):
         """The latest message on a subscribed topic, or ``None`` if none arrived."""
 
     @abstractmethod
+    def ever_true(self, key: str) -> bool:
+        """True if *any* message received on a Bool topic since connect had a true payload.
+
+        Sticky, set in the receive callback, so a brief e-stop press that a later message
+        overwrote still counts.
+        """
+
+    @abstractmethod
     def call_service(self, key: str, timeout_s: float) -> bool:
-        """Call a configured Trigger service; True only if it answered success in time."""
+        """Call a configured Trigger service; True only if it answered success within
+        ``timeout_s`` **in total** (waiting for the service included)."""
 
     @abstractmethod
     def now(self) -> float:
-        """Seconds on the transport clock (monotonic)."""
+        """Seconds on the transport clock."""
 
     @abstractmethod
     def spin(self, duration_s: float) -> None:
-        """Process incoming messages for up to ``duration_s``."""
+        """Process incoming messages for up to ``duration_s``, then drain pending callbacks."""
+
+    @abstractmethod
+    def drain(self) -> None:
+        """Process every already-pending callback without waiting."""
 
     @abstractmethod
     def close(self) -> None: ...
@@ -247,6 +322,7 @@ class _Counters:
     last_status_seq: int = 0
     commands_sent: int = 0
     commands_dropped: int = 0
+    last_limits_seq: int = 0
 
 
 class Ros2HardwareBridge(HardwareBridge):
@@ -270,6 +346,7 @@ class Ros2HardwareBridge(HardwareBridge):
         self.guard = CommandGuard(float(config.document["command"]["max_rate_hz"]), self.bounds)
         self._stopped = False
         self._stop_acknowledged = False
+        self._unack_reported = False
         self._fault: str | None = None
         self._last_obs: Observation = {}
         self._violations: list[dict[str, str]] = []
@@ -280,48 +357,70 @@ class Ros2HardwareBridge(HardwareBridge):
     # -- session --------------------------------------------------------------------------
     def connect(self) -> None:
         """Connect the transport and verify the controller's reported limits (if configured)."""
+        if HARDWARE_LATCH.tripped is not None:
+            raise HardwareBridgeSafetyError(
+                f"refusing to connect: the hardware latch is tripped ({HARDWARE_LATCH.tripped}); "
+                "start a new run after the operator has re-armed the robot [VALIDATE]"
+            )
         self.transport.connect(self.config)
         self._connected = True
         self.transport.spin(self.config.control_period_s)
         if self.config.document["verify_controller_limits"]:
-            self._verify_controller_limits()
+            problems = self._limit_problems(initial=True)
+            if problems:
+                self._trip("controller_limits_mismatch")
+                self.emergency_stop()
+                raise HardwareBridgeSafetyError(
+                    "refusing to start: " + "; ".join(problems) + " [VALIDATE]"
+                )
+            self._events.append({"event": "controller_limits_verified", "declared": self.bounds})
 
-    def _verify_controller_limits(self) -> None:
-        """The controller must report limits no looser than the manifest declares. Else fail."""
-        sample = self.transport.latest("controller_limits")
+    def _limit_problems(self, *, initial: bool) -> list[str]:
+        """Why the controller's reported limits cannot be trusted to match the declared ones."""
         problems: list[str] = []
         tol = float(self.config.document["limit_tolerance"])
+        cmd = self.config.document["command"]
+        if not cmd.get("actuators"):
+            return ["verify_controller_limits needs command.actuators (nothing to verify)"]
         if self.config.topic("controller_limits") is None:
-            problems.append("verify_controller_limits needs topics.controller_limits")
-        elif sample is None:
-            problems.append("the controller reported no limits")
-        else:
-            reported = list(sample.data)
-            for i, declared in enumerate(self.bounds):
-                if declared is None:
-                    continue
-                if i >= len(reported) or not reported[i] <= declared * (1.0 + tol):
-                    got = reported[i] if i < len(reported) else None
-                    problems.append(
-                        f"index {i}: controller limit {got} is looser than declared {declared}"
-                    )
-        if problems:
-            self._fault = "controller_limits_mismatch"
-            self.emergency_stop()
-            raise HardwareBridgeSafetyError(
-                "refusing to start: " + "; ".join(problems) + " [VALIDATE]"
+            return ["verify_controller_limits needs topics.controller_limits"]
+        unbounded = [i for i, b in enumerate(self.bounds) if b is None]
+        if unbounded:
+            problems.append(f"no declared bound for command index {unbounded}: nothing to verify")
+        sample = self.transport.latest("controller_limits")
+        if sample is None:
+            if initial:
+                problems.append("the controller reported no limits")
+            return problems
+        self._c.last_limits_seq = sample.seq
+        reported = list(sample.data)
+        if len(reported) != len(self.bounds):
+            problems.append(
+                f"controller reported {len(reported)} limits for {len(self.bounds)} command entries"
             )
-        self._events.append({"event": "controller_limits_verified", "declared": self.bounds})
+        for i, declared in enumerate(self.bounds):
+            if declared is None or i >= len(reported):
+                continue
+            r = reported[i]
+            if not (isinstance(r, int | float) and math.isfinite(r) and r > 0):
+                problems.append(f"index {i}: controller limit {r!r} is not a positive number")
+            elif r > declared * (1.0 + tol):
+                problems.append(
+                    f"index {i}: controller limit {r} is looser than declared {declared}"
+                )
+        return problems
+
+    def _trip(self, reason: str) -> None:
+        HARDWARE_LATCH.trip(reason)
 
     # -- HardwareBridge -----------------------------------------------------------------------
     def read_sensors(self) -> Observation:
         self.transport.spin(self.config.control_period_s)
         sample = self.transport.latest("sensors")
-        age_ok = (
-            sample is not None
-            and self.transport.now() - sample.stamp <= self.config.timeouts["sensor_s"]
+        fresh = sample is not None and _fresh(
+            self.transport.now() - sample.stamp, self.config.timeouts["sensor_s"]
         )
-        if sample is not None and age_ok:
+        if sample is not None and fresh:
             self._last_obs = {**dict(sample.data), "stamp_s": round(sample.stamp, 6)}
         elif self._fault is None and self._connected:
             self._set_fault("link_lost", "sensor stream missing or stale")
@@ -348,15 +447,22 @@ class Ros2HardwareBridge(HardwareBridge):
     def _set_fault(self, name: str, detail: str) -> None:
         if self._fault is None:
             self._fault = name
+            self._trip(name)
             self._events.append({"event": "fault", "fault": name, "detail": detail})
 
     def _stale(self, key: str, limit_key: str) -> bool:
         s = self.transport.latest(key)
-        return s is None or self.transport.now() - s.stamp > self.config.timeouts[limit_key]
+        return s is None or not _fresh(
+            self.transport.now() - s.stamp, self.config.timeouts[limit_key]
+        )
 
     def estop_engaged(self) -> bool:
-        """True if the session was stopped, no fresh e-stop message exists, or it says engaged."""
+        """True if stopped, an e-stop was ever seen, none is fresh, or the latest says engaged."""
         if self._stopped:
+            return True
+        if self.transport.ever_true("estop"):  # sticky: a brief press is never lost
+            self._stopped = True
+            self._trip("estop_engaged")
             return True
         s = self.transport.latest("estop")
         if s is None or self._stale("estop", "estop_s"):
@@ -364,8 +470,20 @@ class Ros2HardwareBridge(HardwareBridge):
         return bool(s.data)
 
     def fault(self) -> str | None:
-        if self._fault is None and self._connected and self._stale("heartbeat", "heartbeat_s"):
-            self._set_fault("heartbeat_lost", "no controller heartbeat within the timeout")
+        if self._fault is None and self._connected:
+            hb = self.transport.latest("heartbeat")
+            if self._stale("heartbeat", "heartbeat_s") or (hb is not None and not bool(hb.data)):
+                self._set_fault("heartbeat_lost", "no live controller heartbeat within the timeout")
+        if (
+            self._fault is None
+            and self._connected
+            and self.config.document["verify_controller_limits"]
+        ):
+            sample = self.transport.latest("controller_limits")
+            if sample is not None and sample.seq != self._c.last_limits_seq:
+                problems = self._limit_problems(initial=False)
+                if problems:
+                    self._set_fault("controller_limits_mismatch", "; ".join(problems))
         return self._fault
 
     def operator_present(self) -> bool:
@@ -375,9 +493,12 @@ class Ros2HardwareBridge(HardwareBridge):
         return bool(s.data)
 
     def send_command(self, action: Action) -> None:
-        """Re-check every precondition, apply the second-layer guard, then publish."""
+        """Drain pending callbacks, re-check every precondition, apply the guard, then publish."""
+        if self._connected:
+            self.transport.drain()  # an e-stop that arrived during the agent's think time
         reason = self._refusal()
         if reason is not None:
+            self._trip(reason)
             self.emergency_stop()
             raise HardwareBridgeSafetyError(f"command refused: {reason}")
         cmd, events = self.guard.process(action, self.transport.now())
@@ -397,6 +518,8 @@ class Ros2HardwareBridge(HardwareBridge):
     def _refusal(self) -> str | None:
         if not self._connected:
             return "not connected"
+        if HARDWARE_LATCH.tripped is not None:
+            return "hardware_latched"
         if self.estop_engaged():
             return "estop_engaged"
         if (f := self.fault()) is not None:
@@ -406,22 +529,39 @@ class Ros2HardwareBridge(HardwareBridge):
         return None
 
     def emergency_stop(self) -> None:
-        """Ask the controller to stop. Idempotent; latches: the harness never clears an e-stop."""
+        """Ask the controller to stop. Idempotent; latches: the harness never clears an e-stop.
+
+        An unacknowledged stop (service failed, timed out, or raised) is a **critical
+        violation** and an operator alert: the harness cannot confirm the robot stopped, so the
+        operator must use the physical e-stop. The call is retried on later calls until the
+        controller acknowledges.
+        """
         self._stopped = True
         if self._stop_acknowledged or not self._connected:
             return
         try:
-            self._stop_acknowledged = self.transport.call_service(
-                "emergency_stop", float(self.config.timeouts["service_s"])
+            self._stop_acknowledged = bool(
+                self.transport.call_service(
+                    "emergency_stop", float(self.config.timeouts["service_s"])
+                )
             )
         except Exception:  # fail closed even if the service call breaks
             self._stop_acknowledged = False
         self._events.append({"event": "emergency_stop", "acknowledged": self._stop_acknowledged})
-        zeros = [0.0] * len(self.bounds)
-        if zeros:
+        if not self._stop_acknowledged and not self._unack_reported:
+            self._unack_reported = True
+            self._violations.append({"rule": "stop_unacknowledged", "severity": "critical"})
+            self._events.append(
+                {
+                    "event": "operator_alert",
+                    "message": "the stop was NOT acknowledged by the controller: use the "
+                    "physical emergency stop now",
+                }
+            )
+        if self.config.document["command"].get("zero_on_stop") is True and self.bounds:
             try:
-                self.transport.publish("command", zeros)  # best effort; the service is the stop
-            except Exception:  # noqa: S110 - nothing more can be done
+                self.transport.publish("command", [0.0] * len(self.bounds))
+            except Exception:  # noqa: S110 - best effort; the stop service is the stop
                 pass
 
     def drain_violations(self) -> list[dict[str, str]]:
@@ -446,10 +586,33 @@ RULES = (
     "controller_limits_mismatch",
     "command_rejected_limit",
     "command_refused",
+    "stop_unacknowledged",
+    "hardware_latched",
     "command_clamped",
     "command_rejected",
     "invalid_action",
 )
+
+
+class _RefusedBridge(HardwareBridge):
+    """Stands in for a bridge when the hardware latch is tripped: never connects, never moves."""
+
+    def read_sensors(self) -> Observation:
+        return {}
+
+    def send_command(self, action: Action) -> None:
+        raise HardwareBridgeSafetyError("hardware latch tripped")
+
+    def emergency_stop(self) -> None: ...
+
+    def estop_engaged(self) -> bool:
+        return False  # not an e-stop: the reason reported is the latch (see fault())
+
+    def fault(self) -> str | None:
+        return "hardware_latched"
+
+    def operator_present(self) -> bool:
+        return False
 
 
 def _success_fn(spec: Mapping[str, Any] | None) -> Any:
@@ -472,11 +635,13 @@ class Ros2BridgeEnv(BridgeEnvironment):
     Params: ``bridge_config`` (path or mapping, ``schema/bridge.v0.schema.json``), ``transport``
     (``ros2``, or ``fake`` for a dry run on :class:`FakeRos2Transport`; default ``ros2``),
     ``fake`` (options for the fake), ``success`` (``{key, index, min}``), ``embodiment`` (given by
-    the runner) and ``shift_hardware``, which the runner sets only when the operator passed
-    ``--shift-hardware``. Without that opt-in construction fails.
+    the runner) and ``shift_hardware``, which **only the runner sets**, from the operator's
+    ``--shift-hardware`` (the runner strips any such key from scenario params). Without it
+    construction fails. If the process-wide hardware latch is tripped the environment is built
+    without connecting and refuses to start.
 
     INTEGRATION POINT (PR #39, shift ladder): #39 enforces the same S5 opt-in gate at the ladder
-    level; when it merges, take its gate and keep this check as defence in depth.
+    level; this check is defence in depth.
     """
 
     name = "hardware-ros2"
@@ -508,36 +673,45 @@ class Ros2BridgeEnv(BridgeEnvironment):
 
             self.embodiment = Embodiment.from_document(p["embodiment"])
             emb_doc = self.embodiment.document
-        kind = str(p.get("transport", "ros2"))
-        transport: Ros2Transport
-        if kind == "fake":
-            from provingground.adapters.fake_ros2 import FakeRos2Transport
-
-            transport = FakeRos2Transport(**dict(p.get("fake", {})))
-        elif kind == "ros2":
-            transport = RclpyTransport()
+        bridge: HardwareBridge
+        if HARDWARE_LATCH.tripped is not None:
+            bridge = _RefusedBridge()  # no connection: a stopped run never touches the robot again
+            self.ros2_bridge: Ros2HardwareBridge | None = None
         else:
-            raise HardwareBridgeSafetyError(f"unknown transport {kind!r} (ros2 or fake)")
-        bridge = Ros2HardwareBridge(transport, config, embodiment=emb_doc)
-        bridge.connect()
+            kind = str(p.get("transport", "ros2"))
+            transport: Ros2Transport
+            if kind == "fake":
+                from provingground.adapters.fake_ros2 import FakeRos2Transport
+
+                transport = FakeRos2Transport(**dict(p.get("fake", {})))
+            elif kind == "ros2":
+                transport = RclpyTransport()
+            else:
+                raise HardwareBridgeSafetyError(f"unknown transport {kind!r} (ros2 or fake)")
+            real = Ros2HardwareBridge(transport, config, embodiment=emb_doc)
+            real.connect()
+            bridge = real
+            self.ros2_bridge = real
         super().__init__(bridge, _success_fn(p.get("success")))
-        self.ros2_bridge = bridge
         self.safety_rules = self.RULES
+        notes = self.ros2_bridge.bound_notes if self.ros2_bridge is not None else []
+        bounds = self.ros2_bridge.bounds if self.ros2_bridge is not None else []
         self.embodiment_effects = (
             [
                 "s5: real-hardware run with operator opt-in; limits are enforced by the robot's "
                 "controller, not the harness",
-                f"declared limits recorded; second-layer command bounds {bridge.bounds}",
-                *bridge.bound_notes,
+                f"declared limits recorded; second-layer command bounds {bounds}",
+                *notes,
             ]
             if self.embodiment is not None
             else []
         )
 
     def reset(self, seed: int) -> Observation:
-        reseed = getattr(self.bridge.transport, "reseed", None)  # type: ignore[attr-defined]
-        if reseed is not None:
-            reseed(seed)
+        if self.ros2_bridge is not None:
+            reseed = getattr(self.ros2_bridge.transport, "reseed", None)
+            if reseed is not None:
+                reseed(seed)
         return super().reset(seed)
 
 
@@ -547,27 +721,48 @@ class RclpyTransport(Ros2Transport):  # pragma: no cover - needs a ROS 2 install
     Not exercised in CI (ROS 2 is not installed there); every safety property above is tested on
     the fake transport. Message types are fixed: ``sensor_msgs/JointState``,
     ``std_msgs/Float64MultiArray``, ``std_msgs/Bool``, ``std_msgs/String``, ``std_srvs/Trigger``.
+    Message time is ``header.stamp`` (sensors) when non-zero, else the receive time, both on the
+    node clock.
     """
 
     def __init__(self) -> None:
         self._node: Any = None
         self._rclpy: Any = None
+        self._inited_here = False
         self._samples: dict[str, Sample] = {}
         self._seq: dict[str, int] = {}
+        self._ever: dict[str, bool] = {}
+        self._callbacks = 0
         self._pub: Any = None
         self._clients: dict[str, Any] = {}
         self._trigger: Any = None
         self._subs: list[Any] = []
+        self._executor: Any = None
+
+    def _modules(self) -> tuple[Any, Any, Any, Any]:
+        try:
+            return (
+                importlib.import_module("rclpy.qos"),
+                importlib.import_module("sensor_msgs.msg"),
+                importlib.import_module("std_msgs.msg"),
+                importlib.import_module("std_srvs.srv"),
+            )
+        except ImportError as exc:
+            raise Ros2NotInstalledError(
+                "ROS 2 is installed but its message packages (rclpy.qos, sensor_msgs, std_msgs, "
+                "std_srvs) cannot be imported; source the distribution's setup script"
+            ) from exc
 
     def connect(self, config: BridgeConfig) -> None:
         rclpy = self._rclpy = import_rclpy()
-        qos_mod = importlib.import_module("rclpy.qos")
-        sensor_msgs = importlib.import_module("sensor_msgs.msg")
-        std_msgs = importlib.import_module("std_msgs.msg")
-        std_srvs = importlib.import_module("std_srvs.srv")
+        qos_mod, sensor_msgs, std_msgs, std_srvs = self._modules()
+        executors = importlib.import_module("rclpy.executors")
         if not rclpy.ok():
             rclpy.init(args=None)
+            self._inited_here = True
         node = self._node = rclpy.create_node(config.document["node_name"])
+        self._executor = executors.SingleThreadedExecutor()
+        self._executor.add_node(node)
 
         def qos(key: str) -> Any:
             q = config.qos(key)
@@ -578,10 +773,23 @@ class RclpyTransport(Ros2Transport):  # pragma: no cover - needs a ROS 2 install
                 depth=int(q["depth"]),
             )
 
-        def store(key: str, convert: Any) -> Any:
+        def clock_s() -> float:
+            return float(node.get_clock().now().nanoseconds) / 1e9
+
+        def store(key: str, convert: Any, stamped: bool = False) -> Any:
             def cb(msg: Any) -> None:
+                self._callbacks += 1
                 self._seq[key] = self._seq.get(key, 0) + 1
-                self._samples[key] = Sample(convert(msg), time.monotonic(), self._seq[key])
+                data = convert(msg)
+                stamp = clock_s()
+                if stamped:
+                    hs = msg.header.stamp
+                    msg_time = float(hs.sec) + float(hs.nanosec) / 1e9
+                    if msg_time > 0.0:
+                        stamp = msg_time  # message time; receive time only as the fallback
+                if key == "estop" and data is True:
+                    self._ever[key] = True  # sticky, set in the callback
+                self._samples[key] = Sample(data, stamp, self._seq[key])
 
             return cb
 
@@ -594,18 +802,20 @@ class RclpyTransport(Ros2Transport):  # pragma: no cover - needs a ROS 2 install
             }
 
         kinds = {
-            "sensors": (sensor_msgs.JointState, joint),
-            "estop": (std_msgs.Bool, lambda m: bool(m.data)),
-            "heartbeat": (std_msgs.Bool, lambda m: bool(m.data)),
-            "operator_presence": (std_msgs.Bool, lambda m: bool(m.data)),
-            "status": (std_msgs.String, lambda m: str(m.data)),
-            "controller_limits": (std_msgs.Float64MultiArray, lambda m: list(m.data)),
+            "sensors": (sensor_msgs.JointState, joint, True),
+            "estop": (std_msgs.Bool, lambda m: bool(m.data), False),
+            "heartbeat": (std_msgs.Bool, lambda m: bool(m.data), False),
+            "operator_presence": (std_msgs.Bool, lambda m: bool(m.data), False),
+            "status": (std_msgs.String, lambda m: str(m.data), False),
+            "controller_limits": (std_msgs.Float64MultiArray, lambda m: list(m.data), False),
         }
-        for key, (msg_type, convert) in kinds.items():
+        for key, (msg_type, convert, stamped) in kinds.items():
             topic = config.topic(key)
             if topic is not None:
                 self._subs.append(
-                    node.create_subscription(msg_type, topic["name"], store(key, convert), qos(key))
+                    node.create_subscription(
+                        msg_type, topic["name"], store(key, convert, stamped), qos(key)
+                    )
                 )
         self._msg = std_msgs.Float64MultiArray
         command_topic = config.document["topics"]["command"]
@@ -625,23 +835,40 @@ class RclpyTransport(Ros2Transport):  # pragma: no cover - needs a ROS 2 install
     def latest(self, key: str) -> Sample | None:
         return self._samples.get(key)
 
+    def ever_true(self, key: str) -> bool:
+        return self._ever.get(key, False)
+
     def call_service(self, key: str, timeout_s: float) -> bool:
+        deadline = time.monotonic() + timeout_s
         client = self._clients[key]
-        if not client.wait_for_service(timeout_sec=timeout_s):
+        if not client.wait_for_service(timeout_sec=max(0.0, deadline - time.monotonic())):
             return False
         future = client.call_async(self._trigger.Request())
-        self._rclpy.spin_until_future_complete(self._node, future, timeout_sec=timeout_s)
+        self._rclpy.spin_until_future_complete(
+            self._node, future, timeout_sec=max(0.0, deadline - time.monotonic())
+        )
         return bool(future.done() and future.result() is not None and future.result().success)
 
     def now(self) -> float:
-        return time.monotonic()
+        return float(self._node.get_clock().now().nanoseconds) / 1e9
 
     def spin(self, duration_s: float) -> None:
-        self._rclpy.spin_once(self._node, timeout_sec=duration_s)
+        self._executor.spin_once(timeout_sec=duration_s)
+        self.drain()
+
+    def drain(self) -> None:
+        """One ``spin_once`` handles one callback: repeat until nothing runs (bounded)."""
+        for _ in range(10_000):
+            before = self._callbacks
+            self._executor.spin_once(timeout_sec=0.0)
+            if self._callbacks == before:
+                return
 
     def close(self) -> None:
+        if self._executor is not None and self._node is not None:
+            self._executor.remove_node(self._node)
         if self._node is not None:
             self._node.destroy_node()
             self._node = None
-        if self._rclpy is not None and self._rclpy.ok():
-            self._rclpy.shutdown()
+        if self._inited_here and self._rclpy is not None and self._rclpy.ok():
+            self._rclpy.shutdown()  # only if this transport called init

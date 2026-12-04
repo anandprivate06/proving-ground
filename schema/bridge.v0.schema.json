@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://proving.vexlari.tech/schema/bridge/v0.json",
   "title": "Proving Ground ROS 2 Bridge Config",
-  "description": "Topic, service and QoS names, timeouts and second-layer command limits for the ROS 2 HardwareBridge transport (ADR-0020, docs/hardware-bridge.md). Every number is a [VALIDATE] placeholder chosen by the pilot team; the schema supplies no defaults. The robot's own controller enforces safety limits; nothing here replaces that. ROS 2 distribution facts are [verify].",
+  "description": "Topic, service and QoS names, timeouts and second-layer command limits for the ROS 2 HardwareBridge transport (ADR-0020, docs/hardware-bridge.md). Every number is a [VALIDATE] placeholder chosen by the pilot team; the schema supplies no defaults. The robot's own controller enforces safety limits; nothing here replaces that. ROS 2 distribution facts are [verify]. Numbers must be finite; `estop`, `heartbeat` and `operator_presence` must use reliable QoS, and `heartbeat` keep_last depth 1 (a deeper queue could replay stale heartbeats) [VALIDATE].",
   "type": "object",
   "additionalProperties": false,
   "patternProperties": {
@@ -37,7 +37,8 @@
     "control_period_s": {
       "type": "number",
       "exclusiveMinimum": 0,
-      "description": "Time the bridge spins/waits per control step."
+      "description": "Time the bridge spins/waits per control step. Upper bound is a sanity cap [VALIDATE].",
+      "maximum": 10
     },
     "qos_defaults": {
       "type": "object",
@@ -449,27 +450,32 @@
         "heartbeat_s": {
           "type": "number",
           "exclusiveMinimum": 0,
-          "description": "Maximum age of the last heartbeat."
+          "description": "Maximum age of the last heartbeat. Upper bound is a sanity cap [VALIDATE].",
+          "maximum": 60
         },
         "estop_s": {
           "type": "number",
           "exclusiveMinimum": 0,
-          "description": "Maximum age of the last e-stop message."
+          "description": "Maximum age of the last e-stop message. Upper bound is a sanity cap [VALIDATE].",
+          "maximum": 60
         },
         "operator_s": {
           "type": "number",
           "exclusiveMinimum": 0,
-          "description": "Maximum age of the last operator-presence message."
+          "description": "Maximum age of the last operator-presence message. Upper bound is a sanity cap [VALIDATE].",
+          "maximum": 60
         },
         "sensor_s": {
           "type": "number",
           "exclusiveMinimum": 0,
-          "description": "Maximum age of the last sensor message."
+          "description": "Maximum age of the last sensor message. Upper bound is a sanity cap [VALIDATE].",
+          "maximum": 60
         },
         "service_s": {
           "type": "number",
           "exclusiveMinimum": 0,
-          "description": "Timeout for the e-stop service call."
+          "description": "Timeout for the e-stop service call. Upper bound is a sanity cap [VALIDATE].",
+          "maximum": 60
         }
       }
     },
@@ -505,14 +511,20 @@
               "number",
               "null"
             ],
-            "exclusiveMinimum": 0
+            "exclusiveMinimum": 0,
+            "maximum": 1000000
           },
           "description": "Optional extra max |value| per command index (null: none). The tighter of this and the manifest limit applies."
         },
         "max_rate_hz": {
           "type": "number",
           "exclusiveMinimum": 0,
-          "description": "Second-layer command rate limit."
+          "description": "Second-layer command rate limit. Upper bound is a sanity cap [VALIDATE].",
+          "maximum": 10000
+        },
+        "zero_on_stop": {
+          "type": "boolean",
+          "description": "Optional, off unless true: after the stop service, also publish an all-zero command. Off by default because a zero command is not a safe stop for every controller (in `effort` mode zero torque can collapse a loaded joint) [VALIDATE]. The stop service is the stop."
         }
       }
     },
@@ -544,7 +556,8 @@
         "max_consecutive_rejections": {
           "type": "integer",
           "minimum": 1,
-          "description": "Controller rejections in a row after which the run fails closed."
+          "description": "Controller rejections in a row after which the run fails closed.",
+          "maximum": 1000
         }
       }
     },
@@ -555,7 +568,8 @@
     "limit_tolerance": {
       "type": "number",
       "minimum": 0,
-      "description": "Relative tolerance when comparing reported and declared limits."
+      "description": "Relative tolerance when comparing reported and declared limits. Upper bound is a sanity cap [VALIDATE].",
+      "maximum": 1
     }
   }
 }

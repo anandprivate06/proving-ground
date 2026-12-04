@@ -21,6 +21,7 @@ from provingground.adapters.ros2 import BridgeConfig, Ros2Transport, Sample
 INJECTIONS = (
     "estop",
     "heartbeat_loss",
+    "heartbeat_false",
     "sensor_loss",
     "operator_leaves",
     "reject_commands",
@@ -47,8 +48,9 @@ class FakeRos2Transport(Ros2Transport):
         latency_ticks: int = 0,
         inject_at: Mapping[str, int] | None = None,
         reported_limits: Sequence[float] | None = None,
+        pulse_at: Mapping[str, int] | None = None,
     ) -> None:
-        for k in inject_at or {}:
+        for k in [*(inject_at or {}), *(pulse_at or {})]:
             if k not in INJECTIONS:
                 raise ValueError(f"unknown injection {k!r} (one of {', '.join(INJECTIONS)})")
         self.n = n_joints
@@ -60,6 +62,9 @@ class FakeRos2Transport(Ros2Transport):
         self.noise_std = noise_std
         self.latency_ticks = latency_ticks
         self.inject_at = dict(inject_at or {})
+        self.pulse_at = dict(pulse_at or {})  # injection active for exactly one tick
+        self._async: list[str] = []
+        self._ever: dict[str, bool] = {}
         self.seed = seed
         self._rng = random.Random(seed)
         self._t = 0.0
@@ -84,6 +89,17 @@ class FakeRos2Transport(Ros2Transport):
         if name not in INJECTIONS:
             raise ValueError(f"unknown injection {name!r}")
         self.flags[name] = on
+
+    def report_limits(self, limits: Sequence[float]) -> None:
+        """The controller publishes a new limits message now (for periodic re-check tests)."""
+        self._put("controller_limits", list(limits))
+
+    def inject_async(self, name: str) -> None:
+        """Queue an injection that arrives *between* control ticks: it is delivered when the
+        bridge next drains callbacks (or spins), like a message arriving during agent think time."""
+        if name not in INJECTIONS:
+            raise ValueError(f"unknown injection {name!r}")
+        self._async.append(name)
 
     def reseed(self, seed: int) -> None:
         """Reset the simulated robot's state and noise for a new episode (e-stop state kept)."""
@@ -128,9 +144,30 @@ class FakeRos2Transport(Ros2Transport):
     def now(self) -> float:
         return self._t
 
+    def drain(self) -> None:
+        """Deliver queued asynchronous injections now, without advancing the clock."""
+        if not self._async:
+            return
+        for name in self._async:
+            self.flags[name] = True
+        self._async.clear()
+        if self.flags["estop"]:
+            self.stopped = True
+            self._pending.clear()
+            self.vel = [0.0] * self.n
+        self._put("estop", bool(self.flags["estop"]))
+        if self.flags["operator_leaves"]:
+            self._put("operator_presence", False)
+
+    def ever_true(self, key: str) -> bool:
+        return self._ever.get(key, False)
+
     def spin(self, duration_s: float) -> None:
+        self.drain()
         self._tick += 1
         self._t += duration_s
+        for name, at in self.pulse_at.items():
+            self.flags[name] = self._tick == at  # on for one tick only
         for name, at in self.inject_at.items():
             if self._tick == at:
                 self.flags[name] = True
@@ -167,6 +204,8 @@ class FakeRos2Transport(Ros2Transport):
         self.pos = [p + v * dt for p, v in zip(self.pos, self.vel, strict=True)]
 
     def _put(self, key: str, data: Any) -> None:
+        if key == "estop" and data is True:
+            self._ever[key] = True
         self._seq[key] = self._seq.get(key, 0) + 1
         self._samples[key] = Sample(data, self._t, self._seq[key])
 
@@ -185,7 +224,7 @@ class FakeRos2Transport(Ros2Transport):
                 },
             )
         if not self.flags["heartbeat_loss"]:
-            self._put("heartbeat", True)
+            self._put("heartbeat", not self.flags["heartbeat_false"])
         self._put("estop", bool(self.flags["estop"]))
         if not self.flags["operator_leaves"]:
             self._put("operator_presence", True)

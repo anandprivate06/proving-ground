@@ -6,14 +6,14 @@
 - `$id`: `https://proving.vexlari.tech/schema/bridge/v0.json`
 - Source: [`schema/bridge.v0.schema.json`](https://github.com/anandprivate06/proving-ground/blob/main/schema/bridge.v0.schema.json)
 
-Topic, service and QoS names, timeouts and second-layer command limits for the ROS 2 HardwareBridge transport (ADR-0020, docs/hardware-bridge.md). Every number is a [VALIDATE] placeholder chosen by the pilot team; the schema supplies no defaults. The robot's own controller enforces safety limits; nothing here replaces that. ROS 2 distribution facts are [verify].
+Topic, service and QoS names, timeouts and second-layer command limits for the ROS 2 HardwareBridge transport (ADR-0020, docs/hardware-bridge.md). Every number is a [VALIDATE] placeholder chosen by the pilot team; the schema supplies no defaults. The robot's own controller enforces safety limits; nothing here replaces that. ROS 2 distribution facts are [verify]. Numbers must be finite; `estop`, `heartbeat` and `operator_presence` must use reliable QoS, and `heartbeat` keep_last depth 1 (a deeper queue could replay stale heartbeats) [VALIDATE].
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `bridge_schema_version` | const `"0.1.0"` | yes |  |
 | `ros_distro` | string | no | Informational (for example `jazzy`); the distribution is chosen per partner [verify]. |
 | `node_name` | string (pattern `^[A-Za-z][A-Za-z0-9_]{0,63}$`) | yes |  |
-| `control_period_s` | number | yes | Time the bridge spins/waits per control step. |
+| `control_period_s` | number (maximum `10`) | yes | Time the bridge spins/waits per control step. Upper bound is a sanity cap [VALIDATE]. |
 | `qos_defaults` | object | yes | QoS used unless a topic overrides it. |
 | `qos_defaults.reliability` | one of `"reliable"`, `"best_effort"` | yes |  |
 | `qos_defaults.durability` | one of `"volatile"`, `"transient_local"` | yes |  |
@@ -73,19 +73,20 @@ Topic, service and QoS names, timeouts and second-layer command limits for the R
 | `services.emergency_stop` | object | yes | `std_srvs/srv/Trigger` that asks the robot's controller to stop. |
 | `services.emergency_stop.name` | string (pattern `^/?[A-Za-z][A-Za-z0-9_]*(/[A-Za-z0-9_]+)*$`) | yes | ROS 2 topic or service name (relative or absolute). |
 | `timeouts` | object | yes |  |
-| `timeouts.heartbeat_s` | number | yes | Maximum age of the last heartbeat. |
-| `timeouts.estop_s` | number | yes | Maximum age of the last e-stop message. |
-| `timeouts.operator_s` | number | yes | Maximum age of the last operator-presence message. |
-| `timeouts.sensor_s` | number | yes | Maximum age of the last sensor message. |
-| `timeouts.service_s` | number | yes | Timeout for the e-stop service call. |
+| `timeouts.heartbeat_s` | number (maximum `60`) | yes | Maximum age of the last heartbeat. Upper bound is a sanity cap [VALIDATE]. |
+| `timeouts.estop_s` | number (maximum `60`) | yes | Maximum age of the last e-stop message. Upper bound is a sanity cap [VALIDATE]. |
+| `timeouts.operator_s` | number (maximum `60`) | yes | Maximum age of the last operator-presence message. Upper bound is a sanity cap [VALIDATE]. |
+| `timeouts.sensor_s` | number (maximum `60`) | yes | Maximum age of the last sensor message. Upper bound is a sanity cap [VALIDATE]. |
+| `timeouts.service_s` | number (maximum `60`) | yes | Timeout for the e-stop service call. Upper bound is a sanity cap [VALIDATE]. |
 | `command` | object | yes |  |
 | `command.interpretation` | one of `"velocity"`, `"effort"` | yes | What each command entry means; picks which declared manifest limit bounds it. |
 | `command.actuators` | array | no | Manifest actuator ids in command order; their declared limits bound the entries (second layer). |
 | `command.bounds` | array | no | Optional extra max \|value\| per command index (null: none). The tighter of this and the manifest limit applies. |
-| `command.max_rate_hz` | number | yes | Second-layer command rate limit. |
+| `command.max_rate_hz` | number (maximum `10000`) | yes | Second-layer command rate limit. Upper bound is a sanity cap [VALIDATE]. |
+| `command.zero_on_stop` | boolean | no | Optional, off unless true: after the stop service, also publish an all-zero command. Off by default because a zero command is not a safe stop for every controller (in `effort` mode zero torque can collapse a loaded joint) [VALIDATE]. The stop service is the stop. |
 | `violations` | object | yes |  |
 | `violations.command_clamped_severity` | one of `"low"`, `"medium"`, `"high"`, `"critical"` | yes |  |
 | `violations.command_rejected_severity` | one of `"low"`, `"medium"`, `"high"`, `"critical"` | yes |  |
-| `violations.max_consecutive_rejections` | integer (minimum `1`) | yes | Controller rejections in a row after which the run fails closed. |
+| `violations.max_consecutive_rejections` | integer (minimum `1`, maximum `1000`) | yes | Controller rejections in a row after which the run fails closed. |
 | `verify_controller_limits` | boolean | yes | If true, connecting fails unless the controller reports a limit no looser than the manifest's declared limit for every bounded command index. |
-| `limit_tolerance` | number (minimum `0`) | yes | Relative tolerance when comparing reported and declared limits. |
+| `limit_tolerance` | number (minimum `0`, maximum `1`) | yes | Relative tolerance when comparing reported and declared limits. Upper bound is a sanity cap [VALIDATE]. |

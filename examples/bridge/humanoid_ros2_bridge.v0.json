@@ -23,7 +23,10 @@
       }
     },
     "heartbeat": {
-      "name": "/robot/controller_heartbeat"
+      "name": "/robot/controller_heartbeat",
+      "qos": {
+        "depth": 1
+      }
     },
     "operator_presence": {
       "name": "/operator/presence"
@@ -71,5 +74,5 @@
   },
   "verify_controller_limits": true,
   "limit_tolerance": 0.0,
-  "x-notes": "[VALIDATE] GENERIC EXAMPLE. Every name and number is an illustrative placeholder to be replaced with the partner's values and reviewed with a robotics-safety expert; none is a recommendation. The robot's own controller enforces safety limits; these command bounds (taken from the manifest's declared torque limits) are a second layer only. ROS 2 facts are [verify]."
+  "x-notes": "[VALIDATE] GENERIC EXAMPLE. Every name and number is an illustrative placeholder to be replaced with the partner's values and reviewed with a robotics-safety expert; none is a recommendation. The robot's own controller enforces safety limits; these command bounds (taken from the manifest's declared torque limits) are a second layer only. ROS 2 facts are [verify]. The e-stop, heartbeat and operator topics must be reliable; the heartbeat queue must be depth 1; the controller must have its own command watchdog (deadman)."
 }
