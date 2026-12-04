@@ -1,4 +1,4 @@
-"""Generate docs/reference/{scorecard,suite}[-v1].md from the JSON Schemas.
+"""Generate docs/reference/{scorecard,suite}[-v1, -v1.1].md from the JSON Schemas.
 
 Usage: python scripts/gen_schema_docs.py [--check]
 """
@@ -16,6 +16,7 @@ TARGETS = {
     "suite.v0.schema.json": ("reference/suite.md", "Suite schema reference"),
     "scorecard.v1.schema.json": ("reference/scorecard-v1.md", "Scorecard v1 schema reference"),
     "suite.v1.schema.json": ("reference/suite-v1.md", "Suite v1 schema reference"),
+    "suite.v1.1.schema.json": ("reference/suite-v1.1.md", "Suite v1.1 schema reference"),
     "vc/scorecard-credential.v1.schema.json": (
         "reference/scorecard-credential-v1.md",
         "Scorecard credential v1 schema reference",
@@ -51,6 +52,8 @@ def _walk(
     for name, child in target.get("properties", {}).items():
         _walk(child, f"{path}.{name}" if path else name, name in req, defs, rows)
     items = target.get("items")
+    if isinstance(items, dict) and "$ref" in items:
+        items = defs[items["$ref"].split("/")[-1]]
     if isinstance(items, dict) and items.get("type") == "object":
         _walk_items(items, f"{path}[]", defs, rows)
 

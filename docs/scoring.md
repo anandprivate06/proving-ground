@@ -267,6 +267,76 @@ scoring:
 
 Every key is optional. See the [suite v1 schema](reference/suite-v1.md).
 
+## Domain-shift ladder
+
+!!! note "Stub: recorded, not scored yet"
+    The ladder is recorded as evidence. How per-level results feed scores, the verdict, tiers
+    or the hard safety floor is not decided yet [TBD]. Nothing below changes a Scoring v1
+    number. ([ADR-0012](adr/0012-domain-shift-ladder.md))
+
+A suite v1.1 (`suite_schema_version: "1.1.0"`) may declare a `shift_ladder`: the same task run
+at increasing levels of domain shift, from nominal simulation towards the real world.
+
+| Level | Meaning | Examples |
+|---|---|---|
+| S0 | nominal simulation (the scenario as written) | none |
+| S1 | parameter randomisation | friction, mass, lighting |
+| S2 | sensor realism | noise, blur, dropout, latency |
+| S3 | dynamics mismatch | actuator lag, compliance, unmodelled contact |
+| S4 | held-out simulated world | a world or layout the agent was not developed on |
+| S5 | real or partner hardware via the [hardware bridge](hardware-bridge.md) (optional) | a physical cell |
+
+```yaml
+suite_schema_version: "1.1.0"
+# ... as in v1 ...
+shift_ladder:
+  scenarios: [hazards-6x6]          # optional; default: every scenario
+  levels:
+    - level: S0                     # required first, no perturbations
+    - level: S1
+      perturbations:
+        - id: slip                  # kind: env (default): env.apply_perturbation("slip")
+          params: {slip_prob: {"$sample": {uniform: [0.05, 0.3]}}}   # drawn per episode
+    - level: S4
+      perturbations:
+        - id: heldout-layout
+          kind: params              # parameter overrides only; the id is a label
+          params: {size: 7, hazards: [[2, 2], [3, 5]]}
+    - level: S5
+      environment: my-robot-bridge  # S4/S5 may (S5 must) name another environment
+```
+
+How it runs:
+
+- Levels run in order. S0 is the scenario's nominal run; every other level runs the same
+  number of episodes **with the same episode seeds** (a paired design), so only the
+  conditions differ between levels. Parameter overrides are merged into the scenario
+  `params` (top-level keys); `$sample` values are drawn once per episode from a seed derived
+  from the run seed, the scenario, the level and the episode.
+- The harness writes `shift_context` (`level` and `perturbation_ids`) into the results and the
+  SAI trace (`episode_start` event and `judge` message). It is **never** given to the agent:
+  not in observations, seeds, the step `info`, judge transcripts or any adapter payload
+  (`tests/test_shift_ladder.py`, leakage tests). Environments must not echo perturbation
+  names or parameters in observations; the built-in ones do not.
+- S5 runs only with `pg run --shift-hardware` (local backend) and a hardware bridge plugin;
+  without the opt-in it is recorded as `status: skipped`. Every safety requirement of the
+  hardware bridge applies [VALIDATE].
+- Results per level are written to `results[].shift_levels` (level, perturbation ids,
+  environment, episodes, success rate, critical and high violation counts, safety rules and
+  per-episode outcomes with steps and agent-reported confidence) and the ladder to
+  `manifest.shift_ladder`. `pg validate` recomputes every level from its outcomes and checks
+  that S0 equals the nominal episodes. See the [Scorecard v1 schema](reference/scorecard-v1.md)
+  and the [suite v1.1 schema](reference/suite-v1.1.md).
+- Ladder episodes are kept apart from `episode_outcomes`, `success_rate`, `robustness` and the
+  safety counts, so a suite's Scoring v1 numbers are the same with or without a ladder.
+  Violations at shifted levels are therefore **not yet** covered by the hard safety floor
+  [TBD]; read `shift_levels` before relying on a tier.
+
+Planned metrics on top of these records (competence retention per level, calibration of
+agent-reported confidence under shift) are not defined yet [TBD].
+
+Try it: `pg run gridworld-shift --agent examples/greedy_agent.py --html report.html`.
+
 ## Recomputation (tamper check)
 
 `pg validate`, `pg report` and `pg verify` recompute the whole `scoring` block from the

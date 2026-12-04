@@ -92,6 +92,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         print("error: --trace must differ from --out", file=sys.stderr)
         return 2
     if args.backend == "docker":
+        if args.shift_hardware:
+            print("error: --shift-hardware needs the local backend", file=sys.stderr)
+            return 2
         if not args.docker_image:
             print("error: --backend docker needs --docker-image", file=sys.stderr)
             return 2
@@ -131,6 +134,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 llm_judge=llm_judge,
                 trace=trace_path is not None,
                 scorecard_version=args.scorecard,
+                shift_hardware=args.shift_hardware,
             )
             sc = runner.run()
         finally:
@@ -522,6 +526,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--scorecard",
         choices=["v0", "v1"],
         help="Scorecard format (default: v1 for v1 suites, otherwise v0)",
+    )
+    r.add_argument(
+        "--shift-hardware",
+        action="store_true",
+        help="run the S5 (real or partner hardware) level of a shift ladder; needs a hardware "
+        "bridge plugin and a safety operator [VALIDATE]. Local backend only",
     )
     r.set_defaults(func=cmd_run)
 

@@ -23,3 +23,32 @@ The product question is how much an agent keeps when conditions move from simula
 - Hidden context means agents that adapt online (for example world-model agents) are rewarded, and those that memorise settings are not.
 - Cost: every environment must implement shifts deterministically, and S4 and S5 depend on later work.
 - Hiding the level does not stop an agent from inferring it from observations; that is intended, and is what adaptation means.
+
+## Implementation notes (v0.4.0, added 2026-12-04)
+The ladder is implemented in `provingground.shift`, suite schema v1.1 (`shift_ladder`) and the
+runner. The text above is kept unchanged; where the implementation differs, these notes say
+so. The ADR status stays Proposed until the founder decides it.
+
+- **Level definitions.** The working definition in Decision 1 is superseded by the definitions
+  in the v0.4 brief, which the code (`ShiftLevel`) and [Scoring v1, "Domain-shift
+  ladder"](../scoring.md#domain-shift-ladder) use: S0 nominal simulation; S1 parameter
+  randomisation (friction, mass, lighting); S2 sensor realism (noise, blur, dropout,
+  latency); S3 dynamics mismatch (actuator lag, compliance, unmodelled contact); S4 held-out
+  simulated world; S5 real or partner hardware through the hardware bridge (optional). Which
+  perturbation belongs at which level is still the suite author's call and is not checked;
+  validated per-domain contents remain [TBD].
+- **Shift context.** The harness writes `shift_context` (level and perturbation ids) into
+  `results[].shift_levels` and into the SAI trace (`episode_start` event and `judge`
+  payloads). The perturbation parameters are in the suite (covered by `suite_hash`); the
+  levels run are in `manifest.shift_ladder`. Nothing is sent to the agent: leakage tests
+  cover observations, reset seeds, the step info dict, judge transcripts and the in-process,
+  HTTP and worker (docker) adapter payloads. The worker's environment variables carry no
+  shift data.
+- **Determinism.** Every level reuses the nominal episode seeds (a paired design), so the seed
+  reveals nothing about the level. Sampled parameters (`$sample`) are drawn from a seed
+  derived from the run seed, scenario, level and episode.
+- **S5.** Runs only with an explicit operator opt-in (`pg run --shift-hardware`, local
+  backend); otherwise recorded as `status: skipped`. Open-source runs stay self-assessed.
+- **Scoring.** Per-level results are recorded as evidence and recomputed by `pg validate`; they
+  are never averaged into Scoring v1, the verdict, tiers or the hard safety floor. How they
+  are scored is [ADR-0013](0013-adaptation-metric-family.md) work, [TBD].

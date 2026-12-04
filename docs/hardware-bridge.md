@@ -49,6 +49,15 @@ the operator's identity outside the Scorecard, and do not publish Scorecards of 
 as verified: open-source runs are self-assessed
 ([ADR-0008](adr/0008-self-assessed-vs-verified.md)).
 
+## Domain-shift level S5
+
+A suite v1.1 `shift_ladder` may end with level S5 (real or partner hardware) naming a bridge
+environment registered by your plugin (`environment: my-arm`). The runner runs S5 only when
+the operator passes `pg run --shift-hardware` (local backend); otherwise the level is recorded
+as skipped. The S5 episodes reuse the nominal seeds, and the agent is not told that it is on
+hardware. See [Scoring v1, "Domain-shift ladder"](scoring.md#domain-shift-ladder). Every
+safety requirement above still applies **[VALIDATE]**.
+
 ## Not done
 Drivers, latency compensation, hardware-in-the-loop timing guarantees, operator-presence
 hardware, and any validation. Roadmap R3 **[VALIDATE]**.
