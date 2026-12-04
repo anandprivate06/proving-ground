@@ -57,6 +57,11 @@
               "required": [
                 "shift_ladder"
               ]
+            },
+            {
+              "required": [
+                "adaptation"
+              ]
             }
           ]
         }
@@ -178,6 +183,9 @@
     },
     "shift_ladder": {
       "$ref": "#/$defs/shift_ladder"
+    },
+    "adaptation": {
+      "$ref": "#/$defs/adaptation_config"
     },
     "scenarios": {
       "type": "array",
@@ -536,6 +544,31 @@
               }
             }
           }
+        }
+      }
+    },
+    "adaptation_config": {
+      "description": "Settings of the adaptation metrics (ADR-0013). Every value is a placeholder [VALIDATE]; a metric whose setting is missing is reported unavailable, never computed with an invented default.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "overconfidence_threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Confidence at or above which a failed episode counts as overconfident [VALIDATE]."
+        },
+        "recovery_fraction": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "description": "Adaptation speed target: the fraction of S0 success to recover [VALIDATE]."
+        },
+        "calibration_bins": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Equal-width confidence bins for the expected calibration error [VALIDATE]."
         }
       }
     }

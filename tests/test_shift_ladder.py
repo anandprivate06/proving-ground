@@ -221,13 +221,15 @@ def test_suite_v1_1_is_v1_plus_the_ladder() -> None:
             ("$defs", "shift_ladder"),
             ("$defs", "shift_level"),
             ("$defs", "shift_perturbation"),
+            ("properties", "adaptation"),
+            ("$defs", "adaptation_config"),
             ("$defs", "sample_value"),
             ("$defs", "sample_spec"),
         ],
     )
     anyof = rest["allOf"][0]["then"]["not"]["anyOf"]
-    assert anyof[-1] == {"required": ["shift_ladder"]}
-    anyof.pop()
+    assert anyof[-2:] == [{"required": ["shift_ladder"]}, {"required": ["adaptation"]}]
+    del anyof[-2:]
     for key in ("$id", "description"):
         rest[key] = v1[key]
     rest["properties"]["suite_schema_version"] = v1["properties"]["suite_schema_version"]
@@ -244,6 +246,10 @@ def test_scorecard_v1_1_is_v1_plus_the_ladder_and_the_embodiment_block() -> None
             ("properties", "manifest", "properties", "shift_ladder"),
             ("properties", "manifest", "properties", "trace", "properties", "sai_wm"),
             ("properties", "manifest", "properties", "embodiment"),
+            ("properties", "adaptation"),
+            ("$defs", "adaptation"),
+            ("$defs", "adaptation_level"),
+            ("$defs", "adaptation_metric"),
             (*eo, "properties", "episode"),
             ("properties", "results", "items", "properties", "shift_levels"),
             ("$defs", "shift_level_id"),

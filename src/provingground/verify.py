@@ -106,3 +106,61 @@ def verify_scorecard(scorecard: Mapping[str, Any], public_key_pem: bytes) -> str
     raw = _b64url(str(sig.get("value", "")))
     verify_signature_bytes(sig.get("alg"), raw, signing_input(scorecard), public_key_pem)
     return str(sig.get("key_id"))
+
+
+def self_sign(
+    scorecard: Mapping[str, Any], private_key_pem: bytes, *, key_id: str, verify_url: str
+) -> dict[str, Any]:
+    """Return a copy of a Scorecard v1/v1.1 signed with your own key (ES256 for a P-256 key,
+    PS256 for an RSA key). It stays **self-assessed** (tier claim at most 1): only a key pinned
+    in this package can make a Scorecard VEXLARI-verified.
+
+    ``scoring`` is recomputed with ``signature_expected: true`` (part of the signed data and of
+    the Auditability score), and so is the reported ``adaptation`` block, which quotes the tier
+    claim. Needs the ``verify`` extra (``cryptography``).
+    """
+    import copy
+
+    from provingground.scoring import ScoringConfig, compute_scoring
+    from provingground.scoring.adaptation import AdaptationConfig, compute_adaptation
+
+    try:
+        hashes = importlib.import_module("cryptography.hazmat.primitives.hashes")
+        serialization = importlib.import_module("cryptography.hazmat.primitives.serialization")
+        ec = importlib.import_module("cryptography.hazmat.primitives.asymmetric.ec")
+        padding = importlib.import_module("cryptography.hazmat.primitives.asymmetric.padding")
+        rsa = importlib.import_module("cryptography.hazmat.primitives.asymmetric.rsa")
+        utils = importlib.import_module("cryptography.hazmat.primitives.asymmetric.utils")
+    except ImportError as exc:  # pragma: no cover - depends on installed extras
+        raise SignatureError(
+            "install the verify extra: pip install 'provingground[verify]'"
+        ) from exc
+    if "scoring" not in scorecard:
+        raise SignatureError("only Scorecard v1 / v1.1 can be self-signed (no scoring block)")
+    if scorecard["scoring"].get("assessment") != "self-assessed":
+        raise SignatureError("only a self-assessed Scorecard can be self-signed")
+    key = serialization.load_pem_private_key(private_key_pem, password=None)
+    sc = copy.deepcopy(dict(scorecard))
+    sc.pop("signature", None)
+    config = ScoringConfig.from_scorecard(sc["scoring"]["config"])
+    sc["scoring"] = compute_scoring(sc, config, signature_expected=True)
+    if "adaptation" in sc:
+        block = compute_adaptation(sc, AdaptationConfig.from_mapping(sc["adaptation"]["config"]))
+        if block is not None:
+            sc["adaptation"] = block
+    if isinstance(key, ec.EllipticCurvePrivateKey) and key.curve.name == "secp256r1":
+        alg = "ES256"
+    elif isinstance(key, rsa.RSAPrivateKey):
+        alg = "PS256"
+    else:
+        raise SignatureError("self-signing needs a P-256 EC key (ES256) or an RSA key (PS256)")
+    sc["signature"] = {"alg": alg, "key_id": key_id, "value": "", "verify_url": verify_url}
+    data = signing_input(sc)
+    if alg == "ES256":
+        r, s = utils.decode_dss_signature(key.sign(data, ec.ECDSA(hashes.SHA256())))
+        raw = r.to_bytes(32, "big") + s.to_bytes(32, "big")
+    else:
+        pss = padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=hashes.SHA256.digest_size)
+        raw = key.sign(data, pss, hashes.SHA256())
+    sc["signature"]["value"] = b64url_encode(raw)
+    return sc

@@ -48,6 +48,19 @@ jobs:
           uv run pg validate /tmp/manip.json
           uv run pg validate /tmp/pp.json
           uv run pg validate /tmp/loco.json
+      - name: R3.5 demo (humanoid-adaptation), timed, signed and verified
+        run: |
+          start=$(date +%s)
+          uv run pg run humanoid-adaptation --agent examples/humanoid_adaptation_agent.py --out /tmp/humanoid.json --html /tmp/humanoid.html
+          took=$(( $(date +%s) - start ))
+          echo "humanoid-adaptation demo took ${took} s (budget 600 s)"
+          echo "### R3.5 demo: humanoid-adaptation took ${took} s (budget 600 s)" >> "$GITHUB_STEP_SUMMARY"
+          test "$took" -lt 600
+          uv run pg validate /tmp/humanoid.json
+          openssl ecparam -name prime256v1 -genkey -noout -out /tmp/demo-key.pem
+          openssl ec -in /tmp/demo-key.pem -pubout -out /tmp/demo-pub.pem
+          uv run pg sign /tmp/humanoid.json --key /tmp/demo-key.pem --key-id ci-demo --out /tmp/humanoid.signed.json
+          uv run pg verify /tmp/humanoid.signed.json --public-key /tmp/demo-pub.pem
   docs:
     runs-on: ubuntu-latest
     steps:

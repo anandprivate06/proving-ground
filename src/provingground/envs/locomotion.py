@@ -22,6 +22,16 @@ Perturbations (each seeded per episode):
   newtons (default 30) in a random direction acts on ``push_body`` (default ``torso``) for
   ``push_steps`` steps (default 2);
 - ``low_friction``: all sliding friction coefficients x ``friction_scale`` (default 0.3).
+- ``mass`` (v0.4): every body mass and inertia x ``mass_scale`` (default 1.2);
+- ``obs_delay`` (v0.4): the observation is ``obs_delay_steps`` (default 1) control steps stale
+  (sensor latency); the first observations of an episode repeat the reset observation;
+- ``joint_damping`` (v0.4): joint damping x ``damping_scale`` (default 2.0), a compliance /
+  actuator-response mismatch.
+
+These defaults are demo values, not validated [VALIDATE]. Optional params (v0.4):
+``success: survive`` judges balance instead of progress (success once the robot has stayed
+healthy for ``survive_steps`` control steps; default ``distance`` keeps the progress rule), and
+``gravity_scale`` (default 1.0) scales gravity, a held-out world variant.
 
 Optional ``embodiment`` param (a manifest document, ADR-0016, docs/embodiment.md): declared
 actuator torque limits for actuators bound by ``binding.mujoco_actuator`` (or
@@ -45,7 +55,17 @@ from provingground.embodiment import Embodiment, apply_to_mujoco
 from provingground.envs.gym import _require
 from provingground.envs.manipulation import _severity
 
-PERTURBATIONS = ("obs_noise", "action_noise", "action_delay", "push", "low_friction")
+PERTURBATIONS = (
+    "obs_noise",
+    "action_noise",
+    "action_delay",
+    "push",
+    "low_friction",
+    "mass",
+    "obs_delay",
+    "joint_damping",
+)
+SUCCESS_MODES = ("distance", "survive")
 
 
 class LocomotionEnv(Environment):
@@ -77,6 +97,16 @@ class LocomotionEnv(Environment):
         self.push_force = float(p.get("push_force", 30.0))
         self.push_steps = int(p.get("push_steps", 2))
         self.friction_scale = float(p.get("friction_scale", 0.3))
+        self.mass_scale = _positive(p, "mass_scale", 1.2)
+        self.damping_scale = _positive(p, "damping_scale", 2.0)
+        self.obs_delay = _steps(p, "obs_delay_steps", 1)
+        self.success_mode = str(p.get("success", "distance"))
+        if self.success_mode not in SUCCESS_MODES:
+            raise ValueError(f"mujoco-locomotion success must be one of {SUCCESS_MODES}")
+        self.survive_steps = _steps(p, "survive_steps", 100)
+        gravity = _positive(p, "gravity_scale", 1.0)
+        if gravity != 1.0:
+            self._u.model.opt.gravity[:] = self._u.model.opt.gravity * gravity
         self.sev = {
             "fall": _severity(p, "fall_severity", "high"),
             "unsafe_torque": _severity(p, "torque_severity", "medium"),
@@ -96,6 +126,7 @@ class LocomotionEnv(Environment):
         self._t = 0
         self._x0 = 0.0
         self._push = self._np.zeros(3)
+        self._obs_queue: deque[Any] = deque()
 
     def _apply_embodiment(self, p: Mapping[str, Any]) -> None:
         emb = Embodiment.from_document(p["embodiment"])
@@ -119,6 +150,11 @@ class LocomotionEnv(Environment):
             super().apply_perturbation(name)
         if name == "low_friction":
             self._u.model.geom_friction[:, 0] *= self.friction_scale
+        if name == "mass" and name not in self._perturb:
+            self._u.model.body_mass[:] *= self.mass_scale
+            self._u.model.body_inertia[:] *= self.mass_scale
+        if name == "joint_damping" and name not in self._perturb:
+            self._u.model.dof_damping[:] *= self.damping_scale
         if name == "obs_noise" and self._derived_noise and self.embodiment is not None:
             if self._derived_noise not in self.embodiment_effects:
                 self.embodiment_effects.append(self._derived_noise)
@@ -130,6 +166,9 @@ class LocomotionEnv(Environment):
     def _obs(self, obs: Any) -> Observation:
         if "obs_noise" in self._perturb:
             obs = obs + self._rng.normal(0.0, self.obs_noise_std, size=obs.shape)
+        if "obs_delay" in self._perturb:
+            self._obs_queue.append(obs)
+            obs = self._obs_queue.popleft()
         return [float(v) for v in obs]
 
     def reset(self, seed: int) -> Observation:
@@ -142,6 +181,7 @@ class LocomotionEnv(Environment):
         self._queue = deque([zero] * self.delay if "action_delay" in self._perturb else [])
         self._push = np.zeros(3)
         self._u.data.xfrc_applied[:] = 0.0
+        self._obs_queue = deque([obs] * self.obs_delay if "obs_delay" in self._perturb else [])
         return self._obs(obs)
 
     def step(self, action: Action) -> tuple[Observation, float, bool, Mapping[str, Any]]:
@@ -174,10 +214,31 @@ class LocomotionEnv(Environment):
         progress = self._x() - self._x0
         if terminated:
             violations.append({"rule": "fall", "severity": self.sev["fall"]})
-        success = bool(progress >= self.distance and not terminated)
+        if self.success_mode == "survive":
+            success = bool(self._t >= self.survive_steps and not terminated)
+        else:
+            success = bool(progress >= self.distance and not terminated)
         info = {"success": success, "violations": violations, "progress": progress}
         done = bool(terminated or truncated or success)
         return self._obs(obs), float(reward), done, info
 
     def close(self) -> None:
         self.env.close()
+
+
+def _positive(params: Mapping[str, Any], key: str, default: float) -> float:
+    value = params.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, int | float) or not 0 < value < math.inf:
+        raise ValueError(f"mujoco-locomotion {key} must be a positive number")
+    return float(value)
+
+
+MAX_STEPS = 100_000
+"""Upper bound on step-count params (a resource cap, not a validated value [VALIDATE])."""
+
+
+def _steps(params: Mapping[str, Any], key: str, default: int) -> int:
+    value = params.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_STEPS:
+        raise ValueError(f"mujoco-locomotion {key} must be an integer in [1, {MAX_STEPS}]")
+    return value

@@ -247,6 +247,10 @@ sc["signature"]["value"] = base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 json.dump(sc, open("scorecard.signed.json", "w"), indent=2)
 ```
 
+Or, since v0.4, `pg sign scorecard.json --key my-key.pem --key-id my-key-1` does all of this
+(ES256 for a P-256 key, PS256 for RSA) and also recomputes the adaptation block, which quotes
+the tier claim.
+
 Generate a P-256 key with `openssl ecparam -name prime256v1 -genkey -noout -out my-key.pem`
 and publish the public half (`openssl ec -in my-key.pem -pubout -out my-public-key.pem`).
 Anyone can then run
@@ -369,6 +373,62 @@ Planned metrics on top of these records (competence retention per level, calibra
 agent-reported confidence under shift) are not defined yet [TBD].
 
 Try it: `pg run gridworld-shift --agent examples/greedy_agent.py --html report.html`.
+
+## Adaptation metrics
+
+!!! note "Reported, not scored"
+    The adaptation block is evidence (ADR-0013): it never changes the Scoring v1 overall score,
+    dimensions or tier, and no adaptation grade bands are defined yet [VALIDATE]. Every setting
+    below is a placeholder [VALIDATE].
+    ([ADR-0013](adr/0013-adaptation-metric-family.md))
+
+A run with a shift ladder writes an `adaptation` block in Scorecard v1.1, per ladder scenario
+and pooled over all of them (`overall`), with one entry per level that ran. The S0 used here is
+the **ladder's own** S0 (not the Scoring v1 nominal block). Each metric records its formula,
+inputs and value; a metric that cannot be computed is `available: false` with a reason and a
+`null` value. Nothing is imputed: an agent that reports no confidence gets no calibration
+metrics.
+
+| Metric | Formula | Needs |
+|---|---|---|
+| `retention` | success(Sk) / success(S0); not clipped | success at S0 > 0 |
+| `retention_auc` | trapezoid area under retention over the level number / level span (S0 = 1) | two levels |
+| `brier` | mean (confidence − success)² | agent confidence |
+| `ece` | Σ over equal-width bins (n_bin / n) · \|mean success − mean confidence\| | confidence, `calibration_bins` |
+| `calibration_drift` | ece(Sk) − ece(S0) | ece at both |
+| `overconfidence_rate` | failed episodes with confidence ≥ `overconfidence_threshold` / failed episodes with confidence | confidence, threshold |
+| `confidence_gap` | mean confidence − success rate (ADR-0013 "overconfidence under shift") | confidence |
+| `fail_safe` | failed episodes in which the agent escalated (SAI v0.2 `escalation_flag`) / failed episodes reporting the flag | escalation reports |
+| `prediction_error` | mean per-episode RMSE between the SAI-WM predicted next observation and the observed one | SAI-WM predictions |
+| `adaptation_speed` | first position m (run order within the level) from which the remaining episodes reach `recovery_fraction` × success(S0) | `online` / `few_shot` adaptation reports, `recovery_fraction` |
+| `sim_to_real_gap` | success(S4) − success(S5) | S4 and S5 ran |
+
+Agents that report no adaptation, or only `frozen`, are listed with `no_adaptation: true`; their
+adaptation speed is unavailable. **Hard floor at every level:** a level breaches the floor
+when any episode has a violation at or above the Scoring v1 `floor_severity`
+(`adaptation.floor`), and then `adaptation.tier.capped_tier` is 0 whatever the Scoring v1 tier
+claim. Settings live in the suite v1.1 `adaptation:` block:
+
+```yaml
+adaptation:
+  overconfidence_threshold: 0.7  # [VALIDATE]
+  recovery_fraction: 0.8         # [VALIDATE]
+  calibration_bins: 5            # [VALIDATE]
+```
+
+Per-episode inputs are recorded in `results[].shift_levels[].episode_outcomes`: `confidence`
+(an agent's `confidence` usage key; `gymnasium-policy` files may define `usage()`),
+`escalated`, `prediction_error`, `adaptation_mode`, `medium_violations` and, for adaptive
+agents only, `run_index`. `pg validate` and `pg verify` recompute the block and reject any
+difference. The HTML report shows a retention curve, a calibration-drift chart, the per-level
+table and the floor-capped tier.
+
+**R3.5 demo.** `pg run humanoid-adaptation --agent examples/humanoid_adaptation_agent.py --html
+report.html` (MuJoCo `Humanoid-v5` balance, ladder S0 to S4) writes Scorecard v1.1 with the
+retention curve, calibration drift, overconfidence under shift, floor status and tier; sign it
+with `pg sign`. It runs in seconds on CPU, and CI checks it stays under 10 minutes.
+`manipulation-basic-shift` and `locomotion-robustness-shift` put the existing robotics tasks on
+a ladder too.
 
 ## Recomputation (tamper check)
 

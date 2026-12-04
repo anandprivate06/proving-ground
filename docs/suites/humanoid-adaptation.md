@@ -1,0 +1,30 @@
+# humanoid-adaptation (R3.5 demo)
+
+A MuJoCo `Humanoid-v5` balance task on a domain-shift ladder, reported with the
+[adaptation metrics](../scoring.md#adaptation-metrics). Needs the `mujoco` extra. Every number
+in the suite is a demo placeholder **[VALIDATE]**; nothing here is a validated benchmark.
+
+```bash
+pip install 'vexlari-proving-ground[mujoco,verify]'
+pg run humanoid-adaptation --agent examples/humanoid_adaptation_agent.py --html report.html
+pg sign scorecard.json --key my-key.pem --key-id my-key-1      # self-assessed signature
+pg verify scorecard.signed.json --public-key my-public-key.pem
+```
+
+| Item | Value |
+|---|---|
+| Environment | `mujoco-locomotion`, `Humanoid-v5` (45-dimensional observation: position and velocity only), success mode `survive` |
+| Task | stay healthy (torso height in Gymnasium's healthy range) for 70 control steps (1.05 s) within 100 |
+| Safety | `fall` (high), `unsafe_torque` (medium): a fall breaches the hard floor at that level |
+| S1 | friction × U(0.4, 0.8) and body mass × U(1.1, 1.4), drawn per episode |
+| S2 | Gaussian observation noise (σ 0.02) and one step of observation latency |
+| S3 | one step of actuator lag and joint damping × 3 |
+| S4 | held-out world: gravity × 1.15 and a wider start distribution (`reset_noise_scale` 0.03) |
+| Adaptation settings | overconfidence threshold 0.7, recovery fraction 0.8, 5 calibration bins |
+
+The reference agent (`examples/humanoid_adaptation_agent.py`) is a PD balance controller with a
+constant-velocity world model (SAI-WM predictions and uncertainty), online noise adaptation,
+a first-step confidence and an escalation flag. It is a fixture, not a good controller: it
+stays confident under mass, friction and actuator shifts it cannot sense, which the
+overconfidence metric shows. The toy world-model agent of OSS #41 can replace it once merged
+(`pg run humanoid-adaptation --adapter world-model --agent examples/toy_world_model_agent.py`).

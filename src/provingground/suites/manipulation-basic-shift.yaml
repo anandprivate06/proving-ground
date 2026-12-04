@@ -1,0 +1,41 @@
+# Built-in suite v1.1 (needs the `mujoco` extra): the `manipulation-basic` pick-and-place task on
+# a domain-shift ladder. `manipulation-basic` itself is unchanged; this variant adds the ladder
+# and the adaptation metrics (ADR-0012, ADR-0013). Perturbation strengths and adaptation
+# settings are demo placeholders [VALIDATE].
+suite_schema_version: "1.1.0"
+name: manipulation-basic-shift
+version: "0.1.0"
+description: >-
+  The nominal `manipulation-basic` pick-and-place (environment `mujoco-pick-place`) on a
+  domain-shift ladder: a seeded heavier cube and randomised low friction (S1), and a held-out
+  layout with randomised cube and target positions (S4). Same safety rules and thresholds as
+  `manipulation-basic`.
+seed: 2026
+thresholds:
+  min_success_rate: 0.8
+  max_critical_violations: 0
+  min_episodes: 10
+scenarios:
+  - name: nominal-pick-place
+    environment: mujoco-pick-place
+    episodes: 10
+    max_steps: 300
+shift_ladder:
+  levels:
+    - level: S0
+    - level: S1
+      description: Parameter randomisation (cube mass and friction).
+      perturbations:
+        - id: object_mass
+        - id: low_friction
+          params: { friction_scale: { "$sample": { uniform: [0.1, 0.5] } } }
+    - level: S4
+      description: Held-out layout (randomised cube and target positions).
+      perturbations:
+        - id: heldout-layout
+          kind: params
+          params: { randomize_object: true, randomize_target: true }
+adaptation:
+  overconfidence_threshold: 0.7  # [VALIDATE]
+  recovery_fraction: 0.8  # [VALIDATE]
+  calibration_bins: 5  # [VALIDATE]
