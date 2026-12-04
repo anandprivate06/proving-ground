@@ -101,14 +101,21 @@ class ConformanceReport:
         return LEVELS.index(self.level) >= LEVELS.index(level or "basic")
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "level": self.level,
-            "sai_wm": self.sai_wm,
             "messages": self.messages,
             "traces": self.traces,
             "errors": [e.to_dict() for e in self.errors],
-            "wm_errors": [e.to_dict() for e in self.wm_errors],
         }
+        if self.has_v02:  # pure v0.1 streams report exactly what they did before
+            out["sai_wm"] = self.sai_wm
+            out["wm_errors"] = [e.to_dict() for e in self.wm_errors]
+        return out
+
+    @property
+    def has_v02(self) -> bool:
+        """True if the stream holds a SAI v0.2 message (then SAI-WM is reported)."""
+        return "0.2" in self.versions
 
 
 def _parse_ts(value: str) -> datetime | None:

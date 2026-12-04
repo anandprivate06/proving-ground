@@ -299,9 +299,53 @@
         "sampled_params": {
           "type": "object",
           "maxProperties": 64,
-          "description": "Values the harness drew for this episode's `$sample` parameters (suite v1.1)."
+          "description": "Values the harness drew for this episode's `$sample` parameters (suite v1.1).",
+          "additionalProperties": {
+            "$ref": "#/$defs/sample_value"
+          }
         }
       }
+    },
+    "sample_value": {
+      "description": "A sampled parameter value: a scalar, or a list (at most two levels, 64 items each) of scalars.",
+      "anyOf": [
+        {
+          "type": [
+            "null",
+            "boolean",
+            "number"
+          ]
+        },
+        {
+          "type": "string",
+          "maxLength": 256
+        },
+        {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "anyOf": [
+              {
+                "type": [
+                  "boolean",
+                  "number"
+                ]
+              },
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "type": "number"
+                }
+              }
+            ]
+          }
+        }
+      ]
     }
   }
 }

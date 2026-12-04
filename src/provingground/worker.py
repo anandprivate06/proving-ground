@@ -78,6 +78,25 @@ RESPONSE_SCHEMA: dict[str, Any] = {
 }
 
 
+def _json_safe(fields: Any) -> dict[str, Any]:
+    """The agent's SAI v0.2 fields as strict JSON. A value that cannot be encoded (NaN,
+    Infinity, odd objects) becomes ``null`` so the host rejects and logs that field; a bad value
+    never breaks the protocol or kills the worker."""
+    from provingground.sai.trace import ENCODE_ERRORS, plain
+
+    out: dict[str, Any] = {}
+    if not isinstance(fields, dict):
+        return {"sai_extension": None} if fields else {}
+    for key, value in fields.items():
+        try:
+            clean = plain(value)
+            json.dumps(clean, allow_nan=False)
+        except ENCODE_ERRORS:
+            clean = None
+        out[str(key)[:100]] = clean
+    return out
+
+
 def serve(agent_path: str, stdin: IO[bytes], out: IO[bytes], max_bytes: int) -> int:
     from provingground.adapters.gymnasium_policy import GymnasiumPolicyAgent
 
@@ -125,7 +144,7 @@ def serve(agent_path: str, stdin: IO[bytes], out: IO[bytes], max_bytes: int) -> 
                 send({"ok": True})
             else:
                 action = agent.act(req["obs"])
-                ext = dict(agent.sai_extension())
+                ext = _json_safe(agent.sai_extension())
                 send({"ok": True, "action": action, **({"sai": ext} if ext else {})})
         except Exception as exc:
             send({"ok": False, "error": f"{type(exc).__name__}: {exc}"[:2000]})

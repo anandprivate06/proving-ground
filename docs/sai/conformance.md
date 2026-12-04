@@ -51,9 +51,10 @@ pg sai check FILE.jsonl [--level basic|standard|full|wm] [--json]
   at least Basic is met.
 - With `--level L`: exits 0 if level L is met, 1 otherwise; only errors at or below L are shown.
 - Exit codes: 0 pass, 1 not conformant (including invalid JSON lines), 2 input or I/O error (for example an unreadable file).
-- `--json` prints `{level, sai_wm, requested_level, passed, messages, traces, errors[], wm_errors[]}`;
-  each error has `level`, `line`, `code`, `message`, `trace_id`. `sai_wm` and `wm_errors` are
-  new in v0.4 (SAI v0.2); `--level wm` checks SAI-WM.
+- `--json` prints `{level, requested_level, passed, messages, traces, errors[]}`; each error has
+  `level`, `line`, `code`, `message`, `trace_id`. When the stream holds a SAI v0.2 message, or
+  with `--level wm`, it also prints `sai_wm` and `wm_errors[]` (new in v0.4); output for pure
+  v0.1 streams is unchanged.
 
 Python: `provingground.sai.check_jsonl(lines)` and `check_stream(messages)` return a
 `ConformanceReport(level, errors, messages, traces)`; `validate_message(msg)` checks the envelope only.

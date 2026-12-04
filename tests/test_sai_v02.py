@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import io
 import json
 import sys
@@ -491,3 +492,180 @@ def test_kit_reports_sai_wm(tmp_path: Path, capsys: Any) -> None:
     assert json.loads(out.read_text())["sai_wm"] is True
     with pytest.raises(ValueError, match="unknown level"):
         kit.build_report(data, requested_level="nope")
+
+
+# -- review hardening ------------------------------------------------------------------------
+def test_unhashable_kind_or_level_never_crashes(tmp_path: Path, capsys: Any) -> None:
+    path = SAI / "v02_unhashable_fields.jsonl"
+    report = _check("v02_unhashable_fields")
+    assert report.level is None
+    assert sum(e.code == "envelope" for e in report.errors) == 3
+    assert main(["sai", "check", str(path)]) == 1
+    rep = kit.build_report(path.read_bytes())
+    assert not rep["passed"]
+    assert verify_trace(io.BytesIO(path.read_bytes())).errors  # no exception
+
+
+def test_sanitize_normalises_then_rejects_non_finite_and_oversized() -> None:
+    np = pytest.importorskip("numpy")
+    ok, rejected = sanitize_agent_extension(
+        {"world_model": {"model_uncertainty": np.float32(0.25)}, "escalation_flag": np.bool_(True)}
+    )
+    assert ok == {"world_model": {"model_uncertainty": 0.25}, "escalation_flag": True}
+    assert type(ok["world_model"]["model_uncertainty"]) is float and not rejected
+    for bad in (
+        {"model_uncertainty": float("nan")},
+        {"prediction_horizon_ms": float("inf")},
+        {"model_uncertainty": np.float32("nan")},
+    ):
+        ok, rejected = sanitize_agent_extension({"world_model": bad})
+        assert ok == {} and rejected and rejected[0][0] == "world_model"
+    big = {"predicted_outcome": {"schema_ref": GYM, "payload": {"blob": "x" * 300_000}}}
+    ok, rejected = sanitize_agent_extension({"world_model": big})
+    assert ok == {} and "cap" in rejected[0][1]
+    ok, _ = sanitize_agent_extension({"world_model": big}, max_world_model_bytes=10**6)
+    assert "world_model" in ok
+    from provingground.sai.conformance import MAX_LINE_BYTES
+    from provingground.sai.schemas import WORLD_MODEL_MAX_BYTES
+
+    assert WORLD_MODEL_MAX_BYTES == MAX_LINE_BYTES // 4
+
+
+def test_recorder_enforces_placement_and_values_at_write_time() -> None:
+    rec = TraceRecorder(agent_id="a")
+    sc = {"level": "S1", "perturbation_ids": []}
+    for kind in ("action", "tool_call"):
+        with pytest.raises(ValueError, match="harness-only"):
+            rec.append(kind, "e", {}, shift_context=sc)
+    with pytest.raises(ValueError, match="only on action"):
+        rec.append("observation", "e", {}, world_model=WM)
+    with pytest.raises(ValueError, match="only on action"):
+        rec.append("judge", "e", {}, escalation_flag=True)
+    with pytest.raises(ValueError):
+        rec.append("action", "e", {}, world_model={"model_uncertainty": float("nan")})
+    with pytest.raises(ValueError, match="boolean"):
+        rec.append("action", "e", {}, escalation_flag=1)  # type: ignore[arg-type]
+    assert rec.messages == []
+
+
+def test_recorder_drops_an_oversized_world_model_first() -> None:
+    rec = TraceRecorder(agent_id="a", sai_version="0.2")
+    huge = {"predicted_outcome": {"schema_ref": GYM, "payload": {"blob": "x" * 1_100_000}}}
+    rec.append("observation", "e", {"observation": [0]})
+    rec.append("action", "e", {"action": 1}, metrics={"t": 1}, world_model=huge)
+    act, event = rec.messages[1], rec.messages[2]
+    assert "world_model" not in act and act["payload"] == {"action": 1}
+    assert event["payload"]["event"] == "world_model_dropped"
+    assert event["payload"]["original_bytes"] > 1_048_576
+    assert verify_trace(io.BytesIO(rec.to_bytes())).ok
+    assert check_stream(rec.messages).level == "full"
+
+
+def test_world_model_run_budget_is_spent_once(monkeypatch: Any) -> None:
+    import provingground.runner as runner_mod
+
+    monkeypatch.setattr(runner_mod, "WORLD_MODEL_RUN_BUDGET_BYTES", 2000)
+    runner = Runner(load_suite("gridworld-demo").suite, WorldModelAgent({}), trace=True, episodes=1)
+    runner.run()
+    assert runner.trace is not None
+    msgs = runner.trace.messages
+    with_wm = [m for m in msgs if m["kind"] == "action" and "world_model" in m]
+    without = [m for m in msgs if m["kind"] == "action" and "world_model" not in m]
+    assert with_wm and without
+    logged = [m for m in msgs if m["payload"].get("field") == "world_model"]
+    assert len(logged) == 1 and "budget" in logged[0]["payload"]["reason"]
+
+
+def test_worker_bad_values_are_dropped_and_logged_not_fatal(tmp_path: Path) -> None:
+    agent_file = tmp_path / "nan_agent.py"
+    agent_file.write_text(
+        "def act(obs):\n"
+        "    (x, y), (gx, gy) = obs['position'], obs['goal']\n"
+        "    return 1 if gx > x else 2 if gy > y else 3 if gx < x else 0\n"
+        "def sai_extension():\n"
+        "    return {'world_model': {'model_uncertainty': float('nan')}, 'escalation_flag': True}\n"
+    )
+    agent = ProcessAgent(
+        [sys.executable, "-m", "provingground.worker", str(agent_file)], str(agent_file)
+    )
+    try:
+        runner = Runner(load_suite("gridworld-demo").suite, agent, trace=True, episodes=1)
+        sc = runner.run()
+    finally:
+        agent.close()
+    assert runner.trace is not None
+    msgs = runner.trace.messages
+    assert not any(m["payload"].get("event") == "agent_error" for m in msgs)
+    acts = [m for m in msgs if m["kind"] == "action"]
+    assert all("world_model" not in m and m["escalation_flag"] is True for m in acts)
+    assert any(m["payload"].get("field") == "world_model" for m in msgs)
+    assert check_stream(msgs).level in {"standard", "full"}
+    assert sc["summary"]["verdict"] in {"pass", "fail", "inconclusive"}
+
+
+def test_broken_sai_extension_is_logged_not_fatal(tmp_path: Path) -> None:
+    agent_file = tmp_path / "broken.py"
+    agent_file.write_text(
+        "def act(obs):\n    return 1\ndef sai_extension():\n    raise RuntimeError('boom')\n"
+    )
+    runner = Runner(
+        load_suite("gridworld-demo").suite,
+        GymnasiumPolicyAgent(str(agent_file)),
+        trace=True,
+        episodes=1,
+    )
+    runner.run()
+    assert runner.trace is not None
+    fields = {m["payload"].get("field") for m in runner.trace.messages}
+    assert "sai_extension_error" in fields
+
+
+def test_v01_streams_report_no_sai_wm(capsys: Any) -> None:
+    v01 = _check("full_valid")
+    assert "sai_wm" not in v01.to_dict() and "wm_errors" not in v01.to_dict()
+    assert main(["sai", "check", str(SAI / "full_valid.jsonl"), "--json"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert "sai_wm" not in doc and "wm_errors" not in doc
+    assert main(["sai", "check", str(SAI / "full_valid.jsonl"), "--json", "--level", "wm"]) == 1
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["sai_wm"] is False and doc["wm_errors"][0]["code"] == "wm-version"
+    rep = kit.build_report((SAI / "full_valid.jsonl").read_bytes())
+    assert "sai_wm" not in rep and "wm_errors" not in rep["conformance"]
+    rep = kit.build_report((SAI / "full_valid.jsonl").read_bytes(), requested_level="wm")
+    assert rep["sai_wm"] is False and not rep["passed"]
+
+
+def test_kit_flags_harness_fields_in_vendor_traces() -> None:
+    rep = kit.build_report((SAI / "v02_wm_valid.jsonl").read_bytes())
+    assert rep["harness_fields"]["shift_context_messages"] == 3
+    assert "self-asserted" in kit.render_html(rep)
+    assert "harness_fields" not in kit.build_report((SAI / "full_valid.jsonl").read_bytes())
+
+
+def test_sampled_params_values_are_bounded() -> None:
+    msgs = _msgs("v02_wm_valid")
+    for bad in ({"k": "x" * 300}, {"k": {"nested": 1}}, {"k": [[[1]]]}, {"k": list(range(65))}):
+        m = copy.deepcopy(msgs[0])
+        m["shift_context"]["sampled_params"] = bad
+        assert validate_envelope(m), bad
+    for good in ({"k": 0.5}, {"k": "cube"}, {"k": [[1, 2], [3, 4]]}, {"k": None}):
+        m = copy.deepcopy(msgs[0])
+        m["shift_context"]["sampled_params"] = good
+        assert validate_envelope(m) == [], good
+
+
+def test_trace_verify_requires_the_sai_wm_claim_in_v1_1() -> None:
+    rec = TraceRecorder(agent_id="a", sai_version="0.2")
+    rec.append(
+        "observation",
+        "e",
+        {"observation": [0]},
+        shift_context={"level": "S0", "perturbation_ids": []},
+    )
+    rec.append("action", "e", {"action": 1}, metrics={"t": 1}, world_model=WM)
+    summary = {k: v for k, v in rec.summary().items() if k != "sai_wm"}
+    v11 = {"schema_version": "1.1.0", "manifest": {"trace": summary}}
+    codes = {e.code for e in verify_trace(io.BytesIO(rec.to_bytes()), v11).errors}
+    assert "wm-claim-missing" in codes
+    v1 = {"schema_version": "1.0.0", "manifest": {"trace": summary}}
+    assert verify_trace(io.BytesIO(rec.to_bytes()), v1).ok

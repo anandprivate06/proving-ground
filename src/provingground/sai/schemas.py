@@ -9,6 +9,7 @@ envelope exactly as before; :func:`validate_envelope` picks the schema from ``sa
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -294,12 +295,15 @@ def _is_plain_v02(msg: object) -> bool:
     :func:`_is_plain_envelope`); anything else goes through the full schema."""
     if type(msg) is not dict or msg.get("sai_version") != SAI_VERSION_V02 or "world_model" in msg:
         return False
+    kind = msg.get("kind")
+    if type(kind) is not str:  # never hash an unhashable value (list / object kinds)
+        return False
     sc = msg.get("shift_context")
     if sc is not None:
-        if msg.get("kind") in AGENT_KINDS or not _plain_shift_context(sc):
+        if kind in AGENT_KINDS or not _plain_shift_context(sc):
             return False
     flag = msg.get("escalation_flag")
-    if flag is not None and (type(flag) is not bool or msg.get("kind") not in AGENT_KINDS):
+    if flag is not None and (type(flag) is not bool or kind not in AGENT_KINDS):
         return False
     base = {k: v for k, v in msg.items() if k not in ("shift_context", "escalation_flag")}
     base["sai_version"] = SAI_VERSION
@@ -319,13 +323,34 @@ def _plain_shift_context(value: object) -> bool:
     sampled = value.get("sampled_params", {})
     if type(sampled) is not dict or len(sampled) > 64:
         return False
-    ids = value["perturbation_ids"]
+    if sampled and not all(_plain_sample(v) for v in sampled.values()):
+        return False
+    ids, level = value["perturbation_ids"], value["level"]
     return (
-        value["level"] in _LEVELS
+        type(level) is str
+        and level in _LEVELS
         and type(ids) is list
         and len(ids) <= 32
         and all(type(i) is str and i for i in ids)
     )
+
+
+def _plain_sample(value: object) -> bool:
+    """A sampled parameter value the schema surely accepts (see ``$defs/sample_value``)."""
+    if value is None or type(value) in (bool, int):
+        return True
+    if type(value) is float:
+        return math.isfinite(value)
+    if type(value) is str:
+        return len(value) <= 256
+    if type(value) is list and len(value) <= 64:
+        return all(
+            type(v) in (bool, int, str)
+            or (type(v) is float and math.isfinite(v))
+            or (type(v) is list and len(v) <= 64 and all(type(x) in (int, float) for x in v))
+            for v in value
+        )
+    return False
 
 
 def validate_envelope(message: object) -> list[str]:
@@ -359,19 +384,66 @@ def validate_world_model(value: object) -> list[str]:
     return [_fmt(e) for e in errors]
 
 
+WORLD_MODEL_MAX_BYTES = 1_048_576 // 4
+"""Largest canonical (JCS) size of one agent ``world_model`` block [VALIDATE].
+
+A quarter of the per-message limit (``MAX_LINE_BYTES``, 1 MiB): the rest of the action message
+(payload, metrics, envelope) must still fit, and no single prediction should dominate a trace.
+It is a resource cap, not a validated value; a larger block is rejected and logged."""
+
+
+def _finite_tree(value: Any, depth: int = 0) -> bool:
+    """True if ``value`` is plain JSON data without NaN/Infinity (depth-bounded)."""
+    if depth > 32:
+        return False
+    if isinstance(value, float):
+        return math.isfinite(value)
+    if isinstance(value, dict):
+        return all(_finite_tree(v, depth + 1) for v in value.values())
+    if isinstance(value, list):
+        return all(_finite_tree(v, depth + 1) for v in value)
+    return True
+
+
 def sanitize_agent_extension(
     fields: Mapping[str, Any],
+    *,
+    max_world_model_bytes: int = WORLD_MODEL_MAX_BYTES,
 ) -> tuple[dict[str, Any], list[tuple[str, str]]]:
     """Split agent-supplied v0.2 fields into the ones the harness records and the rejected ones.
 
     Returns ``(accepted, rejected)``: ``accepted`` holds a valid ``world_model`` and a boolean
     ``escalation_flag``; ``rejected`` lists ``(field, reason)`` for everything else. A
-    ``shift_context`` from the agent is always rejected: only the harness writes it.
+    ``shift_context`` from the agent is always rejected: only the harness writes it. Values are
+    normalised first (NumPy scalars to numbers, tuples to lists, exactly as the trace recorder
+    writes them) and then validated; non-finite numbers and a ``world_model`` larger than
+    ``max_world_model_bytes`` (canonical JSON) are rejected. Never raises on agent data.
     """
+    from provingground.jcs import canonicalize
+    from provingground.sai.trace import ENCODE_ERRORS, plain
+
     accepted: dict[str, Any] = {}
     rejected: list[tuple[str, str]] = []
     for key in sorted(fields, key=str):
-        value = fields[key]
+        try:
+            value = plain(fields[key])
+        except ENCODE_ERRORS:
+            rejected.append((str(key)[:100], "value cannot be encoded"))
+            continue
+        if key == "world_model":
+            if not _finite_tree(fields[key]) or not _finite_tree(value):
+                rejected.append((key, "world_model contains a non-finite number"))
+                continue
+            try:
+                size = len(canonicalize(value))
+            except ENCODE_ERRORS:
+                rejected.append((key, "world_model cannot be canonicalised"))
+                continue
+            if size > max_world_model_bytes:
+                rejected.append(
+                    (key, f"world_model is {size} bytes, over the {max_world_model_bytes} cap")
+                )
+                continue
         if key in HARNESS_ONLY_FIELDS:
             rejected.append((str(key), "harness-only field: the agent may not set it"))
         elif key == "escalation_flag":

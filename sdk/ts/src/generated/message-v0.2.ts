@@ -68,6 +68,10 @@ export type SAIV02Message = {
    */
   [k: string]: unknown;
 };
+/**
+ * A sampled parameter value: a scalar, or a list (at most two levels, 64 items each) of scalars.
+ */
+export type SampleValue = (null | boolean | number) | string | ((boolean | number) | string | number[])[];
 
 /**
  * What a world-model agent reports about this step. Every member is optional; SAI-WM conformance requires `predicted_outcome` and `model_uncertainty` on every `action` and `tool_call` message.
@@ -114,5 +118,7 @@ export interface ShiftContext {
   /**
    * Values the harness drew for this episode's `$sample` parameters (suite v1.1).
    */
-  sampled_params?: {};
+  sampled_params?: {
+    [k: string]: SampleValue;
+  };
 }

@@ -23,7 +23,7 @@ SAI v0.1 ([ADR-0009](0009-sai-v01-conformance-levels.md)) carries observations, 
 - The conformance kit and schemas grow; the TypeScript SDK reference code must be updated later.
 - A self-reported confidence can be wrong or gamed; the metric measures calibration against outcomes, not the honesty of the number.
 
-## Implementation notes (v0.4.0, added 2026-12-04)
+## Implementation notes (planned for v0.4.0, added 2026-12-04)
 SAI v0.2 is implemented in `schemas/sai/v0.2/message.schema.json`, `provingground.sai` and
 `sdk/ts`; see [SAI v0.2 world-model extension](../sai/world-model-extension.md). The text
 above is kept unchanged; these notes say where the implementation fills in or differs from it.

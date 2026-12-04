@@ -23,7 +23,13 @@ from io import BytesIO
 from typing import Any
 
 from provingground.assessment import SELF_ASSESSED
-from provingground.sai.conformance import ALL_LEVELS, LEVELS, MAX_FILE_BYTES, check_file
+from provingground.sai.conformance import (
+    ALL_LEVELS,
+    LEVELS,
+    MAX_FILE_BYTES,
+    WM_LEVEL,
+    check_file,
+)
 from provingground.sai.schemas import SAI_VERSION, SAI_VERSION_V02
 from provingground.sai.trace import verify_trace
 
@@ -155,7 +161,7 @@ def build_report(
     level_ok = conf.passes(requested_level)
     chain_ok = status == "verified" or (status == "absent" and not require_chain)
     stamp = (now or datetime.now(UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {
+    report: dict[str, Any] = {
         "report_version": REPORT_VERSION,
         "tool": "pg sai conformance",
         "sai_version": SAI_VERSION_V02 if SAI_VERSION_V02 in conf.versions else SAI_VERSION,
@@ -170,12 +176,10 @@ def build_report(
         "requested_level": requested_level,
         "achieved_level": conf.level or "none",
         "levels": {lvl: conf.passes(lvl) for lvl in LEVELS},
-        "sai_wm": conf.sai_wm,
         "conformance": {
             "messages": conf.messages,
             "traces": conf.traces,
             "errors": [e.to_dict() for e in conf.errors],
-            "wm_errors": [e.to_dict() for e in conf.wm_errors],
         },
         "chain": {
             "status": status,
@@ -186,6 +190,17 @@ def build_report(
         },
         "passed": level_ok and chain_ok,
     }
+    if conf.has_v02 or requested_level == WM_LEVEL:
+        report["sai_wm"] = conf.sai_wm
+        report["conformance"]["wm_errors"] = [e.to_dict() for e in conf.wm_errors]
+    harness = sum(1 for m in chain.messages if isinstance(m, dict) and "shift_context" in m)
+    if harness:
+        report["harness_fields"] = {
+            "shift_context_messages": harness,
+            "note": "self-asserted by the trace producer: only a Proving Ground harness run "
+            "vouches for shift_context",
+        }
+    return report
 
 
 CSS = (
@@ -250,6 +265,7 @@ def render_html(report: dict[str, Any]) -> str:
 </tbody></table>
 {f"<table><caption>Chain errors</caption><thead><tr><th scope='col'>Line</th><th scope='col'>Code</th><th scope='col'>Message</th></tr></thead><tbody>{chain_errs}</tbody></table>" if chain_errs else ""}
 <table><caption>Conformance errors</caption><thead><tr><th scope="col">Level</th><th scope="col">Line</th><th scope="col">Code</th><th scope="col">Message</th></tr></thead><tbody>{errs}</tbody></table>
+{"<p>Harness-only fields (<code>shift_context</code>) in this trace are self-asserted by its producer; only a Proving Ground harness run vouches for them.</p>" if report.get("harness_fields") else ""}
 <p>This report is a vendor self-assessment produced by the open-source kit. It is not signed and is not a VEXLARI certification.</p>
 </main></body></html>
 """

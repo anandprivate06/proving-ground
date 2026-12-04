@@ -331,6 +331,9 @@ def cmd_sai_check(args: argparse.Namespace) -> int:
     ok = report.passes(args.level)
     if args.json:
         out = report.to_dict()
+        if args.level == "wm":  # asked for explicitly: report it even for a v0.1 stream
+            out["sai_wm"] = report.sai_wm
+            out["wm_errors"] = [e.to_dict() for e in report.wm_errors]
         out["requested_level"] = args.level
         out["passed"] = ok
         out["errors"] = [e.to_dict() for e in shown]

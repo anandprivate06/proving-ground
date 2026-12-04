@@ -10,10 +10,20 @@ export {
   messageHash,
   sha256Hex,
 } from "./chain.js";
-export { AGENT_KINDS, PlacementError, SaiClient, TraceWriter, fileSink } from "./trace.js";
+export {
+  AGENT_KINDS,
+  PlacementError,
+  SaiClient,
+  TraceWriter,
+  fileSink,
+  worldModelProblems,
+} from "./trace.js";
 export type {
   AppendOptions,
+  AppendOptionsV02,
   Kind,
+  MessageOf,
+  OptionsOf,
   SaiMessage,
   SaiVersion,
   Sink,

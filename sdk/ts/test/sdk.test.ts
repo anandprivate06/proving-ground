@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import type { SAIV01Message, SAIV02Message } from "../src/index.js";
 import {
   AGENT_KINDS,
   CanonicalError,
@@ -13,6 +14,7 @@ import {
   genesisHash,
   messageHash,
   verifyChain,
+  worldModelProblems,
 } from "../src/index.js";
 
 const fixtures = new URL("./fixtures/", import.meta.url);
@@ -161,7 +163,7 @@ describe("verifyChain detects tampering", () => {
 
 const GYM = "https://proving.vexlari.tech/schema/sai/domains/gymnasium.json";
 
-function wmTrace(sink?: (l: Buffer) => void): SaiClient {
+function wmTrace(sink?: (l: Buffer) => void): SaiClient<"0.2"> {
   const c = new SaiClient(
     { agentId: "ts-wm", agentVersion: "1", suite: "demo", traceId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", clock: fixedClock(), saiVersion: "0.2" },
     "env-1",
@@ -212,6 +214,8 @@ describe("SAI v0.2 world-model extension", () => {
     expect(result.ok).toBe(true);
     const msgs = c.trace.messages;
     expect(msgs.every((m) => m.sai_version === "0.2")).toBe(true);
+    const typed: SAIV02Message = msgs[2]!; // v0.2 writers return v0.2 messages
+    expect(typed.world_model?.model_uncertainty).toBe(0.25);
     expect(msgs[2]).toMatchObject({ kind: "action", escalation_flag: false });
     expect("shift_context" in msgs[2]!).toBe(false);
     expect(msgs[1]).toMatchObject({ shift_context: { level: "S2" } });
@@ -225,24 +229,38 @@ describe("SAI v0.2 world-model extension", () => {
     expect(r.errors.map((e) => e.code)).toContain("hash-mismatch");
   });
 
-  it("refuses an agent-written shift context and misplaced agent fields", () => {
-    const w = new TraceWriter({ agentId: "a" });
+  it("refuses an agent-written shift context, misplaced agent fields and bad values", () => {
+    const w = new TraceWriter({ agentId: "a", saiVersion: "0.2" });
     for (const kind of AGENT_KINDS) {
       expect(() => w.append(kind, "e", {}, { shiftContext: { level: "S0", perturbation_ids: [] } })).toThrow(PlacementError);
     }
     expect(() => w.append("observation", "e", {}, { worldModel: { model_uncertainty: 0.5 } })).toThrow(PlacementError);
     expect(() => w.append("judge", "e", {}, { escalationFlag: true })).toThrow(PlacementError);
+    for (const bad of [
+      { model_uncertainty: Number.NaN },
+      { model_uncertainty: 1.5 },
+      { prediction_horizon_ms: Number.POSITIVE_INFINITY },
+      { adaptation_state: { online_updates: -1, mode: "online" } },
+      { adaptation_state: { online_updates: 0, mode: "sometimes" } },
+      { predicted_outcome: { schema_ref: "", payload: {} } },
+      {},
+      { extra: 1 },
+    ]) {
+      expect(() => w.append("action", "e", {}, { worldModel: bad as never })).toThrow(PlacementError);
+    }
+    expect(worldModelProblems({ model_uncertainty: 0.1 })).toEqual([]);
     expect(w.messages).toHaveLength(0);
   });
 
-  it("keeps v0.1 by default and upgrades only messages that carry v0.2 fields", () => {
+  it("keeps v0.1 writers and their types unchanged and refuses v0.2 fields there", () => {
     const w = new TraceWriter({ agentId: "a", traceId: "ffffffff-ffff-4fff-8fff-ffffffffffff" });
-    const a = w.append("observation", "e", { x: 1 });
-    const b = w.append("action", "e", { y: 1 }, { escalationFlag: true });
+    const a: SAIV01Message = w.append("observation", "e", { x: 1 });
     expect(a.sai_version).toBe("0.1");
+    expect(() => w.append("action", "e", {}, { escalationFlag: true } as never)).toThrow(PlacementError);
+    const v2 = new TraceWriter({ agentId: "a", saiVersion: "0.2" });
+    const b = v2.append("action", "e", { y: 1 }, { escalationFlag: true });
     expect(b.sai_version).toBe("0.2");
-    expect(b.prev_hash).toBe(a.hash);
-    expect(verifyChain(w.toBytes()).ok).toBe(true);
+    expect(verifyChain(v2.toBytes()).ok).toBe(true);
   });
 });
 

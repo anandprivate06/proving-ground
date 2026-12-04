@@ -86,6 +86,12 @@ def _tool_payload(action: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+WORLD_MODEL_RUN_BUDGET_BYTES = 67_108_864 // 4
+"""Total canonical bytes of agent ``world_model`` blocks one run records [VALIDATE]: a quarter
+of the trace file limit (``MAX_FILE_BYTES``, 64 MiB), so the harness's own messages always fit.
+A resource cap, not a validated value."""
+
+
 def _agent_extension(agent: Any) -> Mapping[str, Any]:
     """The agent's SAI v0.2 fields for the last action (adapters predating v0.2 report none)."""
     fn = getattr(agent, "sai_extension", None)
@@ -248,6 +254,8 @@ class Runner:
         self.backend = backend
         self.container_image = container_image
         self.env_versions: dict[str, str] = {}
+        self._wm_budget = WORLD_MODEL_RUN_BUDGET_BYTES
+        self._wm_budget_logged = False
         # Embodiment manifest (ADR-0016): handed to every environment as the ``embodiment``
         # param; environments that understand it report what they applied.
         self.embodiment: Embodiment | None = (
@@ -329,6 +337,28 @@ class Runner:
                 missing = True
         return judge, missing
 
+    def _charge_world_model(self, ext: dict[str, Any]) -> list[tuple[str, str]]:
+        """Apply the per-run ``world_model`` byte budget: once it is spent, further blocks are
+        dropped (logged once), so an agent cannot fill the trace and truncate it early."""
+        wm = ext.get("world_model")
+        if wm is None:
+            return []
+        size = len(canonicalize(wm))
+        if size <= self._wm_budget:
+            self._wm_budget -= size
+            return []
+        del ext["world_model"]
+        if self._wm_budget_logged:
+            return []
+        self._wm_budget_logged = True
+        return [
+            (
+                "world_model",
+                f"world_model budget for this run ({WORLD_MODEL_RUN_BUDGET_BYTES} bytes) is "
+                "spent: further world_model blocks are dropped",
+            )
+        ]
+
     def _make_env(
         self,
         scenario: Scenario,
@@ -406,6 +436,7 @@ class Runner:
                 cpu = time.process_time() - c0
                 usage = dict(self.agent.usage())
                 ext, rejected = sanitize_agent_extension(_agent_extension(self.agent))
+                rejected += self._charge_world_model(ext)
                 is_tool = self.agent.adapter in TOOL_ADAPTERS and _is_tool_call(action)
                 call_id = tr.next_call_id() if tr is not None and is_tool else ""
                 if tr is not None:

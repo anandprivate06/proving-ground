@@ -48,8 +48,9 @@ Example:
 | `world_model.predicted_outcome` is present | `wm-prediction` |
 | a `predicted_outcome.payload` whose `schema_ref` names a registered domain schema validates against it | `wm-prediction-payload` |
 
-SAI-WM sits beside Full: it needs Standard, not Full. SAI-WM errors are reported separately
-(`wm_errors`), so reports for v0.1 streams are unchanged.
+SAI-WM sits beside Full: it needs Standard, not Full. SAI-WM results (`sai_wm`, `wm_errors`)
+appear only when the stream holds a v0.2 message or SAI-WM is requested (`--level wm`), so
+reports for pure v0.1 streams are unchanged.
 
 ```
 pg sai check trace.jsonl --level wm           # exit 0 if SAI-WM is met
@@ -58,9 +59,21 @@ pg sai conformance trace.jsonl --level wm --html report.html
 ```
 
 `pg sai check` prints a `SAI-WM: met | not met` line when the stream holds a v0.2 message or
-`--level wm` is asked for. The [vendor kit](conformance-kit.md) report gains `sai_wm` and
+`--level wm` is asked for. The [vendor kit](conformance-kit.md) report then gains `sai_wm` and
 `conformance.wm_errors`, and its `sai_version` is `"0.2"` when the trace holds a v0.2
-message. Like every kit report, a SAI-WM result is self-assessed.
+message. Like every kit report, a SAI-WM result is self-assessed, and a `shift_context` in a
+vendor trace is flagged as self-asserted (`harness_fields`): only a Proving Ground harness run
+vouches for it.
+
+**Limits [VALIDATE].** An agent `world_model` block is capped at 256 KiB of canonical JSON
+(`WORLD_MODEL_MAX_BYTES`, a quarter of the 1 MiB message limit, so the rest of the message
+still fits) and a run records at most 16 MiB of them (`WORLD_MODEL_RUN_BUDGET_BYTES`, a quarter
+of the 64 MiB trace limit, so an agent cannot fill the trace and truncate it early). Larger
+blocks are dropped and logged; if a message still exceeds the line limit, the recorder drops
+`world_model` first (with a `world_model_dropped` event) before truncating the payload.
+Non-finite numbers are rejected. `sampled_params` values are scalars or short lists (at most
+two levels, 64 items, strings up to 256 characters). These are resource caps, not validated
+values.
 
 ## How `pg run` records it
 

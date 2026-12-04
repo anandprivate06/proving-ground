@@ -63,7 +63,13 @@ class GymnasiumPolicyAgent(AgentAdapter):
     def act(self, observation: Observation) -> Action:
         action = self._act(observation)
         if self._ext is not None:
-            self._set_sai_extension(self._ext())
+            try:
+                reported = self._ext()
+            except Exception as exc:  # a broken report must not fail the action
+                reported = {"sai_extension_error": f"{type(exc).__name__}"}
+            self._set_sai_extension(reported)
+            if isinstance(reported, dict) and "sai_extension_error" in reported:
+                self._sai_ext = {"sai_extension_error": reported["sai_extension_error"]}
         return action
 
     def fingerprint(self) -> str:
