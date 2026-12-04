@@ -18,6 +18,7 @@ from provingground.assessment import SELF_ASSESSED, VERIFIED, assessment_label
 from provingground.backends.docker import DockerBackend, DockerError, DockerLimits
 from provingground.embodiment import load_embodiment
 from provingground.embodiment.cli import add_embodiment_commands
+from provingground.embodiment.faults import FaultPlan, load_fault_plan, sweep_spec
 from provingground.judges import OpenAICompatibleJudge
 from provingground.metrics import PriceTable
 from provingground.plugins import PluginError, Registry, load_registry
@@ -73,6 +74,15 @@ def _trace_path(args: argparse.Namespace) -> Path | None:
     return out.with_name(out.stem + ".trace.jsonl")
 
 
+def _fault_plan(args: argparse.Namespace, doc: dict[str, Any]) -> FaultPlan:
+    """``--faults sweep``: one default fault per applicable component of the subsystem;
+    otherwise a fault spec file."""
+    if args.faults in (None, "sweep"):
+        spec = sweep_spec(doc, subsystem=args.subsystem)
+        return FaultPlan.from_document(spec, doc)
+    return load_fault_plan(args.faults, doc)
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     reg = load_registry()
     loaded = load_suite(args.suite, reg.suites)
@@ -86,8 +96,17 @@ def cmd_run(args: argparse.Namespace) -> int:
             args.llm_judge, base_url=args.base_url, api_key_env=args.api_key_env
         )
     embodiment = load_embodiment(args.embodiment) if args.embodiment else None
+    plan = None
+    if args.faults or args.subsystem:
+        if embodiment is None:
+            print("error: --faults and --subsystem need --embodiment", file=sys.stderr)
+            return 2
+        plan = _fault_plan(args, embodiment.document)
     if embodiment is not None and args.backend == "docker":
-        print("error: --embodiment is not supported by the docker backend yet", file=sys.stderr)
+        print(
+            "error: --embodiment and --faults are not supported by the docker backend yet",
+            file=sys.stderr,
+        )
         return 2
     trace_path = _trace_path(args)
     if (
@@ -138,6 +157,8 @@ def cmd_run(args: argparse.Namespace) -> int:
                 trace=trace_path is not None,
                 scorecard_version=args.scorecard,
                 embodiment=embodiment,
+                faults=plan,
+                subsystem=args.subsystem,
             )
             sc = runner.run()
         finally:
@@ -534,6 +555,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--embodiment",
         metavar="PATH",
         help="embodiment manifest (schema/embodiment.v0.schema.json); recorded in the Scorecard",
+    )
+    r.add_argument(
+        "--faults",
+        metavar="SPEC|sweep",
+        help="inject component faults (needs --embodiment): a fault spec file "
+        "(schema/faults.v0.schema.json) or `sweep` for one default fault per component of the "
+        "subsystem; adds a `subsystem` block to the Scorecard (docs/fault-injection.md)",
+    )
+    r.add_argument(
+        "--subsystem", metavar="ID", help="subsystem to score (default: the first, joint_control)"
     )
     r.set_defaults(func=cmd_run)
 

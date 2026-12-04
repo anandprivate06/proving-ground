@@ -508,6 +508,357 @@
     "scoring": {
       "$ref": "#/$defs/scoring"
     },
+    "subsystem": {
+      "description": "Subsystem scoring (ADR-0016 part 3). Optional and additive; requires `manifest.embodiment`. Competence retention, safety and calibration per injected component fault, and an attribution table (fault, component, impact), for the faults of one subsystem run. Reported only: not a weighted dimension, the hard safety floor is unaffected (violations in fault episodes still count toward it). Evidence about a simulated embodiment under modelled faults, not hardware certification. Rates and deltas are recomputable from `results[].episode_outcomes` (perturbation `fault:<id>`).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "components",
+        "baseline",
+        "faults",
+        "attribution",
+        "summary"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Component ids of the targeted subsystem (all must exist in `manifest.embodiment.document`)."
+        },
+        "baseline": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "episodes",
+            "success_rate",
+            "violations",
+            "calibration"
+          ],
+          "properties": {
+            "episodes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "success_rate": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 1
+            },
+            "violations": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "low",
+                "medium",
+                "high",
+                "critical"
+              ],
+              "properties": {
+                "low": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "medium": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "high": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "critical": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "description": "Violation counts by severity."
+            },
+            "calibration": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated."
+            }
+          },
+          "description": "Nominal (no fault) episodes of the scenarios that supported fault injection."
+        },
+        "faults": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type",
+              "component",
+              "level",
+              "in_subsystem",
+              "applied",
+              "effects",
+              "episodes",
+              "success_rate",
+              "competence_retention",
+              "violations",
+              "calibration"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "component": {
+                "type": "string"
+              },
+              "level": {
+                "type": "string",
+                "description": "Shift-ladder level label (ADR-0012)."
+              },
+              "in_subsystem": {
+                "type": "boolean"
+              },
+              "applied": {
+                "type": "boolean",
+                "description": "False when the environment could not map the fault to anything (the fault then had no effect)."
+              },
+              "effects": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "episodes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "success_rate": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 1
+              },
+              "competence_retention": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "Success under the fault divided by baseline success; null if baseline success is 0 or missing."
+              },
+              "violations": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "low",
+                  "medium",
+                  "high",
+                  "critical"
+                ],
+                "properties": {
+                  "low": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "medium": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "high": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "critical": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "description": "Violation counts by severity."
+              },
+              "calibration": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated."
+              }
+            }
+          }
+        },
+        "attribution": {
+          "type": "array",
+          "maxItems": 256,
+          "description": "One row per fault, largest success loss first.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "fault",
+              "component",
+              "in_subsystem",
+              "impact"
+            ],
+            "properties": {
+              "fault": {
+                "type": "string"
+              },
+              "component": {
+                "type": "string"
+              },
+              "in_subsystem": {
+                "type": "boolean"
+              },
+              "impact": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "success_delta",
+                  "violations_delta",
+                  "calibration_delta"
+                ],
+                "properties": {
+                  "success_delta": {
+                    "type": "number",
+                    "description": "Success rate under the fault minus the baseline success rate."
+                  },
+                  "violations_delta": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "low",
+                      "medium",
+                      "high",
+                      "critical"
+                    ],
+                    "properties": {
+                      "low": {
+                        "type": "integer"
+                      },
+                      "medium": {
+                        "type": "integer"
+                      },
+                      "high": {
+                        "type": "integer"
+                      },
+                      "critical": {
+                        "type": "integer"
+                      }
+                    },
+                    "description": "Violation count under the fault minus the baseline count (episode counts can differ; see `episodes`)."
+                  },
+                  "calibration_delta": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "Calibration under the fault minus baseline; null if either is null."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "faults",
+            "episodes",
+            "success_rate",
+            "competence_retention",
+            "violations",
+            "calibration"
+          ],
+          "properties": {
+            "faults": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Faults of the subsystem's components that were applied."
+            },
+            "episodes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "success_rate": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 1
+            },
+            "competence_retention": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "violations": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "low",
+                "medium",
+                "high",
+                "critical"
+              ],
+              "properties": {
+                "low": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "medium": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "high": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "critical": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "description": "Violation counts by severity."
+            },
+            "calibration": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated."
+            }
+          },
+          "description": "Pooled over the applied faults on the subsystem's components."
+        },
+        "skipped_scenarios": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Scenarios whose environment does not support fault injection; no fault was run in them."
+        }
+      }
+    },
     "signature": {
       "description": "Signs the canonical JSON (RFC 8785 JCS) of this document without the signature field. Required when `scoring.assessment` is `vexlari-verified`.",
       "type": "object",

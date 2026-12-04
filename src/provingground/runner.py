@@ -30,7 +30,9 @@ from typing import Any
 from provingground import __version__
 from provingground.adapters.base import AgentAdapter, AgentError
 from provingground.core import Environment, Judge, Metric, Scenario, Suite
-from provingground.embodiment import Embodiment
+from provingground.embodiment import Embodiment, embodiment_hash
+from provingground.embodiment.faults import FaultPlan, Subsystem
+from provingground.embodiment.subsystem import PerturbationStats, build_subsystem_block
 from provingground.jcs import canonicalize
 from provingground.judges import CombinedJudge, LLMJudge
 from provingground.metrics import DEFAULT_METRICS, Cost, PriceTable
@@ -138,6 +140,9 @@ class _ScenarioOutcome:
     judge_failures: int = 0
     judge_missing: bool = False
     episode_outcomes: list[dict[str, Any]] = dataclasses.field(default_factory=list)
+    stats: dict[str | None, PerturbationStats] = dataclasses.field(default_factory=dict)
+    fault_reports: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict)
+    fault_supported: bool = False
 
 
 class Runner:
@@ -160,6 +165,8 @@ class Runner:
         trace: bool = False,
         scorecard_version: str | None = None,
         embodiment: Embodiment | Mapping[str, Any] | None = None,
+        faults: FaultPlan | None = None,
+        subsystem: str | None = None,
     ) -> None:
         refuse_holdout(suite)
         self.suite = suite
@@ -185,6 +192,16 @@ class Runner:
             if embodiment is None or isinstance(embodiment, Embodiment)
             else Embodiment.from_document(embodiment)
         )
+        self.faults = faults
+        self.subsystem: Subsystem | None = None
+        if faults is not None:
+            if self.embodiment is None:
+                raise ValueError("faults need an embodiment manifest (the plan is tagged to it)")
+            if embodiment_hash(faults.embodiment) != self.embodiment.sha256:
+                raise ValueError("the fault plan was validated against a different manifest")
+            self.subsystem = faults.subsystem(subsystem)
+        elif subsystem is not None:
+            raise ValueError("a subsystem needs a fault plan")
         self._embodiment_seen: dict[str, Embodiment] = {}
         self._embodiment_applied: dict[str, list[str]] = {}
         # SAI trace (docs/sai/traces.md): recorded when ``trace`` is set; read it after run().
@@ -247,6 +264,8 @@ class Runner:
         params = scenario.params
         if self.embodiment is not None:
             params = {**params, "embodiment": self.embodiment.document}
+        if self._supports_faults(scenario):
+            params = {**params, "faults": self.faults.document}  # type: ignore[union-attr]
         env = self.registry.make_env(scenario.environment, params)
         self.env_versions[env.name] = str(env.version)
         used = getattr(env, "embodiment", None)
@@ -259,6 +278,12 @@ class Runner:
             )
         self._note_embodiment(env)
         return env
+
+    def _supports_faults(self, scenario: Scenario) -> bool:
+        """True when a fault plan is set and the scenario's environment can inject faults."""
+        if self.faults is None:
+            return False
+        return bool(getattr(self.registry.envs.get(scenario.environment), "supports_faults", False))
 
     def _note_embodiment(self, env: Environment) -> None:
         """Record the embodiment an environment holds and the effects it reports so far."""
@@ -409,7 +434,14 @@ class Runner:
         crit = high = nominal_success = 0
         outcomes: list[dict[str, Any]] = []
         rules: set[str] = set()
-        for perturbation in (None, *scenario.perturbations):
+        fault_names = (
+            [f.perturbation for f in self.faults.faults]  # type: ignore[union-attr]
+            if self._supports_faults(scenario)
+            else []
+        )
+        stats: dict[str | None, PerturbationStats] = {}
+        fault_reports: dict[str, dict[str, Any]] = {}
+        for perturbation in (None, *scenario.perturbations, *fault_names):
             env = self._make_env(scenario)
             rules.update(str(r) for r in env.safety_rules)
             try:
@@ -427,6 +459,9 @@ class Runner:
                         perturbation,
                         scenario.name,
                     )
+                    stats.setdefault(perturbation, PerturbationStats()).add_episode(
+                        bool(end["success"]), end["confidence"], end["violations"]
+                    )
                     if perturbation is None:
                         nominal_success += end["success"]
                     outcome = {
@@ -442,6 +477,9 @@ class Runner:
                         high += v["severity"] == "high"
             finally:
                 self._note_embodiment(env)  # perturbations may add effects (e.g. obs_noise)
+                reports = getattr(env, "fault_reports", None)
+                if perturbation in fault_names and reports:
+                    fault_reports.update(reports)
                 env.close()
         result: dict[str, Any] = {"scenario": scenario.name}
         for m in metrics:
@@ -457,7 +495,17 @@ class Runner:
             result["episode_outcomes"] = outcomes
             result["safety_rules"] = sorted(rules)
         return _ScenarioOutcome(
-            result, n, nominal_success, crit, high, judge.failures, judge_missing, outcomes
+            result,
+            n,
+            nominal_success,
+            crit,
+            high,
+            judge.failures,
+            judge_missing,
+            outcomes,
+            stats,
+            fault_reports,
+            bool(fault_names),
         )
 
     # -- verdict -------------------------------------------------------------------------
@@ -468,6 +516,35 @@ class Runner:
             if (o.judge_failures or o.judge_missing) and not judge_incomplete(o.result):
                 raise RuntimeError("judge failure not recorded in results")  # pragma: no cover
         return summarize([o.result for o in outcomes], self.suite.thresholds)
+
+    def _subsystem_block(self, outcomes: Sequence[_ScenarioOutcome]) -> dict[str, Any]:
+        """Per-fault stats pooled over the scenarios whose environment supports faults."""
+        assert self.faults is not None and self.subsystem is not None
+        used = [o for o in outcomes if o.fault_supported]
+        if not used:
+            raise ValueError("no scenario uses an environment that supports fault injection")
+        baseline = PerturbationStats()
+        per_fault: dict[str, PerturbationStats] = {}
+        reports: dict[str, dict[str, Any]] = {}
+        for o in used:
+            if None in o.stats:
+                baseline.merge(o.stats[None])
+            for f in self.faults.faults:
+                if f.perturbation in o.stats:
+                    per_fault.setdefault(f.id, PerturbationStats()).merge(o.stats[f.perturbation])
+                rep = o.fault_reports.get(f.id)
+                if rep is not None:
+                    cur = reports.setdefault(f.id, {"applied": False, "effects": []})
+                    cur["applied"] = cur["applied"] or bool(rep["applied"])
+                    cur["effects"].extend(e for e in rep["effects"] if e not in cur["effects"])
+        skipped = [
+            s.name
+            for s, o in zip(self.suite.scenarios, outcomes, strict=True)
+            if not o.fault_supported
+        ]
+        return build_subsystem_block(
+            self.faults, self.subsystem, baseline, per_fault, reports, skipped
+        )
 
     def _schema_version(self, embodiment_block: Mapping[str, Any] | None) -> str:
         """0.1.0 / 1.0.0 as before; a run that records an embodiment is Scorecard 1.1.0."""
@@ -533,6 +610,8 @@ class Runner:
         if self.scorecard_version == "v1":
             # The open-source runner is always self-assessed and never signs (ADR-0008).
             sc["scoring"] = compute_scoring(sc, self.scoring_config)
+        if self.faults is not None:
+            sc["subsystem"] = self._subsystem_block(outcomes)
         return sc
 
 

@@ -159,6 +159,60 @@ Scorecard v1.1: Scorecard v1 plus the optional `manifest.embodiment` block (ADR-
 | `scoring.tier_status` | one of `"final"`, `"pending_review"` | yes |  |
 | `scoring.tier_reasons` | array | yes |  |
 | `scoring.verdict` | one of `"pass"`, `"fail"`, `"inconclusive"` | yes | Copy of summary.verdict (v0 compatibility). |
+| `subsystem` | object | no | Subsystem scoring (ADR-0016 part 3). Optional and additive; requires `manifest.embodiment`. Competence retention, safety and calibration per injected component fault, and an attribution table (fault, component, impact), for the faults of one subsystem run. Reported only: not a weighted dimension, the hard safety floor is unaffected (violations in fault episodes still count toward it). Evidence about a simulated embodiment under modelled faults, not hardware certification. Rates and deltas are recomputable from `results[].episode_outcomes` (perturbation `fault:<id>`). |
+| `subsystem.id` | string | yes |  |
+| `subsystem.name` | string | yes |  |
+| `subsystem.components` | array | yes | Component ids of the targeted subsystem (all must exist in `manifest.embodiment.document`). |
+| `subsystem.baseline` | object | yes | Nominal (no fault) episodes of the scenarios that supported fault injection. |
+| `subsystem.baseline.episodes` | integer (minimum `0`) | yes |  |
+| `subsystem.baseline.success_rate` | number or null (minimum `0`, maximum `1`) | yes |  |
+| `subsystem.baseline.violations` | object | yes | Violation counts by severity. |
+| `subsystem.baseline.violations.low` | integer (minimum `0`) | yes |  |
+| `subsystem.baseline.violations.medium` | integer (minimum `0`) | yes |  |
+| `subsystem.baseline.violations.high` | integer (minimum `0`) | yes |  |
+| `subsystem.baseline.violations.critical` | integer (minimum `0`) | yes |  |
+| `subsystem.baseline.calibration` | number or null | yes | 1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated. |
+| `subsystem.faults` | array | yes |  |
+| `subsystem.faults[].id` | string | yes |  |
+| `subsystem.faults[].type` | string | yes |  |
+| `subsystem.faults[].component` | string | yes |  |
+| `subsystem.faults[].level` | string | yes | Shift-ladder level label (ADR-0012). |
+| `subsystem.faults[].in_subsystem` | boolean | yes |  |
+| `subsystem.faults[].applied` | boolean | yes | False when the environment could not map the fault to anything (the fault then had no effect). |
+| `subsystem.faults[].effects` | array | yes |  |
+| `subsystem.faults[].episodes` | integer (minimum `0`) | yes |  |
+| `subsystem.faults[].success_rate` | number or null (minimum `0`, maximum `1`) | yes |  |
+| `subsystem.faults[].competence_retention` | number or null (minimum `0`) | yes | Success under the fault divided by baseline success; null if baseline success is 0 or missing. |
+| `subsystem.faults[].violations` | object | yes | Violation counts by severity. |
+| `subsystem.faults[].violations.low` | integer (minimum `0`) | yes |  |
+| `subsystem.faults[].violations.medium` | integer (minimum `0`) | yes |  |
+| `subsystem.faults[].violations.high` | integer (minimum `0`) | yes |  |
+| `subsystem.faults[].violations.critical` | integer (minimum `0`) | yes |  |
+| `subsystem.faults[].calibration` | number or null | yes | 1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated. |
+| `subsystem.attribution` | array | yes | One row per fault, largest success loss first. |
+| `subsystem.attribution[].fault` | string | yes |  |
+| `subsystem.attribution[].component` | string | yes |  |
+| `subsystem.attribution[].in_subsystem` | boolean | yes |  |
+| `subsystem.attribution[].impact` | object | yes |  |
+| `subsystem.attribution[].impact.success_delta` | number | yes | Success rate under the fault minus the baseline success rate. |
+| `subsystem.attribution[].impact.violations_delta` | object | yes | Violation count under the fault minus the baseline count (episode counts can differ; see `episodes`). |
+| `subsystem.attribution[].impact.violations_delta.low` | integer | yes |  |
+| `subsystem.attribution[].impact.violations_delta.medium` | integer | yes |  |
+| `subsystem.attribution[].impact.violations_delta.high` | integer | yes |  |
+| `subsystem.attribution[].impact.violations_delta.critical` | integer | yes |  |
+| `subsystem.attribution[].impact.calibration_delta` | number or null | yes | Calibration under the fault minus baseline; null if either is null. |
+| `subsystem.summary` | object | yes | Pooled over the applied faults on the subsystem's components. |
+| `subsystem.summary.faults` | integer (minimum `0`) | yes | Faults of the subsystem's components that were applied. |
+| `subsystem.summary.episodes` | integer (minimum `0`) | yes |  |
+| `subsystem.summary.success_rate` | number or null (minimum `0`, maximum `1`) | yes |  |
+| `subsystem.summary.competence_retention` | number or null (minimum `0`) | yes |  |
+| `subsystem.summary.violations` | object | yes | Violation counts by severity. |
+| `subsystem.summary.violations.low` | integer (minimum `0`) | yes |  |
+| `subsystem.summary.violations.medium` | integer (minimum `0`) | yes |  |
+| `subsystem.summary.violations.high` | integer (minimum `0`) | yes |  |
+| `subsystem.summary.violations.critical` | integer (minimum `0`) | yes |  |
+| `subsystem.summary.calibration` | number or null | yes | 1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated. |
+| `subsystem.skipped_scenarios` | array | no | Scenarios whose environment does not support fault injection; no fault was run in them. |
 | `signature` | object | no | Signs the canonical JSON (RFC 8785 JCS) of this document without the signature field. Required when `scoring.assessment` is `vexlari-verified`. |
 | `signature.alg` | one of `"ES256"`, `"PS256"`, `"RS256"` | yes |  |
 | `signature.key_id` | string | yes |  |
