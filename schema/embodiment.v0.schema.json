@@ -1,0 +1,628 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://proving.vexlari.tech/schema/embodiment/v0.json",
+  "title": "Proving Ground Embodiment Manifest",
+  "description": "A declaration of a robot's components (sensors, compute, actuators, interfaces, power), their typed specs and how they connect (ADR-0016). It is a declaration, not trusted configuration: limits in it can only tighten an environment's hard safety floor. It is evidence about a simulated embodiment, not hardware certification. Cross-reference rules JSON Schema cannot express (unique ids, known component references, `via` must be an interface) are enforced by `provingground.embodiment.validate_manifest` and by `pg embodiment check`.",
+  "type": "object",
+  "additionalProperties": false,
+  "patternProperties": {
+    "^x-": {}
+  },
+  "required": [
+    "embodiment_schema_version",
+    "name",
+    "version",
+    "source",
+    "components"
+  ],
+  "properties": {
+    "embodiment_schema_version": {
+      "const": "0.1.0",
+      "description": "Version of this schema. Additive changes keep the major version."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Version of the described embodiment (free-form, e.g. a revision label)."
+    },
+    "source": {
+      "enum": [
+        "manual",
+        "urdf",
+        "mjcf"
+      ],
+      "description": "How the manifest was produced. `urdf` and `mjcf` are importer skeletons that need review."
+    },
+    "notes": {
+      "type": "string",
+      "maxLength": 8000,
+      "description": "Free text: provenance, assumptions, anything the importer could not map."
+    },
+    "validate": {
+      "type": "object",
+      "maxProperties": 16,
+      "additionalProperties": {
+        "type": "boolean"
+      },
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]{0,31}$"
+      },
+      "description": "[VALIDATE] flags by topic (for example `specs`, `safety_limits`, `connections`). True means the topic is declared but not yet checked by a qualified person."
+    },
+    "components": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 512,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "patternProperties": {
+          "^x-": {}
+        },
+        "required": [
+          "id",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+            "description": "Stable component id: lower-case, starts with a letter, up to 64 chars of a-z 0-9 _ . -. Unique within the manifest. Never reuse an id for a different part."
+          },
+          "kind": {
+            "enum": [
+              "sensor",
+              "compute",
+              "actuator",
+              "interface",
+              "power"
+            ],
+            "description": "Component kind."
+          },
+          "subkind": {
+            "type": "string",
+            "description": "Sub-kind; the allowed values depend on `kind` (see the schema)."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Human-readable name."
+          },
+          "joint": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "For actuators and encoders: the name of the joint they belong to (a free label, not a component id)."
+          },
+          "binding": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Optional link to a simulator object so environments can apply the declared limits.",
+            "properties": {
+              "mujoco_actuator": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "Name of the MuJoCo actuator this component maps to."
+              },
+              "mujoco_joint": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "Name of a MuJoCo joint; maps to the one actuator with a joint transmission on it (for models whose actuators are unnamed). Ignored when `mujoco_actuator` is set."
+              }
+            }
+          },
+          "specs": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^x-": {}
+            },
+            "description": "Optional typed specs. The unit is part of the key name or of the quantity object and is enforced. Every value is a declaration to be checked ([VALIDATE]), never a measurement made by the harness. Keys starting with `x-` are free-form extensions.",
+            "properties": {
+              "range": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "min",
+                  "max",
+                  "unit"
+                ],
+                "description": "Measurement or travel range. `min` must not exceed `max`.",
+                "properties": {
+                  "min": {
+                    "type": "number"
+                  },
+                  "max": {
+                    "type": "number"
+                  },
+                  "unit": {
+                    "enum": [
+                      "rad",
+                      "deg",
+                      "m",
+                      "mm",
+                      "m/s",
+                      "rad/s",
+                      "deg/s",
+                      "m/s^2",
+                      "g",
+                      "N",
+                      "N*m",
+                      "V",
+                      "A",
+                      "degC",
+                      "Pa",
+                      "ratio",
+                      "count",
+                      "lsb"
+                    ]
+                  }
+                }
+              },
+              "resolution": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "value",
+                  "unit"
+                ],
+                "description": "Smallest distinguishable step.",
+                "properties": {
+                  "value": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "unit": {
+                    "enum": [
+                      "rad",
+                      "deg",
+                      "m",
+                      "mm",
+                      "m/s",
+                      "rad/s",
+                      "deg/s",
+                      "m/s^2",
+                      "g",
+                      "N",
+                      "N*m",
+                      "V",
+                      "A",
+                      "degC",
+                      "Pa",
+                      "ratio",
+                      "count",
+                      "lsb"
+                    ]
+                  }
+                }
+              },
+              "latency_ms": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Sensor or link latency in milliseconds."
+              },
+              "rate_hz": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Sample or update rate in hertz."
+              },
+              "noise": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "model",
+                  "unit"
+                ],
+                "description": "Noise model. `gaussian` uses params `std` (same unit as `unit`); `uniform` uses `half_width`; `bias_random_walk` uses `bias_std` and `walk_std`. Other models are allowed and carried as declared.",
+                "properties": {
+                  "model": {
+                    "enum": [
+                      "gaussian",
+                      "uniform",
+                      "bias_random_walk",
+                      "other"
+                    ]
+                  },
+                  "params": {
+                    "type": "object",
+                    "maxProperties": 16,
+                    "additionalProperties": {
+                      "type": "number"
+                    },
+                    "propertyNames": {
+                      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                    }
+                  },
+                  "unit": {
+                    "enum": [
+                      "rad",
+                      "deg",
+                      "m",
+                      "mm",
+                      "m/s",
+                      "rad/s",
+                      "deg/s",
+                      "m/s^2",
+                      "g",
+                      "N",
+                      "N*m",
+                      "V",
+                      "A",
+                      "degC",
+                      "Pa",
+                      "ratio",
+                      "count",
+                      "lsb"
+                    ]
+                  }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "model": {
+                          "const": "gaussian"
+                        }
+                      },
+                      "required": [
+                        "model"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "params"
+                      ],
+                      "properties": {
+                        "params": {
+                          "required": [
+                            "std"
+                          ],
+                          "properties": {
+                            "std": {
+                              "minimum": 0
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "model": {
+                          "const": "uniform"
+                        }
+                      },
+                      "required": [
+                        "model"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "params"
+                      ],
+                      "properties": {
+                        "params": {
+                          "required": [
+                            "half_width"
+                          ],
+                          "properties": {
+                            "half_width": {
+                              "minimum": 0
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "torque_limit_nm": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Continuous or peak torque limit at the joint, N*m (which one is stated in `notes`)."
+              },
+              "force_limit_n": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Force limit of a linear actuator, N."
+              },
+              "velocity_limit_rad_s": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Angular velocity limit, rad/s."
+              },
+              "velocity_limit_m_s": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Linear velocity limit, m/s."
+              },
+              "current_limit_a": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Current limit, A."
+              },
+              "thermal_limit_c": {
+                "type": "number",
+                "description": "Maximum operating temperature, degrees Celsius."
+              },
+              "voltage_v": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Nominal voltage, V."
+              },
+              "voltage_min_v": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Minimum operating voltage, V."
+              },
+              "voltage_max_v": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Maximum operating voltage, V."
+              },
+              "capacity_ah": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Battery capacity, ampere-hours."
+              },
+              "power_limit_w": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Power limit, watts."
+              },
+              "bitrate_bps": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Bus bit rate, bits per second."
+              }
+            }
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000,
+            "description": "Free text: provenance, assumptions, and the [VALIDATE] marks for this component."
+          },
+          "validate": {
+            "type": "boolean",
+            "description": "True: the specs of this component still need validation ([VALIDATE])."
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "sensor"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "then": {
+              "properties": {
+                "subkind": {
+                  "enum": [
+                    "encoder",
+                    "imu",
+                    "force_torque",
+                    "camera",
+                    "depth",
+                    "lidar",
+                    "other"
+                  ]
+                }
+              },
+              "required": [
+                "subkind"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "compute"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "then": {
+              "properties": {
+                "subkind": {
+                  "enum": [
+                    "cpu",
+                    "gpu",
+                    "mcu",
+                    "soc",
+                    "other"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "actuator"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "then": {
+              "properties": {
+                "subkind": {
+                  "enum": [
+                    "motor",
+                    "driver"
+                  ]
+                }
+              },
+              "required": [
+                "subkind"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "interface"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "then": {
+              "properties": {
+                "subkind": {
+                  "enum": [
+                    "can",
+                    "ethercat",
+                    "ethernet",
+                    "usb",
+                    "serial",
+                    "other"
+                  ]
+                }
+              },
+              "required": [
+                "subkind"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "power"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "then": {
+              "properties": {
+                "subkind": {
+                  "enum": [
+                    "battery",
+                    "regulator",
+                    "other"
+                  ]
+                }
+              },
+              "required": [
+                "subkind"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "connections": {
+      "type": "array",
+      "maxItems": 2048,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "patternProperties": {
+          "^x-": {}
+        },
+        "required": [
+          "kind",
+          "from",
+          "to"
+        ],
+        "description": "A directed link between two components. `data`: information flows from `from` to `to`, optionally over the interface component `via` (a bus). `power`: power flows from `from` to `to`.",
+        "properties": {
+          "kind": {
+            "enum": [
+              "data",
+              "power"
+            ]
+          },
+          "from": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+            "description": "Source component id (must exist)."
+          },
+          "to": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+            "description": "Destination component id (must exist)."
+          },
+          "via": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+            "description": "Data links only: id of the interface component that carries the link (must exist and have kind `interface`)."
+          },
+          "voltage_v": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Power links only: link voltage, V."
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "power"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "then": {
+              "not": {
+                "required": [
+                  "via"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "data"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "then": {
+              "not": {
+                "required": [
+                  "voltage_v"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

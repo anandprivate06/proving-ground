@@ -1,0 +1,29 @@
+<mujoco model="tiny-mjcf">
+  <compiler angle="radian"/>
+  <worldbody>
+    <body name="b">
+      <joint name="j1" type="hinge" range="-1 1"/>
+      <geom size="0.1"/>
+      <body name="c"><joint name="j2" type="slide" range="0 0.1"/><geom size="0.1"/></body>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor name="m1" joint="j1" forcerange="-8 8" gear="2"/>
+    <position joint="j2" forcerange="-30 30" kp="10"/>
+    <motor name="skewed" joint="j1" forcerange="-1 5"/>
+    <motor name="multi" joint="j1" gear="1 2 0 0 0 0" forcerange="-3 3"/>
+    <motor name="ghost" joint="nojoint" forcerange="-3 3"/>
+    <general name="weird" tendon="t"/>
+    <muscle name="musc" joint="j1"/>
+  </actuator>
+  <sensor>
+    <jointpos name="q1" joint="j1" noise="0.002"/>
+    <jointvel name="v2" joint="j2" noise="0.5"/>
+    <jointpos name="q2" joint="j2" noise="0.001"/>
+    <jointpos name="qghost" joint="nojoint" noise="0.001"/>
+    <gyro name="gyro" site="s" noise="0.01"/>
+    <accelerometer name="acc" site="s"/>
+    <touch name="foot" site="s"/>
+    <framepos name="fp" objtype="body" objname="b"/>
+  </sensor>
+</mujoco>

@@ -59,14 +59,25 @@ so. The ADR status stays Proposed until the founder decides it.
   its level; adversarial tests now hold such agents to chance.) The nonce is recorded in the
   manifest after the run, so a run is reproducible with it (`pg run --shift-nonce`,
   `pg trace replay --scorecard`). Sampled parameters (`$sample`) are drawn from a seed
-  derived from the suite seed, scenario, level and episode and recorded per episode.
+  derived from the suite seed, scenario, level and episode and recorded per episode. Every
+  ladder episode gets a freshly built environment, so construction time does not depend on
+  the level (a previous draft rebuilt only levels with sampled parameters, which a timing
+  agent could detect; a timing-adversary test now covers this). Other timing channels (for
+  example a perturbation that makes `step` slower) remain and are inherent to the shift.
+- **Scoring v1 is unaffected (founder decision, option a).** The nominal and perturbed
+  episodes of every scenario run first, in order, exactly as without a ladder, and alone
+  feed Scoring v1; the ladder, S0 included, then runs as additional episodes (cost:
+  `episodes × levels` more per ladder scenario). A test checks that a stateful,
+  seed-dependent agent gets the same Scoring v1 result with and without a ladder, for any
+  nonce. Stored level outcomes are ordered by episode index.
 - **S5.** Runs only with an explicit operator opt-in (`pg run --shift-hardware`, local
   backend) and only on a hardware bridge environment; a bridge on S0 to S4 is refused, and
   `pg validate` rejects an S5 that ran without the opt-in. Otherwise S5 is recorded as
   `status: skipped`. `pg trace replay` refuses to replay a run that drove hardware.
   Open-source runs stay self-assessed.
-- **Scorecard.** Ladder runs write Scorecard v1.1 (`schema/scorecard.v1.1.schema.json`); runs
-  without a ladder keep writing Scorecard v1 unchanged.
+- **Scorecard.** Ladder runs write Scorecard v1.1 (`schema/scorecard.v1.1.schema.json`, shared
+  with the embodiment block of ADR-0016; a run writes 1.1.0 when it has a ladder or an
+  embodiment); other runs keep writing Scorecard v1 unchanged.
 - **Scoring.** Per-level results are recorded as evidence and recomputed by `pg validate`; they
   are never averaged into Scoring v1, the verdict, tiers or the hard safety floor. How they
   are scored is [ADR-0013](0013-adaptation-metric-family.md) work, [TBD].

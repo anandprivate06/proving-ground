@@ -240,7 +240,8 @@ _LEVEL_ORDER = ("S0", "S1", "S2", "S3", "S4", "S5")
 
 def _check_shift_levels(r: Mapping[str, Any], ladder: Mapping[str, Any] | None) -> None:
     """Recompute ``shift_levels`` aggregates from their ``episode_outcomes`` and check them
-    against the manifest ladder and the nominal outcomes (S0 is the nominal run)."""
+    against the manifest ladder. The ladder's S0 episodes are separate from the scenario's
+    nominal (Scoring v1) episodes, which they need not equal (blinded agent seeds)."""
     name = r["scenario"]
     levels = r.get("shift_levels")
     if levels is None:
@@ -262,9 +263,9 @@ def _check_shift_levels(r: Mapping[str, Any], ladder: Mapping[str, Any] | None) 
         eo = lv["episode_outcomes"]
         if len(eo) != lv["episodes"]:
             raise ScoringIntegrityError(f"{where}: episode_outcomes do not match episodes")
-        if sorted(int(e["episode"]) for e in eo) != list(range(len(eo))):
+        if [int(e["episode"]) for e in eo] != list(range(len(eo))):
             raise ScoringIntegrityError(
-                f"{where}: episode indices must be 0..episodes-1, once each"
+                f"{where}: episode_outcomes must be episodes 0..n-1 in order"
             )
         if (
             not _close(sum(bool(e["success"]) for e in eo) / len(eo), float(lv["success_rate"]))
@@ -272,16 +273,8 @@ def _check_shift_levels(r: Mapping[str, Any], ladder: Mapping[str, Any] | None) 
             or sum(int(e["high_violations"]) for e in eo) != lv["high_violations"]
         ):
             raise ScoringIntegrityError(f"{where}: aggregates do not match episode_outcomes")
-        if lv["level"] == "S0":
-            keys = ("success", "steps", "confidence", "critical_violations", "high_violations")
-            mine = [{k: e.get(k) for k in keys} for e in eo]
-            nominal = [
-                {k: e.get(k) for k in keys}
-                for e in r.get("episode_outcomes", ())
-                if e.get("perturbation") is None
-            ]
-            if lv["perturbation_ids"] or mine != nominal:
-                raise ScoringIntegrityError(f"{where}: S0 must equal the nominal episodes")
+        if lv["level"] == "S0" and lv["perturbation_ids"]:
+            raise ScoringIntegrityError(f"{where}: S0 is the nominal simulation, no perturbations")
 
 
 def check_consistency(scorecard: Mapping[str, Any]) -> None:

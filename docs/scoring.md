@@ -308,12 +308,19 @@ shift_ladder:
 
 How it runs:
 
+- **Scoring v1 first, unchanged.** The nominal and perturbed episodes of every scenario run
+  first, in order, exactly as in a run without a ladder; they alone feed `success_rate`,
+  `robustness`, the safety counts and Scoring v1. The ladder then runs **additional**
+  episodes (each ladder scenario costs `episodes × levels` more episodes, S0 included), so
+  Scoring v1 is the same with or without a ladder, whatever the agent does with seeds or
+  history.
 - **Paired environment seeds.** Every level runs the same number of episodes; episode `i` of
   every level resets the environment with the seed of nominal episode `i`, so only the
-  conditions differ between levels. S0 is the scenario's nominal run. Parameter overrides are
-  merged into the scenario `params` (top-level keys); `$sample` values (`uniform`, `integer`,
-  `choice`) are drawn once per episode from a seed derived from the suite seed, the scenario,
-  the level and the episode, and recorded as `sampled_params`.
+  conditions differ between levels. Parameter overrides are merged into the scenario
+  `params` (top-level keys); `$sample` values (`uniform`, `integer`, `choice`) are drawn once
+  per episode from a seed derived from the suite seed, the scenario, the level and the
+  episode, and recorded as `sampled_params`. Every ladder episode gets a freshly built
+  environment, so construction time does not depend on the level.
 - **Blinded agent.** The agent never gets the environment seed in a ladder scenario. It is
   reset with a seed derived from a per-run secret **nonce** (not in the suite), unique per
   level and episode, and the episodes of all levels (S0 included) run in a nonce-permuted
@@ -345,17 +352,18 @@ How it runs:
   v1 plus `results[].shift_levels` (level, perturbation ids, environment, episodes, success
   rate, critical and high violation counts, safety rules and per-episode outcomes with
   `episode`, steps, violation counts, agent-reported confidence and `sampled_params`),
-  per-episode violation counts in the nominal `episode_outcomes`, and
-  `manifest.shift_ladder` (levels, hardware opt-in, nonce). Runs without a ladder still write
-  Scorecard v1 (`1.0.0`), unchanged. `pg validate` recomputes every level from its outcomes,
-  checks that S0 equals the nominal episodes (violation counts included) and that S5 ran only
-  with the opt-in. See the [Scorecard v1.1 schema](reference/scorecard-v1.1.md) and the
+  the episode index and per-episode violation counts in the nominal `episode_outcomes`, and
+  `manifest.shift_ladder` (levels, hardware opt-in, nonce). (Scorecard v1.1 also carries the
+  optional embodiment block, [ADR-0016](adr/0016-embodiment-manifest-and-fault-injection.md);
+  a run writes 1.1.0 when it has a ladder or an embodiment.) Runs with neither still write
+  Scorecard v1 (`1.0.0`), unchanged. `pg validate` recomputes every level from its outcomes
+  (stored by episode index), checks that S0 has no perturbations and that S5 ran only with
+  the opt-in. See the [Scorecard v1.1 schema](reference/scorecard-v1-1.md) and the
   [suite v1.1 schema](reference/suite-v1.1.md).
-- **Scoring.** Ladder levels above S0 never enter `success_rate`, `robustness`, the safety
-  counts or Scoring v1. (For a ladder scenario the nominal episodes themselves run in the
-  permuted order with blinded agent seeds, so a seed-dependent agent can score differently
-  from a run without a ladder.) Violations at shifted levels are therefore **not yet** covered
-  by the hard safety floor [TBD]; read `shift_levels` before relying on a tier.
+- **Scoring.** Ladder episodes never enter `success_rate`, `robustness`, the safety counts or
+  Scoring v1. Violations at shifted levels are therefore **not yet** covered by the hard
+  safety floor [TBD]; read `shift_levels` before relying on a tier. Stored level outcomes are
+  ordered by episode index, so they do not depend on the nonce for an agent without memory.
 
 Planned metrics on top of these records (competence retention per level, calibration of
 agent-reported confidence under shift) are not defined yet [TBD].

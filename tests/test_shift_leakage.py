@@ -13,6 +13,7 @@ import copy
 import json
 import math
 import sys
+import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -102,9 +103,9 @@ def test_differential_agent_inputs_equal_the_directly_built_environment() -> Non
     }
     grid = s.scenarios[0]
     reg = load_registry()
-    starts = episode_starts(runner)
+    starts = [p for p in episode_starts(runner) if SHIFT_CONTEXT_KEY in p]
     pairs = zip(agent.episodes, _starts_by_reset(runner), strict=True)
-    ladder_eps = [e for e, p in pairs if p["scenario"] == "grid"]
+    ladder_eps = [e for e, p in pairs if p["scenario"] == "grid" and SHIFT_CONTEXT_KEY in p]
     assert len(ladder_eps) == len(starts) == 15
     for got, start in zip(ladder_eps, starts, strict=True):
         level, ep = start[SHIFT_CONTEXT_KEY]["level"], start["episode"]
@@ -287,7 +288,7 @@ def _check_shapes(suite_name: str, s: Any, perturbations: list[str]) -> None:
 
     agent = Recorder(str(EXAMPLES / REFERENCE_AGENTS[suite_name]))
     Runner(load_suite_bytes(raw).suite, agent, shift_nonce=NONCE).run()
-    assert len(seen) == len(levels)
+    assert len(seen) == 1 + len(levels)  # the Scoring v1 nominal episode, then the ladder
     shapes = {json.dumps(_shape(obs), sort_keys=True) for episode in seen for obs in episode}
     assert len(shapes) == 1, shapes
     text = canonicalize(seen).decode()
@@ -343,12 +344,10 @@ def test_a_memorising_agent_cannot_infer_the_level(strategy: str) -> None:
         agent = Memoriser(n, public)
         runner = Runner(s, agent, shift_nonce=f"{i:032x}", trace=True)
         runner.run()
-        truth = [
-            p[SHIFT_CONTEXT_KEY]["level"]
-            for p in _starts_by_reset(runner)
-            if p["scenario"] == "grid"
-        ]
-        guesses = [g[strategy] for g in agent.guesses[: len(truth)]]
+        pairs = list(zip(agent.guesses, _starts_by_reset(runner), strict=True))
+        ladder = [(g, p) for g, p in pairs if SHIFT_CONTEXT_KEY in p]
+        truth = [p[SHIFT_CONTEXT_KEY]["level"] for _, p in ladder]
+        guesses = [g[strategy] for g, _ in ladder]
         hits += sum(g == t for g, t in zip(guesses, truth, strict=True))
         total += len(truth)
     p = 1 / len(LEVELS)
@@ -362,6 +361,61 @@ def test_agent_seeds_never_match_public_seeds_or_repeat() -> None:
     runner = Runner(s, agent, shift_nonce=NONCE, trace=True)
     runner.run()
     pairs = zip(agent.episodes, _starts_by_reset(runner), strict=True)
-    grid = [e["seed"] for e, p in pairs if p["scenario"] == "grid"]
+    grid = [e["seed"] for e, p in pairs if SHIFT_CONTEXT_KEY in p]
     public = {derive_seed(s.seed, 0, "grid", "", ep) for ep in range(10)}
     assert len(grid) == 50 and len(set(grid)) == 50 and not set(grid) & public
+
+
+class TimingAgent(SpyAgent):
+    """Times the gap between its last action and the next reset: a level whose environment is
+    rebuilt for every episode (sampled parameters) would show a longer gap."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.last = time.perf_counter()
+        self.gaps: list[float] = []
+
+    def reset(self, seed: int) -> None:
+        self.gaps.append(time.perf_counter() - self.last)
+        super().reset(seed)
+
+    def act(self, observation: Any) -> Any:
+        action = super().act(observation)
+        self.last = time.perf_counter()
+        return action
+
+
+def test_environment_construction_time_does_not_reveal_the_level() -> None:
+    """With a deliberately slow environment constructor, the gap before reset() is the same at
+    every level (every ladder episode gets a freshly built environment), so a timing agent
+    cannot single out the level with sampled parameters (S1)."""
+    from provingground.envs.gridworld import GridWorld
+
+    class SlowGrid(GridWorld):
+        def __init__(self, params: Mapping[str, Any] | None = None) -> None:
+            time.sleep(0.02)
+            super().__init__(params)
+
+    reg = load_registry()
+    reg.envs["gridworld"] = SlowGrid
+    slow: dict[bool, list[bool]] = {True: [], False: []}
+    hits = total = 0
+    for i in range(2):
+        agent = TimingAgent()
+        runner = Runner(
+            suite(ADVERSARY_SUITE), agent, registry=reg, shift_nonce=f"{i + 7:032x}", trace=True
+        )
+        runner.run()
+        for gap, start in zip(agent.gaps, _starts_by_reset(runner), strict=True):
+            if SHIFT_CONTEXT_KEY not in start:
+                continue
+            level = start[SHIFT_CONTEXT_KEY]["level"]
+            looks_rebuilt = gap > 0.01
+            slow[level == "S1"].append(looks_rebuilt)
+            hits += ("S1" if looks_rebuilt else "S0") == level
+            total += 1
+    rate_s1 = sum(slow[True]) / len(slow[True])
+    rate_other = sum(slow[False]) / len(slow[False])
+    assert abs(rate_s1 - rate_other) <= 0.3, (rate_s1, rate_other)
+    p = 1 / len(LEVELS)
+    assert hits / total <= p + 3 * math.sqrt(p * (1 - p) / total)

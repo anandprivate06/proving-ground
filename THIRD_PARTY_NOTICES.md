@@ -3,6 +3,11 @@
 VEXLARI Proving Ground is licensed under Apache-2.0 (see `LICENSE`). The core package does not
 depend on any of the components below unless stated.
 
+## Runtime dependency `defusedxml`
+Used by the URDF/MJCF importer (`provingground.embodiment.importers`) to parse untrusted XML
+safely. Installed from PyPI, not bundled. Licence: Python Software Foundation License 2.0
+(PSF-2.0, permissive). Source: https://github.com/tiran/defusedxml
+
 ## Optional extra `[anchor]` (not installed by default)
 `pip install 'vexlari-proving-ground[anchor]'` installs these separately distributed
 libraries. They are not bundled in this package; they are imported only by `pg anchor` and

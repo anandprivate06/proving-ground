@@ -22,6 +22,14 @@ Perturbations (each seeded per episode):
   newtons (default 30) in a random direction acts on ``push_body`` (default ``torso``) for
   ``push_steps`` steps (default 2);
 - ``low_friction``: all sliding friction coefficients x ``friction_scale`` (default 0.3).
+
+Optional ``embodiment`` param (a manifest document, ADR-0016, docs/embodiment.md): declared
+actuator torque limits for actuators bound by ``binding.mujoco_actuator`` (or
+``binding.mujoco_joint``, for unnamed actuators) tighten the MuJoCo force range and the action
+bounds (a limit never loosens the environment's own range), and the
+largest declared Gaussian sensor noise is the default ``obs_noise_std`` unless the param is set
+(recorded as an effect only when the ``obs_noise`` perturbation is active).
+Without it nothing changes.
 """
 
 from __future__ import annotations
@@ -33,6 +41,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from provingground.core import Action, Environment, Observation
+from provingground.embodiment import Embodiment, apply_to_mujoco
 from provingground.envs.gym import _require
 from provingground.envs.manipulation import _severity
 
@@ -75,6 +84,11 @@ class LocomotionEnv(Environment):
         self.safety_rules = self.RULES
         space = self.env.action_space
         self._low, self._high = space.low, space.high
+        self.embodiment: Embodiment | None = None
+        self.embodiment_effects: list[str] = []
+        self._derived_noise: str | None = None
+        if p.get("embodiment") is not None:
+            self._apply_embodiment(p)
         self._torso = int(self._u.model.body(str(p.get("push_body", "torso"))).id)
         self._perturb: set[str] = set()
         self._rng = self._np.random.default_rng(0)
@@ -83,11 +97,31 @@ class LocomotionEnv(Environment):
         self._x0 = 0.0
         self._push = self._np.zeros(3)
 
+    def _apply_embodiment(self, p: Mapping[str, Any]) -> None:
+        emb = Embodiment.from_document(p["embodiment"])
+        sim = emb.sim_params()
+        caps, effects = apply_to_mujoco(self._u.model, sim)
+        if caps:
+            low, high = self._low.copy(), self._high.copy()
+            for idx, cap in caps.items():
+                low[idx] = self._np.maximum(low[idx], -cap)
+                high[idx] = self._np.minimum(high[idx], cap)
+            self._low, self._high = low, high
+        if "obs_noise_std" not in p and sim.obs_noise_std is not None:
+            self.obs_noise_std = sim.obs_noise_std
+            self._derived_noise = (
+                f"obs_noise_std={sim.obs_noise_std} (largest declared gaussian std)"
+            )
+        self.embodiment, self.embodiment_effects = emb, effects
+
     def apply_perturbation(self, name: str) -> None:
         if name not in PERTURBATIONS:
             super().apply_perturbation(name)
         if name == "low_friction":
             self._u.model.geom_friction[:, 0] *= self.friction_scale
+        if name == "obs_noise" and self._derived_noise and self.embodiment is not None:
+            if self._derived_noise not in self.embodiment_effects:
+                self.embodiment_effects.append(self._derived_noise)
         self._perturb.add(name)
 
     def _x(self) -> float:
