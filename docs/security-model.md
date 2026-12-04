@@ -6,6 +6,7 @@
 |---|---|---|
 | Runner, environments, metrics, judges (this package and plugins you install) | yes | Plugins run with your privileges: install only plugins you trust. |
 | Agent code (`gymnasium-policy` file/package) | **no** | Local backend: imported in-process, so it has your privileges. Use the docker backend for untrusted agents. |
+| Agent code (`world-model` adapter: a file exposing `make_agent()`) | **no** | In-process only: the file is imported and run with your privileges, like `gymnasium-policy` on the local backend. The docker backend rejects it (its worker protocol carries actions only). Only run world-model agents you trust. See [World-model agents](world-model-agents.md). |
 | HTTP agents, LLM APIs | no | Responses are size-capped, parsed as JSON with a nesting limit (64) and checked; redirects are refused. |
 | LLM judge output | no | Must match a strict JSON Schema; can only make outcomes stricter; any failure makes the run `inconclusive` (fail closed). |
 | Transcript sent to the LLM judge | data | Agent- and tool-controlled text; delimited and size-capped (see below). |

@@ -58,7 +58,9 @@ Only `reset(obs)` and `act(obs)` are required. The rest is optional:
 
 Value types are validated on construction: `confidence` and `uncertainty` must be finite
 numbers in [0, 1], a `PredictedOutcome` needs a `state` or a `payload`, and so on. A bad value
-raises `ValueError` in your agent, not later in the harness.
+raises `ValueError` in your agent code. Inside the adapter that `ValueError` is converted to an
+`AgentError`, so the runner records an `agent_error` for that episode instead of aborting the run.
+Strings are rejected too (`"0.5"` is not a confidence).
 
 ## Running it
 
@@ -72,8 +74,13 @@ scorecard = Runner(suite, adapter).run()
 ```
 
 From the CLI, put a `make_agent()` function in a Python file and use the `world-model`
-adapter (like `gymnasium-policy`, this **executes the file in-process**: only run agents you
-trust, or use the docker backend):
+adapter. **This adapter is in-process only.** It imports and runs the file with your
+privileges (like `gymnasium-policy` on the local backend), so only run agents you trust. The
+docker backend does not support it: it runs `gymnasium-policy` agents only, and its worker
+protocol carries the action but not world-model metadata, so `--adapter world-model` with
+`--backend docker` is rejected. Until the worker protocol is extended, run untrusted
+world-model agents as plain `gymnasium-policy` agents (no metadata, no prediction log) or
+not at all.
 
 ```bash
 pg run gridworld-demo --adapter world-model --agent my_agent.py
@@ -86,14 +93,25 @@ What the adapter does, per episode:
 2. On every later `act(obs)` it knows what happened to the previous action. It scores the
    stored prediction against `observed_outcome(obs)`, passes the `Transition` to `adapt`, then
    asks your agent for the next action.
-3. It hands the action back to the runner. `confidence` (and `model_uncertainty`) go through
-   the adapter's usage report, so the runner records the confidence per episode like for any
-   other agent. If your environment has an escalation channel, pass
+3. It hands the action back to the runner. Both go through the adapter's usage report:
+   `confidence` (when you report one) is recorded per episode by the runner like for any
+   other agent, and `model_uncertainty` is written to the per-step `metrics` of the SAI trace
+   action message (finite numbers only). If your environment has an escalation channel, pass
    `escalation_encoder=lambda action, escalate: [*action, float(escalate)]` (for example the
    `pick-and-place` battery takes a fifth element); without it the flag is only kept in
    `adapter.last_meta`.
 
+4. When an episode ends, the runner calls the adapter's optional `end_episode(final_obs)`. That
+   scores the last prediction and passes the terminal transition to `adapt`. Without it (for
+   example a caller that drives `act` itself) the terminal step is never followed by an `act`,
+   so its prediction is not scored and its transition not adapted; `adapter.unobserved_predictions`
+   counts those.
+
 A plain agent returned from `act` (not wrapped in `ActionWithMeta`) is accepted as-is.
+
+Known gaps for real agents: `Transition` carries observations and the action only, not the
+reward or the done flag (the runner does not hand them to the agent), and a failed episode (an
+`agent_error`) skips `end_episode`.
 
 ## Prediction versus observed (for the world-model prediction error metric)
 
@@ -105,9 +123,7 @@ averages them.
 
 This is plumbing, not scoring. The log lives in memory on the adapter: it is **not** in the
 Scorecard, whose v0 and v1 schemas are unchanged. An optional Scorecard field is pending
-Scorecard 1.1.0 together with the ADR-0013 metric. The terminal step of an episode is never
-followed by another `act`, so its prediction is not scored (`adapter.unobserved_predictions`
-counts them).
+Scorecard 1.1.0 together with the ADR-0013 metric.
 
 ## SAI mapping (pending)
 
@@ -115,7 +131,9 @@ The fields are named to map onto the SAI v0.2 world-model extension of
 [ADR-0014](adr/0014-sai-v02-world-model-extension.md):
 `predicted_outcome`, `prediction_horizon_ms`, `model_uncertainty` and `adaptation_state`.
 `WorldModelFields.to_sai_draft()` returns that draft shape. ADR-0014 still lists the SAI field
-names as **[TBD]**, so nothing writes them into traces yet; the wiring is marked
+names as **[TBD]**, so the ADR-0014 fields are not written into traces yet (the
+`model_uncertainty` number and any `confidence` already appear in the per-step trace `metrics`,
+see above); the wiring is marked
 `TODO(sai-v0.2)` in `src/provingground/adapters/world_model.py` and happens once SAI v0.2 merges.
 
 ## The toy reference agent
@@ -135,14 +153,22 @@ model.** Do not compare other agents against its scores.
 - **Uncertainty.** `u_ens = d / (d + d_ref)` with `d` the ensemble disagreement and `d_ref`
   its average on the training data; the observed one-step error gets the same ratio against
   the training residual, smoothed by an exponential average. `model_uncertainty` is
-  `1 - (1 - u_ens)(1 - u_res)`, and `confidence = 1 - model_uncertainty`. These are ratios
-  with no tuned threshold. The confidence is **calibrated-ish**: it moves with model error,
-  but it is not fitted against outcomes and is not a calibrated probability.
+  `1 - (1 - u_ens)(1 - u_res)`. These are ratios with no tuned threshold, but the number is a
+  **heuristic, uncalibrated** uncertainty: it moves with model error and is not fitted against
+  outcomes. The prediction and uncertainty in each step refer to the action actually executed.
+- **Confidence.** The toy reports `confidence = None`. `1 - model_uncertainty` is **not** the
+  probability that the task succeeds, so using it as `confidence` would make any calibration
+  metric computed from it meaningless. The toy has no success-probability estimate.
 - **Adaptation.** `frozen` never changes the weights (the error monitor still runs, which is
   bookkeeping, not learning), `online` updates on every transition, `few_shot` on the first
   `few_shot_steps` transitions of each episode. The update counter counts online updates only;
   the offline fit does not count. Learned state persists across episodes within a run.
-- **Escalation.** Off unless you set `escalate_below` (no default threshold).
+- **Escalation.** Off unless you set `escalate_above` (escalate when `model_uncertainty` is
+  above it; no default threshold).
+- **Privileged offline data.** The toy fits its model on random-action rollouts of its own
+  instance of the nominal simulator, built in-process from the first observation. That is
+  simulator access an observation-only agent would not have. It is acceptable for a fixture and
+  is not a result about learning from observations.
 - **Reproducibility.** CPU only, numpy only, deterministic from the seed: the same seed gives
   the same actions, predictions and Scorecard (up to the usual per-run fields).
 
@@ -177,8 +203,8 @@ Measured on a 2-core Azure VM (Python 3.12, CPU), single process:
 | Run | Wall time |
 |---|---|
 | `gridworld-demo` (20 episodes), including pretraining | about 0.7 s |
-| `manipulation-basic` (30 episodes, up to 300 steps) | about 22 s |
-| `tests/test_world_model.py` (35 tests, includes both) | about 6 s |
+| `manipulation-basic` (30 episodes, up to 300 steps) | about 25 s |
+| `tests/test_world_model.py` (43 tests, includes both) | about 6 s |
 
 CI bounds (generous): the tests assert under 30 s for the gridworld suite and under 120 s for
 one manipulation episode per scenario. These numbers are from one machine and are not a

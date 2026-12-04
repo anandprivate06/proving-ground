@@ -340,7 +340,7 @@ def test_unfitted_agent_and_config_errors() -> None:
     for kw in (
         {"planner_config": PlannerConfig(horizon=0)},
         {"few_shot_steps": -1},
-        {"escalate_below": 1.5},
+        {"escalate_above": 1.5},
     ):
         with pytest.raises(ValueError):
             ToyWorldModelAgent(t, **kw)  # type: ignore[arg-type]
@@ -365,12 +365,11 @@ def test_toy_agent_reaches_goal_and_reports_metadata() -> None:
     done = False
     for _ in range(40):
         meta = agent.act(obs)
-        assert meta.confidence is not None and 0.0 <= meta.confidence <= 1.0
+        assert meta.confidence is None  # no success-probability estimate: never misuse the field
         wm = meta.world_model
         assert wm is not None and wm.predicted_outcome is not None
         assert wm.model_uncertainty is not None and 0.0 <= wm.model_uncertainty <= 1.0
         assert wm.predicted_outcome.horizon_ms is None  # gridworld has no step duration
-        assert meta.confidence == pytest.approx(1.0 - wm.model_uncertainty)
         nxt, _, done, info = env.step(meta.action)
         agent.adapt(Transition(obs, meta.action, nxt))
         obs = nxt
@@ -393,7 +392,7 @@ def test_escalation_only_when_configured() -> None:
     never = _grid_agent()
     never.reset(obs)
     assert never.act(obs).escalate is False
-    always = _grid_agent(escalate_below=1.0)  # confidence < 1 always: uncertainty never exactly 0
+    always = _grid_agent(escalate_above=0.0)  # uncertainty is never exactly 0
     always.reset(obs)
     assert always.act(obs).escalate is True
 
@@ -517,16 +516,14 @@ def _grid_suite_run(agent: Any, **kw: Any) -> tuple[dict[str, Any], float]:
     return sc, time.perf_counter() - t
 
 
-def test_adapter_works_with_the_runner_and_reports_confidence() -> None:
+def test_adapter_works_with_the_runner() -> None:
     adapter = WorldModelAdapter(LazyToyWorldModelAgent(seed=1))
     sc, seconds = _grid_suite_run(adapter, scorecard_version="v1", trace=False)
     validate(sc)
     assert sc["agent"]["adapter"] == "plugin"
-    assert all(
-        "confidence" in o and 0 <= o["confidence"] <= 1
-        for r in sc["results"]
-        for o in r["episode_outcomes"]
-    )
+    # The toy reports no confidence, so no episode carries one.
+    assert all("confidence" not in o for r in sc["results"] for o in r["episode_outcomes"])
+    assert adapter.unobserved_predictions == 0  # end_episode scored the terminal steps
     assert sc["summary"]["verdict"] == "pass"
     assert adapter.prediction_log and adapter.mean_prediction_error() is not None
     # Runtime bound for CI: measured about 1 s locally; a generous 10x margin.
@@ -608,7 +605,7 @@ def test_toy_agent_on_mujoco_pick_place() -> None:
     for _ in range(60):
         obs, _, done, _ = env.step(adapter.act(obs))
         usage = adapter.usage()
-        assert 0.0 <= usage["confidence"] <= 1.0 and 0.0 <= usage["model_uncertainty"] <= 1.0
+        assert "confidence" not in usage and 0.0 <= usage["model_uncertainty"] <= 1.0
         if done:
             break
     assert time.perf_counter() - t < 60  # measured about 2 s locally
@@ -626,3 +623,116 @@ def test_toy_agent_runs_the_manipulation_suite() -> None:
     validate(sc)
     assert time.perf_counter() - t < 120  # measured about 3 s locally
     assert adapter.mean_prediction_error() is not None
+
+
+# -- review fixes (PR #41) ----------------------------------------------------------------
+def _drive(env: Any, adapter: WorldModelAdapter, seed: int, steps: int) -> list[tuple[Any, Any]]:
+    """Run the adapter on ``env``; return (obs, executed action) per step."""
+    adapter.reset(seed)
+    obs = env.reset(seed)
+    seen = []
+    for _ in range(steps):
+        action = adapter.act(obs)
+        seen.append((obs, action))
+        obs, _, done, _ = env.step(action)
+        adapter.usage()
+        if done:
+            break
+    adapter.end_episode(obs)
+    return seen
+
+
+def test_logged_prediction_is_for_the_executed_action_gridworld() -> None:
+    agent = _grid_agent()
+    adapter = WorldModelAdapter(agent)
+    probe = _grid_agent()  # same seed and fit: an independent twin, never adapted
+    probe_model = probe.model
+    assert probe_model is not None
+    seen = _drive(GridWorld(GRID), adapter, 5, 6)
+    first_obs, first_action = seen[0]
+    first = adapter.prediction_log[0]
+    # Before any adaptation the logged prediction equals predict(obs, executed action).
+    assert first.predicted == probe.predict(first_obs, first_action).state
+    assert first.uncertainty == probe.predict(first_obs, first_action).uncertainty
+
+
+@needs_mujoco
+def test_logged_prediction_is_for_the_executed_action_pick_place() -> None:
+    from provingground.envs.manipulation import PickPlaceEnv
+
+    adapter = WorldModelAdapter(LazyToyWorldModelAgent(seed=2, mode="frozen"))
+    seen = _drive(PickPlaceEnv(), adapter, 3, 25)
+    inner = adapter.agent.inner
+    assert inner is not None and len(adapter.prediction_log) == len(seen)
+    for rec, (obs, action) in zip(adapter.prediction_log, seen, strict=True):
+        # Frozen: the model never changes, so predict() at any later time must agree exactly.
+        # (The residual monitor moves uncertainty, so compare the state only.)
+        assert rec.predicted == inner.predict(obs, action).state
+
+
+def test_end_episode_scores_and_adapts_the_terminal_transition() -> None:
+    agent = Scripted()
+    a = WorldModelAdapter(agent)
+    a.reset(1)
+    a.act(0)
+    a.end_episode(1)  # prediction 1 vs observed 1
+    assert [r.error for r in a.prediction_log] == [0.0] and len(agent.adapted) == 1
+    assert a.unobserved_predictions == 0
+    a.end_episode(2)  # nothing pending: no-op
+    assert len(a.prediction_log) == 1
+    WorldModelAdapter(Scripted()).end_episode(1)  # before any act: no-op
+
+
+def test_runner_calls_end_episode_only_for_agents_that_define_it() -> None:
+    adapter = WorldModelAdapter(LazyToyWorldModelAgent(seed=3))
+    sc, _ = _grid_suite_run(adapter, episodes=2)
+    episodes = sum(r["episodes"] for r in sc["results"]) + 2  # slip perturbation reruns 2
+    steps = sum(1 for _ in adapter.prediction_log)
+    assert steps > episodes and adapter.unobserved_predictions == 0
+    from provingground.adapters.gymnasium_policy import GymnasiumPolicyAgent
+
+    plain = GymnasiumPolicyAgent(str(EXAMPLES / "greedy_agent.py"))
+    assert not hasattr(plain, "end_episode")
+    _grid_suite_run(plain, episodes=1)
+
+
+def test_invalid_agent_metadata_is_an_agent_error_not_an_abort() -> None:
+    class Bad(Minimal):
+        def act(self, obs: Any) -> ActionWithMeta:
+            return ActionWithMeta(0, confidence=2.0)
+
+    a = WorldModelAdapter(Bad())
+    a.reset(0)
+    with pytest.raises(AgentError, match="invalid world-model agent output"):
+        a.act({})
+    sc, _ = _grid_suite_run(WorldModelAdapter(Bad()), episodes=1)  # recorded, run completes
+    validate(sc)
+    assert sc["summary"]["verdict"] in {"fail", "inconclusive"}
+    assert sc["results"][0]["success_rate"] == 0.0
+
+
+def test_value_types_reject_strings_and_accept_numpy_floats() -> None:
+    for bad in ("0.5", b"0.5"):
+        with pytest.raises(ValueError):
+            ActionWithMeta(1, confidence=bad)  # type: ignore[arg-type]
+        with pytest.raises(ValueError):
+            PredictedOutcome(bad, state=(0.0,))  # type: ignore[arg-type]
+    assert ActionWithMeta(1, confidence=np.float32(0.5)).confidence == 0.5
+    assert PredictedOutcome(np.float64(0.25), state=(0.0,)).uncertainty == 0.25
+
+
+def test_forgetting_keeps_the_ridge_floor() -> None:
+    cfg = ModelConfig(forgetting=0.5, ridge=1e-2)
+    m = RidgeEnsemble(3, 1, cfg, seed=0)
+    x = np.array([[1.0, 0.0, 1.0]])  # rank-1 inputs: without the floor the system turns singular
+    for _ in range(200):
+        m.observe(x, np.array([[1.0]]))
+    assert np.isfinite(m.weights).all()
+    assert np.linalg.eigvalsh(m.gram).min() >= cfg.ridge * (1 - 1e-6)
+
+
+def test_escalation_param_rename() -> None:
+    obs = _grid_obs()
+    agent = _grid_agent(escalate_above=0.0)
+    agent.reset(obs)
+    assert agent.act(obs).escalate is True

@@ -13,20 +13,28 @@ Parts (numpy only, CPU only, deterministic from the seed):
   updated one transition at a time from running sufficient statistics and members disagree
   where data is thin.
 - :class:`ToyWorldModelAgent`: cross-entropy-method (CEM) model-predictive control over the
-  learned model. The first action of the best sampled plan is executed.
+  learned model. For a continuous task the elite mean of the first action is executed; for a
+  discrete task, the first action of the lowest-cost sampled plan.
 - :class:`TaskSpec` with :func:`gridworld_task` and :func:`pick_place_task`: how an
   environment's observation becomes a state vector, what a plan costs, and how a planned
   action becomes an environment action.
 
-Uncertainty and confidence are parameter-free ratios, not tuned thresholds: with ``d`` the
+Uncertainty is built from parameter-free ratios, not tuned thresholds: with ``d`` the
 ensemble disagreement and ``d_ref`` its average on the data the model was fitted on,
 ``u_ens = d / (d + d_ref)`` (0.5 when the model is as unsure as it is on its own training
 data); the observed one-step error gets the same treatment against the training residual,
 smoothed with an exponential average. ``model_uncertainty`` combines the two as
-``1 - (1 - u_ens)(1 - u_res)`` and ``confidence = 1 - model_uncertainty``. That confidence is
-"calibrated-ish" at best: it rises and falls with model error, but it is not fitted to
-outcomes. Every numeric default below is an engineering default to **[VALIDATE]**, not a
-scored threshold.
+``1 - (1 - u_ens)(1 - u_res)``. This is a **heuristic, uncalibrated** uncertainty: it rises
+and falls with model error but is not fitted to outcomes. ``1 - model_uncertainty`` is **not**
+the probability that the task succeeds, so the agent reports ``confidence = None`` and any
+calibration metric computed from it would be meaningless. Every numeric default below is an
+engineering default to **[VALIDATE]**, not a scored threshold.
+
+**Privileged offline data.** The model is fitted (:meth:`ToyWorldModelAgent.pretrain`,
+:func:`build_toy_agent`) on random-action rollouts of the agent's *own instance of the nominal
+simulator*, built in-process from the first observation. That is simulator access an
+observation-only agent would not have; it is acceptable for a test fixture and must not be read
+as a result about learning from observations.
 """
 
 from __future__ import annotations
@@ -250,6 +258,8 @@ class RidgeEnsemble:
         w = self._rng.poisson(1.0, size=(self.cfg.members, n)).astype(np.float64)
         decay = self.cfg.forgetting if forgetting is None else forgetting
         self.gram = decay * self.gram + np.einsum("kn,nf,ng->kfg", w, x, x)
+        # The decay also shrinks the ridge term; add it back so the system stays well-posed.
+        self.gram += (1.0 - decay) * self.cfg.ridge * np.eye(self.gram.shape[-1])
         self.moment = decay * self.moment + np.einsum("kn,nf,no->kfo", w, x, y)
         self.weights = np.linalg.solve(self.gram, self.moment)
         self.samples += n
@@ -283,7 +293,7 @@ class ToyWorldModelAgent(WorldModelAgent):
         model_config: ModelConfig | None = None,
         planner_config: PlannerConfig | None = None,
         few_shot_steps: int = 10,
-        escalate_below: float | None = None,
+        escalate_above: float | None = None,
         name: str = "toy-world-model",
     ) -> None:
         self.name = name
@@ -297,10 +307,10 @@ class ToyWorldModelAgent(WorldModelAgent):
             raise ValueError("invalid planner config")
         if few_shot_steps < 0:
             raise ValueError("few_shot_steps must be >= 0")
-        if escalate_below is not None and not 0.0 <= escalate_below <= 1.0:
-            raise ValueError("escalate_below must be in [0, 1]")
+        if escalate_above is not None and not 0.0 <= escalate_above <= 1.0:
+            raise ValueError("escalate_above must be in [0, 1]")
         self.few_shot_steps = few_shot_steps
-        self.escalate_below = escalate_below
+        self.escalate_above = escalate_above
         self._state_dim: int | None = None
         self.model: RidgeEnsemble | None = None
         self.updates = 0
@@ -336,7 +346,11 @@ class ToyWorldModelAgent(WorldModelAgent):
         self._residual_ref = float(np.sqrt(((mean - y) ** 2).mean()))
 
     def pretrain(self, env: Environment, steps: int, seed: int, episode_len: int = 50) -> int:
-        """Fit on a seeded random-action rollout of ``env``; returns the transitions used."""
+        """Fit on a seeded random-action rollout of ``env``; returns the transitions used.
+
+        ``env`` is the agent's own nominal simulator instance: privileged offline data, see the
+        module docstring.
+        """
         if steps < 1:
             raise ValueError("steps must be >= 1")
         rng = np.random.default_rng(np.random.SeedSequence([seed, 0xF17]))
@@ -400,21 +414,29 @@ class ToyWorldModelAgent(WorldModelAgent):
         )
 
     def act(self, obs: Observation) -> ActionWithMeta:
+        """Plan, then describe the action that is actually executed.
+
+        The prediction and its uncertainty are computed for the *executed* action (for a
+        continuous task, the clipped elite mean, not any single sampled plan), so a logged
+        prediction always equals ``predict(obs, executed_action)``. ``confidence`` is ``None``:
+        this agent has no estimate of the probability of task success.
+        """
         model = self._require_model()
         s = self.task.state_fn(obs)
-        best_a, disagreement, mean_next = self._plan(model, s, obs)
-        uncertainty = self._uncertainty(disagreement)
-        confidence = 1.0 - uncertainty
-        escalate = self.escalate_below is not None and confidence < self.escalate_below
+        planned = self._plan(model, s, obs)
+        x = self.task.features(s[None, :], planned[None, :])
+        mean, std = model.predict(x)
+        uncertainty = self._uncertainty(float(std.mean()))
+        escalate = self.escalate_above is not None and uncertainty > self.escalate_above
         outcome = PredictedOutcome(
-            state=tuple(float(v) for v in mean_next),
+            state=tuple(float(v) for v in s + mean[0]),
             uncertainty=uncertainty,
             horizon_steps=1,
             horizon_ms=self.task.step_ms,
         )
         return ActionWithMeta(
-            action=self.task.to_env_action(best_a, obs),
-            confidence=confidence,
+            action=self.task.to_env_action(planned, obs),
+            confidence=None,
             escalate=bool(escalate),
             world_model=WorldModelFields(outcome, uncertainty, self.adaptation_state()),
         )
@@ -446,10 +468,8 @@ class ToyWorldModelAgent(WorldModelAgent):
         return self.adaptation_state()
 
     # -- planner ---------------------------------------------------------------------------
-    def _plan(
-        self, model: RidgeEnsemble, s0: FloatArray, obs: Observation
-    ) -> tuple[FloatArray, float, FloatArray]:
-        """CEM over action sequences. Returns (first action, plan disagreement, next state)."""
+    def _plan(self, model: RidgeEnsemble, s0: FloatArray, obs: Observation) -> FloatArray:
+        """CEM over action sequences. Returns the first action to execute (planner array)."""
         task, pc = self.task, self.planner_cfg
         n, h, da = pc.samples, pc.horizon, task.action_dim
         n_elite = max(1, round(n * pc.elite_fraction))
@@ -460,7 +480,7 @@ class ToyWorldModelAgent(WorldModelAgent):
         else:
             mu = np.zeros((h, da))
             sigma = np.full((h, da), (task.action_high - task.action_low) / 2.0)
-        best: tuple[FloatArray, float, FloatArray] | None = None
+        best: FloatArray | None = None
         for _ in range(pc.iterations):
             if discrete:
                 cum = probs.cumsum(axis=1)
@@ -470,12 +490,12 @@ class ToyWorldModelAgent(WorldModelAgent):
             else:
                 noise = self._rng.standard_normal((n, h, da))
                 acts = np.clip(mu + sigma * noise, task.action_low, task.action_high)
-            states, dis = self._rollout(model, s0, acts)
+            states = self._rollout(model, s0, acts)
             costs = task.cost_fn(states, acts, obs)
             order = np.argsort(costs, kind="stable")
             elite = order[:n_elite]
             i = int(order[0])
-            best = (acts[i, 0].copy(), float(dis[i]), states[i, 1].copy())
+            best = acts[i, 0].copy()
             if discrete:
                 assert task.n_actions is not None
                 onehot = np.eye(task.n_actions)[acts[elite, :, 0].astype(np.int64)]
@@ -486,24 +506,19 @@ class ToyWorldModelAgent(WorldModelAgent):
         assert best is not None
         if not discrete:
             # Continuous: execute the elite mean (smoother than one noisy sample).
-            return np.clip(mu[0], task.action_low, task.action_high), best[1], best[2]
+            return np.asarray(np.clip(mu[0], task.action_low, task.action_high), dtype=np.float64)
         return best
 
-    def _rollout(
-        self, model: RidgeEnsemble, s0: FloatArray, acts: FloatArray
-    ) -> tuple[FloatArray, FloatArray]:
-        """Imagine ``acts (N, H, da)`` from ``s0``; returns states ``(N, H+1, ds)`` and the
-        mean ensemble disagreement per rollout ``(N,)``."""
+    def _rollout(self, model: RidgeEnsemble, s0: FloatArray, acts: FloatArray) -> FloatArray:
+        """Imagine ``acts (N, H, da)`` from ``s0`` (ensemble mean): states ``(N, H+1, ds)``."""
         n, h, _ = acts.shape
         states = np.empty((n, h + 1, s0.shape[0]))
         states[:, 0, :] = s0
-        dis = np.zeros(n)
         for t in range(h):
             x = self.task.features(states[:, t, :], acts[:, t, :])
-            mean, std = model.predict(x)
+            mean, _ = model.predict(x)
             states[:, t + 1, :] = states[:, t, :] + mean
-            dis += std.mean(axis=1)
-        return states, dis / h
+        return states
 
 
 # -- convenience: build from the first observation ----------------------------------------

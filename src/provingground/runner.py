@@ -324,6 +324,10 @@ class Runner:
                     m.update(record)
                 if done:
                     break
+            # Optional agent hook: the final observation, which no later act() will see.
+            end_episode = getattr(self.agent, "end_episode", None)
+            if callable(end_episode):
+                end_episode(obs)
         except AgentError as exc:
             agent_error = str(exc)
             if tr is not None:

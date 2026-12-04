@@ -24,13 +24,14 @@ from __future__ import annotations
 
 import enum
 import math
+import numbers
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from provingground.adapters.base import AgentAdapter, hash_path
+from provingground.adapters.base import AgentAdapter, AgentError, hash_path
 from provingground.core import Action, Observation
 
 
@@ -43,8 +44,10 @@ class AdaptationMode(enum.StrEnum):
 
 
 def _unit_interval(value: float, what: str) -> float:
+    if isinstance(value, bool | str | bytes) or not isinstance(value, numbers.Real):
+        raise ValueError(f"{what} must be a finite number in [0, 1], got {value!r}")
     v = float(value)
-    if isinstance(value, bool) or not math.isfinite(v) or not 0.0 <= v <= 1.0:
+    if not math.isfinite(v) or not 0.0 <= v <= 1.0:
         raise ValueError(f"{what} must be a finite number in [0, 1], got {value!r}")
     return v
 
@@ -295,8 +298,8 @@ class WorldModelAdapter(AgentAdapter):
     ``agent.adapt`` (a frozen agent must leave its model unchanged, see
     :meth:`WorldModelAgent.adapt`; it may still use the transition to track its own error),
     and only then (3) asks the agent for the next action. The terminal step of an episode is
-    never followed by an ``act``, so its prediction and transition are not seen (counted in
-    :attr:`unobserved_predictions`).
+    never followed by an ``act``; the runner calls :meth:`end_episode` with the final
+    observation so that last prediction is scored and its transition adapted.
 
     The runner reads ``confidence`` from :meth:`usage`; ``model_uncertainty`` is reported
     there too. ``escalation_encoder(action, escalate)`` folds the escalation flag into the
@@ -334,7 +337,7 @@ class WorldModelAdapter(AgentAdapter):
             self._start_episode(observation)
         else:
             self._observe_previous(observation)
-        out = self.agent.act(observation)
+        out = self._call(self.agent.act, observation)
         meta = out if isinstance(out, ActionWithMeta) else ActionWithMeta(out)
         ep.last_meta = meta
         prediction = self._prediction_for(observation, meta)
@@ -351,7 +354,31 @@ class WorldModelAdapter(AgentAdapter):
             return self.escalation_encoder(meta.action, meta.escalate)
         return meta.action
 
+    def end_episode(self, final_obs: Observation) -> None:
+        """Called by the runner with the last observation of an episode.
+
+        The terminal step is never followed by an ``act``, so without this hook its prediction
+        would not be scored and its transition would not reach ``adapt``. Safe to call twice.
+        """
+        pending = self._ep.pending
+        if pending is None or self._ep.needs_reset:
+            return
+        self._ep.pending = None
+        self._score(pending, final_obs)
+        adapt = getattr(self.agent, "adapt", None)
+        if callable(adapt):
+            self._call(adapt, Transition(pending.obs, pending.action, final_obs))
+
     # -- helpers --------------------------------------------------------------------------
+    @staticmethod
+    def _call(fn: Callable[..., Any], *args: Any) -> Any:
+        """Call into the agent; a ``ValueError`` (invalid metadata, e.g. a confidence outside
+        [0, 1]) becomes an :class:`AgentError`, which the runner records as ``agent_error``."""
+        try:
+            return fn(*args)
+        except ValueError as exc:
+            raise AgentError(f"invalid world-model agent output: {exc}") from exc
+
     @property
     def last_meta(self) -> ActionWithMeta | None:
         """The metadata of the most recent action (confidence, escalation, world-model)."""
@@ -359,7 +386,8 @@ class WorldModelAdapter(AgentAdapter):
 
     @property
     def unobserved_predictions(self) -> int:
-        """Predictions never scored because the episode ended (or reset) before the next act."""
+        """Predictions never scored: the episode ended without ``end_episode`` (for example a
+        caller that does not use the runner) or was reset first."""
         return self._ep.unobserved + (1 if self._ep.pending is not None else 0)
 
     def _start_episode(self, obs: Observation) -> None:
@@ -368,8 +396,8 @@ class WorldModelAdapter(AgentAdapter):
             ep.index = 0
         set_seed = getattr(self.agent, "set_seed", None)
         if callable(set_seed) and ep.seed is not None:
-            set_seed(ep.seed)
-        self.agent.reset(obs)
+            self._call(set_seed, ep.seed)
+        self._call(self.agent.reset, obs)
         ep.needs_reset = False
 
     def _observe_previous(self, obs: Observation) -> None:
@@ -381,7 +409,7 @@ class WorldModelAdapter(AgentAdapter):
         self._score(pending, obs)
         adapt = getattr(self.agent, "adapt", None)
         if callable(adapt):
-            adapt(Transition(pending.obs, pending.action, obs))
+            self._call(adapt, Transition(pending.obs, pending.action, obs))
 
     def _state(self) -> AdaptationState | None:
         getter = getattr(self.agent, "adaptation_state", None)
@@ -395,7 +423,7 @@ class WorldModelAdapter(AgentAdapter):
         predict = getattr(self.agent, "predict", None)
         if not callable(predict):
             return None
-        out = predict(obs, meta.action)
+        out = self._call(predict, obs, meta.action)
         return out if isinstance(out, PredictedOutcome) else None
 
     @staticmethod
@@ -411,7 +439,7 @@ class WorldModelAdapter(AgentAdapter):
         if pred is None or pred.state is None:
             return
         observe = getattr(self.agent, "observed_outcome", None)
-        observed = observe(obs) if callable(observe) else None
+        observed = self._call(observe, obs) if callable(observe) else None
         if observed is None:
             return
         vec = tuple(float(v) for v in observed)
@@ -463,12 +491,14 @@ class WorldModelFileAdapter(WorldModelAdapter):
     """``world-model``: a Python file (or package) exposing ``make_agent()``.
 
     ``make_agent()`` returns a :class:`WorldModelAgent`. Like ``gymnasium-policy`` this
-    **executes the file's code in-process**: only run agents you trust, or use the docker
-    backend. Use it as ``pg run <suite> --adapter world-model --agent my_agent.py``.
+    **executes the file's code in-process**: only run agents you trust. This adapter is
+    in-process only: the docker backend runs ``gymnasium-policy`` agents only and its worker
+    protocol carries actions, not world-model metadata, so ``--adapter world-model`` is rejected
+    there (see docs/world-model-agents.md). Use it as
+    ``pg run <suite> --adapter world-model --agent my_agent.py``.
     """
 
     def __init__(self, ref: str, name: str | None = None, model: str | None = None) -> None:
-        from provingground.adapters.base import AgentError
         from provingground.adapters.gymnasium_policy import _load_module
 
         path = Path(ref)
