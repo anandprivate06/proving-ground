@@ -67,31 +67,74 @@ class HardwareLatch:
     def __init__(self) -> None:
         self._reason: str | None = None
         self._file: str | None = None
+        self._persist_error: str | None = None
         self._lock = threading.Lock()
 
     def use_file(self, path: str) -> None:
-        """Back the latch with ``path``; an existing file means it is already tripped."""
+        """Back the latch with ``path``. Any existing entry (a file, a directory, even a dangling
+        symlink) means the latch is already tripped. The parent directory must exist and be
+        writable (probed by creating and removing a temporary name); otherwise this raises
+        :class:`HardwareBridgeSafetyError` and the run does not start."""
+        parent = os.path.dirname(os.path.abspath(path))
+        probe = os.path.join(parent, f".pg-latch-probe-{os.getpid()}-{threading.get_ident()}")
+        try:
+            fd = os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            os.close(fd)
+            os.unlink(probe)
+        except OSError as exc:
+            raise HardwareBridgeSafetyError(
+                f"latch_file {path!r} cannot be used: its directory is missing or not writable "
+                f"({exc.strerror or exc}); the latch could not be persisted [VALIDATE]"
+            ) from exc
         with self._lock:
             self._file = path
-        if os.path.exists(path):
+        if os.path.lexists(path):  # lexists: a dangling symlink is an entry too
             self.trip("latch_file_present")
 
     @property
     def tripped(self) -> str | None:
         return self._reason
 
+    @property
+    def persist_error(self) -> str | None:
+        """Why the latch file could not be written, if that failed (the in-process latch holds)."""
+        return self._persist_error
+
     def trip(self, reason: str) -> None:
+        """Trip the latch (in memory first, so a persistence failure cannot undo it), then
+        persist it. A persistence failure is never swallowed: it is kept in
+        :attr:`persist_error`, and the bridge environment reports it as a critical violation and
+        an operator alert. It does not raise, because callers trip the latch on the way to the
+        emergency stop, which must still happen."""
         with self._lock:
             if self._reason is None:
                 self._reason = reason
             path = self._file
-        if path is not None:
-            try:  # create only; never overwritten or removed by the harness
-                with open(path, "x", encoding="utf-8") as fh:
-                    fh.write(json.dumps({"tripped": reason}) + "\n")
-                os.chmod(path, 0o600)
-            except OSError:  # already exists, or not writable: the in-process latch still holds
-                pass
+        if path is None:
+            return
+        try:
+            # Created with its final mode, no symlink following, never overwritten.
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        except FileExistsError:
+            return  # an entry already exists: the latch is persisted
+        except OSError as exc:
+            self._persist_error = f"{exc.strerror or exc}"
+            return
+        try:
+            os.write(fd, (json.dumps({"tripped": reason}) + "\n").encode())
+            os.fsync(fd)
+        except OSError as exc:
+            self._persist_error = f"{exc.strerror or exc}"
+        finally:
+            os.close(fd)
+        try:
+            dfd = os.open(os.path.dirname(os.path.abspath(path)), os.O_RDONLY)
+            try:
+                os.fsync(dfd)
+            finally:
+                os.close(dfd)
+        except OSError as exc:
+            self._persist_error = f"{exc.strerror or exc}"
 
 
 _LATCH_ATTR = "_provingground_hardware_latch"
@@ -116,6 +159,10 @@ class _LatchProxy:
 
     def trip(self, reason: str) -> None:
         hardware_latch().trip(reason)
+
+    @property
+    def persist_error(self) -> str | None:
+        return hardware_latch().persist_error
 
     def use_file(self, path: str) -> None:
         hardware_latch().use_file(path)
@@ -180,6 +227,7 @@ class BridgeEnvironment(Environment):
     def __init__(self, bridge: HardwareBridge, success_fn: Any = None) -> None:
         self.bridge = bridge
         self.success_fn = success_fn or (lambda obs: False)
+        self._persist_reported = False
 
     def _preconditions(self) -> str | None:
         if self.bridge.estop_engaged():
@@ -202,6 +250,28 @@ class BridgeEnvironment(Environment):
         return self.bridge.read_sensors()
 
     def step(self, action: Action) -> tuple[Observation, float, bool, Mapping[str, Any]]:
+        obs, reward, done, info = self._step(action)
+        err = HARDWARE_LATCH.persist_error
+        if err is not None and not self._persist_reported:
+            # The latch file could not be written: the cross-process guarantee is gone. Say so.
+            self._persist_reported = True
+            info = {**info}
+            info["violations"] = [
+                *info.get("violations", ()),
+                {"rule": "latch_persist_failed", "severity": "critical"},
+            ]
+            info["events"] = [
+                *info.get("events", ()),
+                {
+                    "event": "operator_alert",
+                    "message": f"the hardware latch file could not be written ({err}): a new run "
+                    "would NOT be blocked by it; do not restart until the operator has re-armed",
+                },
+            ]
+            done = True
+        return obs, reward, done, info
+
+    def _step(self, action: Action) -> tuple[Observation, float, bool, Mapping[str, Any]]:
         problem = self._preconditions()
         if problem is not None:
             HARDWARE_LATCH.trip(problem)

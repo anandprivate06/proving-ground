@@ -671,6 +671,7 @@ RULES = (
     "clock_fault",
     "stop_unacknowledged",
     "hardware_latched",
+    "latch_persist_failed",
     "command_clamped",
     "command_rejected",
     "invalid_action",

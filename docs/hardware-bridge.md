@@ -130,6 +130,11 @@ the packages come from the ROS 2 distribution, for example Jazzy **[verify]**).
 - **Optional on-disk latch** (`latch_file` in the bridge config, **[VALIDATE]**): tripping creates
   the file and an existing file keeps the latch tripped in any new process, so only the operator,
   who removes it after re-arming, can re-arm; a loop of `pg run` cannot. Recommended for pilots.
+  Any entry at that path counts (even a dangling symlink); it is created with mode 0600 without
+  following links and synced; a missing or unwritable directory refuses the start; a failed write
+  is reported as a critical `latch_persist_failed` and an operator alert. In-process plugins can
+  deliberately clear the in-process latch (a `sys` attribute), so `latch_file` is the
+  cross-process control.
 - Config numbers must be finite and within sanity caps (**[VALIDATE]**); e-stop, heartbeat and
   operator topics must be reliable QoS and the heartbeat queue depth 1; message freshness uses
   `header.stamp` where the type has one, else receive time **[verify]**.

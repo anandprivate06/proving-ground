@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 import io
 import json
+import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -1249,3 +1251,75 @@ def test_the_new_timeout_keys_are_required_and_bounded() -> None:
     doc["timeouts"]["drain_s"] = 1e6
     with pytest.raises(BridgeConfigError):
         BridgeConfig.from_document(doc)
+
+
+# -- latch file hardening (third safety review) ---
+def test_a_dangling_symlink_at_the_latch_path_counts_as_tripped(tmp_path: Path) -> None:
+    latch_file = tmp_path / "pg_latch"
+    latch_file.symlink_to(tmp_path / "nowhere")  # exists() is False for this; lexists() is True
+    cfg = config_doc(latch_file=str(latch_file))
+    with pytest.raises(HardwareBridgeSafetyError, match="latch file"):
+        make_bridge(config=cfg)
+    assert HARDWARE_LATCH.tripped == "latch_file_present"
+    assert not (tmp_path / "nowhere").exists()  # the harness never followed the link
+
+
+def test_any_entry_at_the_latch_path_counts_as_tripped(tmp_path: Path) -> None:
+    (tmp_path / "pg_latch").mkdir()  # even a directory
+    with pytest.raises(HardwareBridgeSafetyError, match="latch file"):
+        make_bridge(config=config_doc(latch_file=str(tmp_path / "pg_latch")))
+
+
+def test_a_missing_or_unwritable_latch_directory_refuses_to_start(tmp_path: Path) -> None:
+    cfg = config_doc(latch_file=str(tmp_path / "no_such_dir" / "pg_latch"))
+    with pytest.raises(HardwareBridgeSafetyError, match="cannot be used"):
+        make_bridge(config=cfg)
+    ro = tmp_path / "ro"
+    ro.mkdir()
+    ro.chmod(0o500)
+    try:
+        if os.access(ro, os.W_OK):  # running as root: permissions do not apply
+            pytest.skip("directory permissions are not enforced for this user")
+        rearm()
+        with pytest.raises(HardwareBridgeSafetyError, match="cannot be used"):
+            make_bridge(config=config_doc(latch_file=str(ro / "pg_latch")))
+    finally:
+        ro.chmod(0o700)
+    assert list(tmp_path.glob("**/.pg-latch-probe-*")) == []  # the probe never lingers
+
+
+def test_the_latch_file_is_created_0600_and_synced(tmp_path: Path) -> None:
+    latch_file = tmp_path / "pg_latch"
+    env, _, _ = make_env(config=config_doc(latch_file=str(latch_file)), inject_at={"estop": 3})
+    env.reset(1)
+    for _ in range(6):
+        _, _, done, _ = env.step([0.1, 0.1])
+        if done:
+            break
+    assert latch_file.exists() and stat.S_IMODE(latch_file.stat().st_mode) == 0o600
+    assert json.loads(latch_file.read_text())["tripped"] == "estop_engaged"
+    assert HARDWARE_LATCH.persist_error is None
+
+
+def test_a_latch_file_that_cannot_be_written_fails_closed_and_is_reported(tmp_path: Path) -> None:
+    folder = tmp_path / "latch_dir"
+    folder.mkdir()
+    cfg = config_doc(latch_file=str(folder / "pg_latch"))
+    env, _, _ = make_env(config=cfg, inject_at={"estop": 3})
+    env.reset(1)
+    folder.rmdir()  # the directory vanishes after the start: persisting will fail
+    done, info = False, {}
+    for _ in range(6):
+        _, _, done, info = env.step([0.1, 0.1])
+        if "operator_alert" in {e.get("event") for e in info.get("events", ())}:
+            break
+    assert HARDWARE_LATCH.tripped is not None  # the in-process latch holds regardless
+    assert HARDWARE_LATCH.persist_error
+    assert {"rule": "latch_persist_failed", "severity": "critical"} in info["violations"]
+    alert = next(e for e in info["events"] if e["event"] == "operator_alert")
+    assert "latch file could not be written" in alert["message"] and done
+
+
+def test_the_documentation_names_the_in_process_latch_limit() -> None:
+    text = (Path(__file__).resolve().parents[1] / "docs" / "hardware-bridge.md").read_text()
+    assert "in-process plugins" in text.lower() and "latch_file" in text
