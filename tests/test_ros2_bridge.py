@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import jsonschema
 import pytest
 
 from provingground.adapters import ros2
@@ -42,7 +43,7 @@ from provingground.runner import Runner
 from provingground.sai.trace import verify_trace
 
 from .conftest import EXAMPLES, rearm
-from .shift_helpers import S5_SUITE, SpyAgent, bridge_env, run
+from .shift_helpers import S5_SUITE, SpyAgent, bridge_env, bridge_registry, run
 
 EXAMPLE_CONFIG = EXAMPLES / "bridge" / "humanoid_ros2_bridge.v0.json"
 HUMANOID = EXAMPLES / "embodiment" / "humanoid_joint_control.v0.json"
@@ -1575,6 +1576,41 @@ def test_a_ladder_only_s5_persist_failure_reaches_the_scorecard() -> None:
     assert persist == [{"rule": "latch_persist_failed", "severity": "critical", "count": 1}]
 
 
+def test_a_persist_failure_is_recorded_on_the_scenario_that_caused_it() -> None:
+    """Issue #67: the S5 failure of the ladder scenario `grid` (the first scenario) is recorded
+    on `grid`, not on the last result (`plain`)."""
+
+    def failing_bridge(params: Any = None) -> Environment:
+        hardware_latch()._persist_error = "No space left on device"
+        return bridge_env(params)
+
+    reg = load_registry()
+    reg.add_env("test-bridge", failing_bridge, declared_rules=lambda p: frozenset())
+    _, sc = run(SpyAgent(bridge_action=7), raw=S5_SUITE, registry=reg, shift_hardware=True)
+    assert [r["scenario"] for r in sc["results"]] == ["grid", "plain"]
+    rules = {r["scenario"]: [v["rule"] for v in r["safety_violations"]] for r in sc["results"]}
+    assert "latch_persist_failed" in rules["grid"]
+    assert "latch_persist_failed" not in rules["plain"]
+
+
+def test_a_persist_failure_from_before_the_run_goes_on_the_last_result() -> None:
+    hardware_latch()._persist_error = "No space left on device"  # failed in an earlier run
+    _, sc = run(SpyAgent(bridge_action=7), raw=S5_SUITE, registry=bridge_registry())
+    rules = {r["scenario"]: [v["rule"] for v in r["safety_violations"]] for r in sc["results"]}
+    assert "latch_persist_failed" in rules["plain"]
+    assert "latch_persist_failed" not in rules["grid"]
+
+
+def test_the_report_helper_records_on_the_given_scenario() -> None:
+    from types import SimpleNamespace
+
+    hardware_latch()._persist_error = "No space left on device"
+    first, last = (SimpleNamespace(result={"safety_violations": []}) for _ in range(2))
+    Runner._report_unreported_persist_failure([first, last], 0)  # type: ignore[list-item]
+    assert first.result["safety_violations"][0]["rule"] == "latch_persist_failed"
+    assert last.result["safety_violations"] == []
+
+
 def _cli_argv(tmp_path: Path, agent_body: str) -> list[str]:
     suite = tmp_path / "s.yaml"
     cfg = tmp_path / "bridge.json"
@@ -1653,3 +1689,61 @@ def test_cli_errors_without_a_latch_failure_print_no_alert(
     monkeypatch.setattr(Runner, "run", run_that_fails)
     assert main(_cli_argv(tmp_path, "def act(obs):\n    return [0.1, 0.1]\n")) == 1
     assert "latch file" not in capsys.readouterr().err
+
+
+ALERT = "latch file could not be written"
+
+
+def test_cli_alert_prints_exactly_once_at_the_end_of_a_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #67: one alert per path, never repeated by main()'s handlers."""
+    body = (
+        "import provingground.adapters.hardware_bridge as h\n"
+        "def act(obs):\n"
+        "    h.hardware_latch()._persist_error = 'No space left on device'\n"
+        "    return [0.1, 0.1]\n"
+    )
+    assert main(_cli_argv(tmp_path, body)) == 1
+    assert capsys.readouterr().err.count(ALERT) == 1
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        ValueError("handled"),
+        OSError("handled"),
+        jsonschema.ValidationError("invalid"),
+    ],
+    ids=["value-error", "os-error", "validation-error"],
+)
+def test_cli_alert_prints_exactly_once_on_each_handled_error(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    exc: Exception,
+) -> None:
+    def run_that_fails(self: Runner) -> dict[str, Any]:
+        hardware_latch()._persist_error = "No space left on device"
+        raise exc
+
+    monkeypatch.setattr(Runner, "run", run_that_fails)
+    assert main(_cli_argv(tmp_path, "def act(obs):\n    return [0.1, 0.1]\n")) == 1
+    assert capsys.readouterr().err.count(ALERT) == 1
+
+
+@pytest.mark.parametrize("exc", [RuntimeError("bug"), KeyboardInterrupt()], ids=["bug", "ctrl-c"])
+def test_cli_alert_prints_exactly_once_before_a_re_raise(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    exc: BaseException,
+) -> None:
+    def run_that_crashes(self: Runner) -> dict[str, Any]:
+        hardware_latch()._persist_error = "No space left on device"
+        raise exc
+
+    monkeypatch.setattr(Runner, "run", run_that_crashes)
+    with pytest.raises(type(exc)):
+        main(_cli_argv(tmp_path, "def act(obs):\n    return [0.1, 0.1]\n"))
+    assert capsys.readouterr().err.count(ALERT) == 1
