@@ -847,8 +847,10 @@ class Runner:
                         perturbation,
                         scenario.name,
                     )
+                    # Subsystem calibration uses only the confidence reported before the
+                    # first env.step (issue #50): a later value could be given in hindsight.
                     stats.setdefault(perturbation, PerturbationStats()).add_episode(
-                        bool(end["success"]), end["confidence"], end["violations"]
+                        bool(end["success"]), end["first_confidence"], end["violations"]
                     )
                     if perturbation is None:
                         nominal_success += end["success"]
@@ -861,6 +863,9 @@ class Runner:
                             "critical_violations": c,
                             "high_violations": h,
                         }
+                    if fault_names and end["first_confidence"] is not None:
+                        # The input the subsystem block's calibration is recomputed from.
+                        outcome["first_confidence"] = end["first_confidence"]
                     outcomes.append(outcome)
                     crit, high = crit + c, high + h
             finally:

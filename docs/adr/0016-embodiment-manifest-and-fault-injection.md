@@ -32,3 +32,66 @@ fault injection (point 2) and subsystem scoring (point 3).
 **Update (4 Dec 2026):** points 2 and 3 are now implemented as a component fault library and an
 optional `subsystem` Scorecard 1.1.0 block; see [Fault injection](../fault-injection.md). Declared
 fault modes inside the manifest remain future work.
+
+## Amendment (2026-12-04): subsystem calibration uses pre-outcome confidence (issue #50)
+**Problem.** The `subsystem` block (point 3) computed every `calibration` (baseline, per fault,
+summary, `calibration_delta`) from the **last** confidence the agent reported in each episode
+(`results[].episode_outcomes[].confidence`). An agent can report that value after it has seen
+the outcome coming (for example a confidence of 1.0 or 0.0 on the last step), which makes its
+calibration look perfect: hindsight-gameable. The adaptation metrics already avoid this
+([ADR-0013](0013-adaptation-metric-family.md), review of #48): they use only the confidence
+reported with the **first** action, before the first `env.step` (`confidence_step: 0`).
+
+**Options considered.**
+1. *Confidence at the decision step.* A fault episode has no single declared decision step;
+   the runner would have to guess one per environment.
+2. *A time-integrated value* (for example the mean over steps). Late values still count, so a
+   hindsight report still moves the score; it only dilutes the attack.
+3. *The first, pre-step value* (chosen). Reported before the first `env.step`, so it cannot
+   use anything the episode's own steps reveal; the same rule and the same field semantics as
+   the ladder outcomes, and verifiable from one recorded number per episode. It is **not**
+   outcome-blind in general: see "Residual risk" below.
+
+**Decision.**
+- The subsystem block uses only the confidence the agent reported with its first action,
+  before the first `env.step` (the agent's `confidence` usage key at step 0). A value reported
+  later is ignored for the subsystem block; an episode without a step-0 report has no
+  confidence there (never imputed), so `calibration` is `null` when no episode has one.
+- Scorecard 1.1.0 gains two **optional, additive** properties, with no `schema_version` bump,
+  following the 1.1.0 precedent of [ADR-0021](0021-gated-runtime.md) and the ADR-0012
+  amendment (the proposed rule for the next additive change is still undecided, so the
+  precedent stands): `results[].episode_outcomes[].first_confidence` (fault-injection runs
+  only) and `subsystem.confidence_step` (const `0`). Scorecard v0 and v1 (1.0.0) are unchanged.
+- `results[].episode_outcomes[].confidence` keeps its meaning (the last value of the episode)
+  and stays the input of Scoring v1's Reliability `calibration`. Whether Scoring v1 should
+  follow the same rule is a scoring change and remains an open founder question **[TBD]**
+  (docs/scoring.md, ADR-0013).
+- **Old Scorecards stay valid.** `pg validate` recomputes a block that records
+  `confidence_step: 0` from `first_confidence`; a block without it (0.4.1 and earlier) is
+  recomputed from the last value, as before, and `pg validate` prints a note that its
+  calibration is hindsight-gameable. Removing `confidence_step` from a new block does not
+  switch it to the old rule silently: `pg validate` rejects a block without `confidence_step`
+  when any episode outcome records `first_confidence` (only runs since this amendment write
+  it), and rejects `first_confidence` in a Scorecard that has no `subsystem` block. Like
+  `nonce_source`, 0.4.0 and 0.4.1 validators reject a Scorecard with the new properties
+  (`additionalProperties: false`).
+- **Residual risk (review of #62).** The rule removes hindsight from the episode's own steps,
+  not every way to know the outcome in advance:
+  - In fault-injection (non-ladder) runs, `agent.reset` receives the environment seed itself,
+    which is public and deterministic (`derive_seed` of the run seed, scenario, perturbation
+    and episode), and the baseline and fault perturbations run in a fixed order. An agent can
+    invert or rehearse the seed, or count resets, and report a step-0 confidence that matches
+    the outcome. The review showed this on the `TwoStepFaultEnv` test stub: an honest agent
+    scores 0.75 on every calibration, a rehearsing one 1.0. The shift ladder avoids this by
+    blinding the agent seed and the episode order (ADR-0012); fault-injection runs do not yet.
+    Blinding them is [issue #66](https://github.com/anandprivate06/proving-ground/issues/66),
+    with a **[TBD]** founder decision on the scoring and schema impact; it is not part of this
+    amendment.
+  - With the default `onset_step` of 10 **[VALIDATE]**, a fault has not started at step 0, so
+    an honest agent's step-0 confidence mostly measures its prior, not its view of the fault.
+  - So the subsystem `calibration` is evidence about an agent that does not exploit the seed,
+    not proof of calibration against an adversarial one, like the other self-assessed numbers.
+- Superseded (2026-12-04): the calibration input described for point 3 in
+  [Fault injection](../fault-injection.md) ("1 - Brier over episodes that reported
+  confidence", read from the last value) is kept in that page, marked superseded, for blocks
+  written before this amendment.
