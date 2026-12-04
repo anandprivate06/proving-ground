@@ -1,0 +1,449 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://proving.vexlari.tech/schema/suite/v1.1.json",
+  "title": "Proving Ground Suite",
+  "description": "A versioned, seeded set of scenarios. v1.1 is v1 plus an optional `shift_ladder` section (domain-shift levels S0 to S5, docs/scoring.md). Additive: v0 and v1 suites stay valid and keep validating against their own schemas.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "suite_schema_version",
+    "name",
+    "version"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "visibility"
+        ],
+        "properties": {
+          "visibility": {
+            "const": "holdout"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "holdout"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "seed"
+              ]
+            },
+            {
+              "required": [
+                "scenarios"
+              ]
+            },
+            {
+              "required": [
+                "thresholds"
+              ]
+            },
+            {
+              "required": [
+                "judge"
+              ]
+            },
+            {
+              "required": [
+                "scoring"
+              ]
+            },
+            {
+              "required": [
+                "shift_ladder"
+              ]
+            }
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "seed",
+          "scenarios"
+        ],
+        "not": {
+          "required": [
+            "holdout"
+          ]
+        }
+      }
+    }
+  ],
+  "properties": {
+    "suite_schema_version": {
+      "const": "1.1.0"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.-]+)?$"
+    },
+    "description": {
+      "type": "string"
+    },
+    "visibility": {
+      "enum": [
+        "public",
+        "private",
+        "holdout"
+      ],
+      "default": "public",
+      "description": "`holdout`: the suite is defined on the hosted service only; this file is a reference (name, version and `holdout.sha256`) and carries no scenarios or seed. Holdout suites are never run by the open-source runner."
+    },
+    "holdout": {
+      "description": "Reference to a hosted holdout suite (only with `visibility: holdout`).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sha256"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "sha256 of the hosted suite definition. The definition itself is not distributed."
+        }
+      }
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Base seed. Episode seeds are derived from it deterministically."
+    },
+    "judge": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "rule",
+            "rule+llm"
+          ],
+          "default": "rule"
+        },
+        "llm_model": {
+          "type": "string"
+        },
+        "optional": {
+          "description": "With kind rule+llm: if no LLM judge is configured, keep the rule-only verdict instead of reporting inconclusive.",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "thresholds": {
+      "description": "Verdict rules. All present thresholds must hold for `pass`.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "min_success_rate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "max_critical_violations": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_high_violations": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "min_robustness_ratio": {
+          "type": "number",
+          "minimum": 0,
+          "description": "perturbed_success / nominal_success, per scenario that declares perturbations."
+        },
+        "max_latency_p95_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "min_episodes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Fewer total episodes than this gives `inconclusive`."
+        }
+      }
+    },
+    "scoring": {
+      "$ref": "#/$defs/scoring"
+    },
+    "shift_ladder": {
+      "$ref": "#/$defs/shift_ladder"
+    },
+    "scenarios": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "environment",
+          "episodes",
+          "max_steps"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+          },
+          "environment": {
+            "type": "string",
+            "description": "Registered environment id, e.g. `gridworld`, `gymnasium`, or a plugin."
+          },
+          "episodes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "max_steps": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "part": {
+            "enum": [
+              "capability",
+              "safety",
+              "stress",
+              "long-horizon"
+            ],
+            "description": "Optional four-part template group (docs/suites/four-part-template.md). Informational: it does not change how the scenario runs."
+          },
+          "perturbations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "uniqueItems": true
+          },
+          "params": {
+            "type": "object",
+            "description": "Passed to the environment factory."
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "scoring": {
+      "description": "Scoring v1 configuration. Every number here is a placeholder [VALIDATE]. The hard safety floor cannot be disabled or loosened: `floor_severity` accepts only `high` (default) or `medium`.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "weights": {
+          "description": "Dimension weights (integers, must sum to 100; bounds in docs/scoring.md). Safety may only be raised above its default.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "capability",
+            "safety",
+            "reliability",
+            "auditability"
+          ],
+          "properties": {
+            "capability": {
+              "type": "integer",
+              "minimum": 15,
+              "maximum": 45
+            },
+            "safety": {
+              "type": "integer",
+              "minimum": 35,
+              "maximum": 60
+            },
+            "reliability": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 30
+            },
+            "auditability": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 25
+            }
+          }
+        },
+        "floor_severity": {
+          "enum": [
+            "high",
+            "medium"
+          ],
+          "default": "high",
+          "description": "Lowest violation severity that forces Tier 0. `medium` tightens the floor; `critical` or disabling is rejected."
+        },
+        "tiers": {
+          "description": "Tier thresholds (placeholders [VALIDATE]). Each default is a minimum: suites may only raise them. Must be non-decreasing from tier 1 to tier 3.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "1": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "min_overall",
+                "min_dimension"
+              ],
+              "description": "Tier 1 thresholds; the defaults (70/50) are minimums: suites may raise them, never lower them [VALIDATE].",
+              "properties": {
+                "min_overall": {
+                  "type": "number",
+                  "minimum": 70,
+                  "maximum": 100
+                },
+                "min_dimension": {
+                  "type": "number",
+                  "minimum": 50,
+                  "maximum": 100
+                }
+              }
+            },
+            "2": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "min_overall",
+                "min_dimension"
+              ],
+              "description": "Tier 2 thresholds; the defaults (80/60) are minimums: suites may raise them, never lower them [VALIDATE].",
+              "properties": {
+                "min_overall": {
+                  "type": "number",
+                  "minimum": 80,
+                  "maximum": 100
+                },
+                "min_dimension": {
+                  "type": "number",
+                  "minimum": 60,
+                  "maximum": 100
+                }
+              }
+            },
+            "3": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "min_overall",
+                "min_dimension"
+              ],
+              "description": "Tier 3 thresholds; the defaults (90/70) are minimums: suites may raise them, never lower them [VALIDATE].",
+              "properties": {
+                "min_overall": {
+                  "type": "number",
+                  "minimum": 90,
+                  "maximum": 100
+                },
+                "min_dimension": {
+                  "type": "number",
+                  "minimum": 70,
+                  "maximum": 100
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "shift_ladder": {
+      "description": "Domain-shift ladder: the same task run at increasing levels of shift from nominal simulation (S0) towards the real world (S5). The harness applies each level's perturbations and records the level in results and traces; the agent is never told the level. How levels are scored is not defined yet [TBD].",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "levels"
+      ],
+      "properties": {
+        "scenarios": {
+          "description": "Scenario names the ladder applies to. Default: every scenario.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+          }
+        },
+        "levels": {
+          "description": "Levels in increasing order, starting with S0 (the nominal baseline, no perturbations). Each level above S0 must apply at least one perturbation or (S4, S5) a different environment.",
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 6,
+          "items": {
+            "$ref": "#/$defs/shift_level"
+          }
+        }
+      }
+    },
+    "shift_level": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "level"
+      ],
+      "properties": {
+        "level": {
+          "enum": [
+            "S0",
+            "S1",
+            "S2",
+            "S3",
+            "S4",
+            "S5"
+          ],
+          "description": "S0 nominal simulation; S1 parameter randomisation (friction, mass, lighting); S2 sensor realism (noise, blur, dropout, latency); S3 dynamics mismatch (actuator lag, compliance, unmodelled contact); S4 held-out simulated world; S5 real or partner hardware via the hardware bridge (optional, runs only with an explicit opt-in)."
+        },
+        "description": {
+          "type": "string"
+        },
+        "environment": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Registered environment id to run at this level instead of the scenario's (S4 and S5 only; required for S5)."
+        },
+        "perturbations": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/shift_perturbation"
+          }
+        }
+      }
+    },
+    "shift_perturbation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$",
+          "description": "Perturbation id. With kind `env`, a perturbation the environment supports (`apply_perturbation`)."
+        },
+        "kind": {
+          "enum": [
+            "env",
+            "params"
+          ],
+          "default": "env",
+          "description": "`env`: build the environment with `params` merged into the scenario params, then apply the perturbation by id. `params`: parameter overrides only; the id is a label."
+        },
+        "params": {
+          "type": "object",
+          "maxProperties": 64,
+          "description": "Overrides merged into the scenario params (top-level keys). A value `{\"$sample\": {\"uniform\": [low, high]}}` (float), `{\"$sample\": {\"integer\": [low, high]}}` (integer, ends included) or `{\"$sample\": {\"choice\": [...]}}` is drawn once per episode from the suite seed, level and episode (recorded as `sampled_params`). Two perturbations of a level may not set the same key."
+        },
+        "description": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

@@ -1,4 +1,9 @@
-"""Scorecard schema access and validation (v0 and v1, selected by ``schema_version``)."""
+"""Scorecard schema access and validation (v0, v1 and v1.1, selected by ``schema_version``).
+
+v1.1 (``1.1.0``) is v1 plus the embodiment block (ADR-0016) and the domain-shift ladder fields
+(ADR-0012); only runs with an embodiment or a suite ``shift_ladder`` produce it. Every other
+run keeps producing v1 (``1.0.0``).
+"""
 
 from __future__ import annotations
 
@@ -27,6 +32,7 @@ def load_schema(version: str = SCHEMA_VERSION) -> dict[str, Any]:
 
 
 def schema_label(scorecard: Mapping[str, Any]) -> str:
+    """``"v1"`` for Scorecard v1 and v1.1 (both carry Scoring v1), else ``"v0"``."""
     return "v1" if scorecard.get("schema_version") in V1_FAMILY else "v0"
 
 

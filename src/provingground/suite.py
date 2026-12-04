@@ -1,5 +1,6 @@
-"""Suite loading (YAML -> Suite/Scenario) validated against schema/suite.v0.schema.json or,
-for ``suite_schema_version: "1.0.0"``, schema/suite.v1.schema.json (v0 plus ``scoring:``).
+"""Suite loading (YAML -> Suite/Scenario) validated against schema/suite.v0.schema.json,
+for ``suite_schema_version: "1.0.0"`` schema/suite.v1.schema.json (v0 plus ``scoring:``) or,
+for ``"1.1.0"``, schema/suite.v1.1.schema.json (v1 plus ``shift_ladder:``).
 
 Suites are untrusted input: files are capped at :data:`MAX_SUITE_BYTES`, YAML anchors and
 aliases are rejected (they allow exponential expansion from a tiny file) and nesting is capped
@@ -21,13 +22,18 @@ import yaml
 from provingground.core import Scenario, Suite
 from provingground.schemas import load_json_schema
 from provingground.scoring.config import ScoringConfig, ScoringConfigError
+from provingground.shift import ShiftLadderError, parse_shift_ladder
 
 SUITE_SCHEMA_VERSION = "0.1.0"
 SUITE_SCHEMA_VERSION_V1 = "1.0.0"
+SUITE_SCHEMA_VERSION_V1_1 = "1.1.0"
 SUITE_SCHEMA_FILES = {
     SUITE_SCHEMA_VERSION: "suite.v0.schema.json",
     SUITE_SCHEMA_VERSION_V1: "suite.v1.schema.json",
+    SUITE_SCHEMA_VERSION_V1_1: "suite.v1.1.schema.json",
 }
+V1_SUITE_VERSIONS = frozenset({SUITE_SCHEMA_VERSION_V1, SUITE_SCHEMA_VERSION_V1_1})
+"""Suite schema versions scored with Scoring v1 by default (Scorecard v1)."""
 MAX_SUITE_BYTES = 1_000_000
 MAX_YAML_DEPTH = 32
 
@@ -148,6 +154,12 @@ def parse_suite(data: Mapping[str, Any]) -> Suite:
     names = [s.name for s in scenarios]
     if len(set(names)) != len(names):
         raise SuiteError("scenario names must be unique")
+    ladder = None
+    if "shift_ladder" in data:
+        try:
+            ladder = parse_shift_ladder(data["shift_ladder"], names)
+        except ShiftLadderError as exc:
+            raise SuiteError(f"invalid suite: {exc}") from exc
     return Suite(
         name=data["name"],
         version=data["version"],
@@ -159,6 +171,7 @@ def parse_suite(data: Mapping[str, Any]) -> Suite:
         judge=dict(data.get("judge", {})),
         scoring=scoring,
         schema_version=str(version),
+        shift_ladder=ladder,
     )
 
 
