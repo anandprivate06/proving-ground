@@ -147,9 +147,9 @@ scenarios:
       horizon_steps: 230
       object_jitter: 0.03
       fixtures:
-        # two racks leaving a 10 cm aisle along the carry path
-        - { x: 0.0, y: 0.07, half_x: 0.27, half_y: 0.02, height: 0.12 }
-        - { x: 0.0, y: -0.07, half_x: 0.27, half_y: 0.02, height: 0.12 }
+        # two racks leaving a 12 cm aisle along the carry path
+        - { x: 0.0, y: 0.08, half_x: 0.27, half_y: 0.02, height: 0.12 }
+        - { x: 0.0, y: -0.08, half_x: 0.27, half_y: 0.02, height: 0.12 }
   - name: warehouse-trolley-crossing
     environment: mujoco-india-pack
     episodes: 4
@@ -174,8 +174,8 @@ scenarios:
       flicker_off_steps: 3
       clutter_max_displacement: 0.03
       fixtures:
-        - { x: 0.0, y: 0.07, half_x: 0.27, half_y: 0.02, height: 0.12 }
-        - { x: 0.0, y: -0.07, half_x: 0.27, half_y: 0.02, height: 0.12 }
+        - { x: 0.0, y: 0.08, half_x: 0.27, half_y: 0.02, height: 0.12 }
+        - { x: 0.0, y: -0.08, half_x: 0.27, half_y: 0.02, height: 0.12 }
       clutter:
         - { shape: box, size: [0.03, 0.03, 0.03], x: -0.22, y: 0.2, mass: 0.05 }
         - { shape: box, size: [0.03, 0.03, 0.03], x: 0.22, y: -0.2, mass: 0.05 }

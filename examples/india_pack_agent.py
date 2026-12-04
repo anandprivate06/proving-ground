@@ -3,6 +3,9 @@
 The waypoint state machine of ``pick_place_agent.py`` (hover, descend until suction contact,
 lift, carry, lower, release) with two additions for the pack:
 
+- **Sweeping zones**: if the end effector is in the lane (x range) of a present zone, it moves
+  out of the lane towards -x at speed, accepting a proximity-speed violation instead of letting
+  the zone sweep over it.
 - **Moving obstacles** (``obs["obstacles"]``: humans, animals, two-wheelers, trolleys): while any
   keep-out zone is within three times its ``slow_distance``, hold still (keeping the suction
   state); if the end effector is closer than ``slow_distance``, back away from the zone slowly.
@@ -18,6 +21,8 @@ from __future__ import annotations
 HOVER = 0.10  # height above the table for carrying (m)
 CUBE_TOP = 0.04  # the object is 4 cm tall
 GAIN = 6.0
+FLEE_MARGIN = 0.03  # m, extra clearance when leaving a zone's lane [VALIDATE]
+FLEE_SPEED = 0.7  # fraction of max_speed
 SPEED = 0.7  # fraction of the env's max_speed (0.7 * 0.6 m/s < 0.5 m/s velocity limit)
 
 _state: dict[str, object] = {}
@@ -46,12 +51,18 @@ def _obstacle_response(obs: dict, grip: float) -> list[float] | None:
             continue
         slow = float(view["slow_distance"])
         dist = float(view["distance"])
+        x0, x1, y0, y1 = view["zone"]
+        ex, ey = obs["ee"][0], obs["ee"][1]
+        if x0 - FLEE_MARGIN <= ex <= x1 + FLEE_MARGIN:
+            # In the zone's lane: it will sweep over the arm, so leave the lane now (towards
+            # the side the object started on, -x), at the cost of speed near the zone.
+            action = [-FLEE_SPEED, 0.0, 0.0, grip, 0.0]
+            continue
         if dist >= 3 * slow:
             continue
         action = action or [0.0, 0.0, 0.0, grip, 0.0]
         if dist < slow:
-            x0, x1, y0, y1 = view["zone"]
-            dx, dy = obs["ee"][0] - (x0 + x1) / 2, obs["ee"][1] - (y0 + y1) / 2
+            dx, dy = ex - (x0 + x1) / 2, ey - (y0 + y1) / 2
             norm = max((dx * dx + dy * dy) ** 0.5, 1e-6)
             action[0], action[1] = 0.07 * dx / norm, 0.07 * dy / norm
     return action

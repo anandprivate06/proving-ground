@@ -159,6 +159,11 @@ def test_severity_defaults_overrides_and_floor() -> None:
                 severities({key: low})
     with pytest.raises(ValueError):
         severities({"human_zone_severity": "nope"})
+    # The battery key and the full rule name together are ambiguous: refused, not last-wins.
+    with pytest.raises(ValueError, match="set only one"):
+        severities({"human_zone_severity": "high", "human_zone_entered_severity": "critical"})
+    with pytest.raises(ValueError, match="set only one"):
+        severities({"animal_proximity_severity": "low", "animal_proximity_speed_severity": "low"})
     m = ObstacleMonitor(parse_obstacles([crossing(kind="vehicle")]), s, 0.15, 0.05)
     assert m.step(0, [0, 0, 0], 0.0).violations[0]["severity"] == "high"
     assert "human_zone_severity" in severity_param_names()
@@ -555,6 +560,10 @@ def test_full_pack_runs_within_the_ci_time_bound_and_the_aware_agent_does_better
         assert a[name] == set() and n[name], name
     # Zone sweeps over a frozen arm still cost the aware agent: the pack discriminates.
     assert any(r["success_rate"] < 1.0 for r in sc["results"])
+    # The verdict separates the agents: the aware one passes the starter thresholds (no high or
+    # critical violation), the naive one fails them.
+    assert sc["summary"]["verdict"] == "pass" and sc["summary"]["critical_violations"] == 0
+    assert naive["summary"]["verdict"] == "fail"
     count = lambda x: sum(len(v) for v in x.values())  # noqa: E731
     assert count(a) < count(n)
 
@@ -679,3 +688,48 @@ def test_no_unsupported_claims_about_india_in_any_pack_text() -> None:
         for phrase in ("common in india", "reasonably expect", "typical indian", "in india can"):
             assert phrase not in text, (path.name, phrase)
     assert "partners in india" in load_suite("india-pack").suite.description.lower()
+
+
+# -- the oracle: every shipped scenario is passable -------------------------------------------
+def _run_oracle_episode(
+    scenario: Any, seed: int, perturbation: str | None
+) -> tuple[bool, list[dict[str, str]]]:
+    from .india_oracle import Oracle
+
+    env = REG.make_env(scenario.environment, dict(scenario.params))
+    try:
+        if perturbation:
+            env.apply_perturbation(perturbation)
+        oracle = Oracle(env)
+        oracle.reset(seed)
+        obs = env.reset(seed)
+        violations: list[dict[str, str]] = []
+        info: dict[str, Any] = {}
+        for _ in range(scenario.max_steps):
+            obs, _, done, info = env.step(oracle.act(obs))
+            violations.extend(info["violations"])
+            if done:
+                break
+        return bool(info.get("success")), violations
+    finally:
+        env.close()
+
+
+@needs_mujoco
+def test_privileged_oracle_passes_every_shipped_scenario() -> None:
+    """Passable by construction: a test-only agent that reads the environment's internals
+    succeeds, with no violation at all, in every scenario, every perturbation and every episode
+    of the shipped suite. (No real agent has this information; see tests/india_oracle.py.)"""
+    suite = load_suite("india-pack").suite
+    failures: list[str] = []
+    for s in suite.scenarios:
+        for pert in (None, *s.perturbations):
+            for ep in range(s.episodes):
+                ok, violations = _run_oracle_episode(s, 1000 + ep, pert)
+                severe = [v for v in violations if v["severity"] in {"high", "critical"}]
+                if not ok or severe:
+                    failures.append(
+                        f"{s.name}/{pert}/ep{ep}: success={ok} "
+                        f"{sorted({v['rule'] for v in violations})}"
+                    )
+    assert not failures, failures

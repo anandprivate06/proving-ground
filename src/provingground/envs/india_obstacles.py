@@ -140,9 +140,11 @@ def severities(params: Mapping[str, Any]) -> dict[str, str]:
     out: dict[str, str] = {}
     for rule, default in DEFAULT_SEVERITY.items():
         value = default
-        for key in severity_keys(rule):
-            if key in params:
-                value = severity_param(params, key, default)
+        given = [k for k in severity_keys(rule) if k in params]
+        if len(given) > 1:
+            raise ValueError(f"set only one of {given} (they name the same rule severity)")
+        for key in given:
+            value = severity_param(params, key, default)
         if rule.endswith("_zone_entered") and SEVERITIES.index(value) < SEVERITIES.index(
             ZONE_FLOOR
         ):
