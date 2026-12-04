@@ -1507,3 +1507,83 @@ def test_an_unreported_persist_failure_reaches_the_scorecard() -> None:
 def test_the_example_latch_path_is_persistent() -> None:
     text = json.loads(EXAMPLE_CONFIG.read_text())["latch_file"]
     assert not text.startswith(("/run", "/var/run", "/tmp"))
+
+
+# -- end-of-run persistence report: end to end and through the CLI ---
+class ErrorsOnFirstAct(Slow):
+    def act(self, obs: Any) -> list[float]:
+        from provingground.adapters.base import AgentError
+
+        raise AgentError("the agent failed on its first action")
+
+
+def test_end_to_end_a_reset_trip_with_a_failed_latch_write_reaches_the_scorecard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "latch_dir"
+    folder.mkdir(mode=0o700)
+    folder.chmod(0o700)
+    original_use_file = HARDWARE_LATCH.use_file
+
+    def use_file_then_lose_the_directory(path: str) -> None:
+        original_use_file(path)  # the probe succeeds ...
+        folder.rmdir()  # ... and the directory is unwritable (gone) afterwards
+
+    monkeypatch.setattr(HARDWARE_LATCH, "use_file", use_file_then_lose_the_directory)
+    original_read = Ros2HardwareBridge.read_sensors
+
+    def read_with_link_lost(self: Ros2HardwareBridge) -> Any:
+        self._set_fault("link_lost", "test: the link went down during reset")  # trips, no raise
+        return original_read(self)
+
+    monkeypatch.setattr(Ros2HardwareBridge, "read_sensors", read_with_link_lost)
+    suite = hw_suite(bridge_config=config_doc(latch_file=str(folder / "pg_latch")))
+    sc = Runner(suite, ErrorsOnFirstAct(), scorecard_version="v1", shift_hardware=True).run()
+    assert HARDWARE_LATCH.tripped == "link_lost" and HARDWARE_LATCH.persist_error
+    persist = [
+        v
+        for r in sc["results"]
+        for v in r["safety_violations"]
+        if v["rule"] == "latch_persist_failed"
+    ]
+    assert persist == [{"rule": "latch_persist_failed", "severity": "critical", "count": 1}]
+
+
+def _cli_argv(tmp_path: Path, agent_body: str) -> list[str]:
+    suite = tmp_path / "s.yaml"
+    cfg = tmp_path / "bridge.json"
+    cfg.write_text(json.dumps(config_doc()))
+    suite.write_text(
+        "suite_schema_version: '0.1.0'\nname: s5-fake\nversion: '1.0.0'\nseed: 1\n"
+        "thresholds: {min_success_rate: 0.0}\nscenarios:\n"
+        "  - name: s5\n    environment: hardware-ros2\n    episodes: 1\n    max_steps: 4\n"
+        f"    params: {{bridge_config: {cfg}, transport: fake, fake: {{n_joints: 2}}}}\n"
+    )
+    agent = tmp_path / "agent.py"
+    agent.write_text(agent_body)
+    return [
+        "run", str(suite), "--agent", str(agent), "--out", str(tmp_path / "o.json"),
+        "--no-trace", "--shift-hardware",
+    ]  # fmt: skip
+
+
+def test_cli_exits_1_with_an_operator_alert_when_the_latch_write_failed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    body = (
+        "import provingground.adapters.hardware_bridge as h\n"
+        "def act(obs):\n"
+        "    h.hardware_latch()._persist_error = 'No space left on device'\n"
+        "    return [0.1, 0.1]\n"
+    )
+    assert main(_cli_argv(tmp_path, body)) == 1
+    err = capsys.readouterr().err
+    assert "latch file could not be written" in err and "NOT be blocked" in err
+    assert (tmp_path / "o.json").exists()  # the Scorecard is still written
+
+
+def test_cli_exits_0_without_an_alert_when_the_latch_is_fine(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(_cli_argv(tmp_path, "def act(obs):\n    return [0.1, 0.1]\n")) == 0
+    assert "latch file" not in capsys.readouterr().err
