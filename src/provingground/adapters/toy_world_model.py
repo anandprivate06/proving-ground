@@ -5,7 +5,8 @@ about world models. It exists so the harness, the adaptation metrics and SAI-WM 
 that really learns dynamics, plans with them, reports model uncertainty and can adapt online.
 Read the limits in ``docs/world-model-agents.md`` before drawing any conclusion from its scores.
 
-Parts (numpy only, CPU only, deterministic from the seed):
+Parts (numpy only, CPU only, deterministic from the seed; on a shift-ladder suite the harness
+blinds the agent's reset seeds with a per-run nonce, so reproduce a run with ``--shift-nonce``):
 
 - :class:`RidgeEnsemble`: ``K`` ridge-regression models of the state change
   ``s' - s = f(s, a)`` on features ``[s, action features, 1]``. Each member sees a
