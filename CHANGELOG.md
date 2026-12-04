@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-04
+
+Highlights: a hardening release on top of 0.4.0 (additive). The **gated runtime** (ADR-0021, experimental): every agent action goes through a policy gate, with gate metrics in Scorecard 1.1.0; the shift ladder records **where its blinding nonce came from** (`manifest.shift_ladder.nonce_source`, issue #55), and host-bound runs (`Runner(host_bound=True)`) record the host's own nonce; `pg run --backend docker` now honours `--shift-nonce`; more determinism regression tests (issue #53). Every number is still a placeholder **[VALIDATE]**; Scorecards and tiers are evidence, not certification.
+
+**Compatibility.** 0.4.0 validators reject 0.4.1 Scorecards that contain a shift-ladder or gate block; upgrade to validate them. (Scorecard 1.1.0 gained optional properties, `manifest.shift_ladder.nonce_source` and the `gate` blocks, without a `schema_version` bump; the 0.4.0 schema has `additionalProperties: false`.) Every Scorecard produced by 0.4.0, verified ones included, stays valid under 0.4.1; a missing `nonce_source` means unknown. A rule for future additive changes is proposed (not decided) in ADR-0012.
+
+**Prerequisites for hosts** (the hosted service, before it pins 0.4.1):
+1. Add `nonce_source` to the holdout rebuild allow-list of `manifest.shift_ladder` keys; the rebuild fails closed on unknown ladder fields.
+2. Pass `host_bound=True` in ladder jobs, with the host's own nonce as `shift_nonce`. Without it, the nonce is recorded as `supplied`, and `pg validate` rejects a `vexlari-verified` ladder Scorecard with that source.
+
+**Signing keys.** The 0.4.0 notes said production signing keys would ship in 0.4.1. They do not: the pinned VEXLARI keyset is still empty in 0.4.1, so no Scorecard validates as VEXLARI-verified with this release. [TBD: release that pins them.]
+
 ### Shift-ladder nonce source (issue #55; additive)
 - Added: optional `manifest.shift_ladder.nonce_source` in Scorecard 1.1.0 (`generated`, `supplied` or `host`); no `schema_version` bump, older 1.1.0 Scorecards (verified ones included) stay valid and an absent source means unknown (amendment to ADR-0012). The runner records it on every ladder run.
 - Added: `Runner(host_bound=True)` for the hosted service's certified and cloud runs: it accepts the host's own `shift_nonce` (or draws one) and records `host`; the host must never forward a user-chosen nonce. `pg validate` rejects a `vexlari-verified` ladder Scorecard that records a source other than `host`, and notes a `supplied` or unknown source and a self-reported `generated`/`host` source on an unverified Scorecard.
@@ -13,6 +25,8 @@ All notable changes to this project are documented here. The format follows
 - Fixed: `pg run --backend docker` silently ignored `--shift-nonce` (a fresh nonce was drawn); it is now passed on.
 - Changed: `deterministic_view` drops `nonce_source`, so a reproduction with `--shift-nonce` compares equal to the original run.
 - Docs: CONTRIBUTING's setup uses `uv sync --extra gate` (the gate tests need RE2).
+- Changed: the `pg validate` note decides whether a nonce source is attested by the signature check (`assessment_label` is VEXLARI-verified against the pinned keyset), not by the claimed `scoring.assessment`.
+- Docs: ADR-0012 proposes (not decided) a rule for the next additive schema change.
 
 ### Determinism of the example agents (issue #53; tests only)
 - Finding (re-checked): no hidden nondeterminism. With a fixed `--shift-nonce`, every example agent on its suite (toy world-model agent with both adapters on gridworld-demo, gridworld-shift, humanoid-adaptation and manipulation-basic; greedy, random, humanoid-adaptation, pick-and-place, ant and India-pack agents) gave identical Scorecards across two in-process runs and a fresh process with a different `PYTHONHASHSEED`. The run-to-run differences come only from the per-run shift-ladder nonce (by design, ADR-0012); the toy agent's per-level success depends on it because it seeds its planner from the blinded reset seed and adapts online across nonce-ordered episodes.
@@ -33,7 +47,7 @@ All notable changes to this project are documented here. The format follows
 - Gate hardening (review of the first version): the harness freezes each action to a strict-JSON copy that both the gate and the environment get (no lossy view, no TOCTOU through object accessors); unencodable or oversized actions are harness denials at `pathological_severity`, not fail-closed faults; only exactly `{"message": str}` is exempt; bounds matchers are conservative for non-numbers; the regex subset is restricted at load (no nested repeats, alternation in repeats or backreferences) and matching runs outside the lock; an exceeded rate limit outranks allow and escalate and deny-decided requests are not counted; episode indices are unique across perturbations; gate faults are excluded from `denial_rate`, `repeated_denials` and recovery (new `fail_closed_rate`); `evidence` (`trace` or `self-reported`) on each block; `pg validate` cross-checks the gate metrics and `pg trace verify --scorecard` recomputes them from the trace; HTTP requests carry a strictly increasing `seq`, handlers time out, `serve()` twice stops the first service, `HTTPGate.describe()` records the remote policy hash, a failing `begin_episode` is logged. The trust boundary holds for out-of-process agents only (documented).
 - A scenario can carry a gate policy in `params.gate` (inline, part of the suite hash); `pg run --gate POLICY` gates scenarios without one. `tool-sandbox` gains an `on_gate_block` hook. Docs: docs/gated-runtime.md.
 
-## [0.4.0] - [TBD at tag]
+## [0.4.0] - 2026-12-04
 
 Highlights: the world-model robotics release (R3.5, additive except where marked breaking). Domain-shift ladder S0 to S5 with blinded resets (Scorecard 1.1.0); embodiment manifest v0 with URDF/MJCF import; component fault injection and subsystem scoring; adaptation metrics (competence retention, calibration, escalation); SAI v0.2 world-model extension with SAI-WM conformance; the `WorldModelAgent` interface with a toy reference agent and worker protocol 2 for the docker backend; the `humanoid-adaptation` demo suite; real-to-sim scene import (mock reconstructor only); a HardwareBridge over ROS 2 with S5 hardware opt-in; an India scenario pack **[VALIDATE]**; `pg sign` self-signing; `pg trust witness`; keyset purposes (breaking for programmatic callers, see "Changed (breaking)"); determinism tests.
 

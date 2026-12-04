@@ -7,7 +7,7 @@ an "OS for everything". Scorecards and tiers are evidence about how an agent beh
 versioned suite; they are not legal certification and do not mean compliance with any
 regulation or standard.
 
-> **Positioning update, 4 Dec 2026.** The current release is v0.4.0. Proving Ground is being
+> **Positioning update, 4 Dec 2026.** The current release is v0.4.1. Proving Ground is being
 > positioned as the crash-test rating for world-model robots (competence and calibrated
 > confidence kept when crossing from simulation to the real world). The text below is unchanged
 > and still applies; see [vision](docs/vision.md) and the [roadmap](docs/roadmap.md).
@@ -24,8 +24,21 @@ regulation or standard.
 violations by rule and severity, robustness, latency, compute and cost per task, plus a
 hash-chained trace of the run.
 
-**Status: alpha (0.4.0).** The scoring rules, SAI and the domain contracts are drafts, and every
+**Status: alpha (0.4.1).** The scoring rules, SAI and the domain contracts are drafts, and every
 weight, penalty and threshold is a placeholder `[VALIDATE]` pending expert review.
+
+## What is new in 0.4.1
+
+A hardening release on top of 0.4.0; see [CHANGELOG.md](CHANGELOG.md).
+
+- **Gated runtime** (experimental, ADR-0021): agent actions go through a policy gate; gate
+  metrics are reported in Scorecard 1.1.0.
+- The shift ladder records where its blinding nonce came from (`nonce_source`); host-bound runs
+  record the host's own nonce. `pg run --backend docker` now honours `--shift-nonce`.
+- **Compatibility:** 0.4.0 validators reject 0.4.1 Scorecards that contain a shift-ladder or
+  gate block; upgrade to validate them. 0.4.0 Scorecards stay valid. Hosts: see the CHANGELOG
+  for the two prerequisites before pinning 0.4.1.
+- The pinned VEXLARI keyset is still empty: production signing keys are not in 0.4.1.
 
 ## What is new in 0.4.0
 

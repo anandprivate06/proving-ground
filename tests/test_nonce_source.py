@@ -22,6 +22,7 @@ from provingground.scoring.compute import compute_scoring
 from provingground.scoring.config import ScoringConfig
 
 from .shift_helpers import GREEDY, NONCE, run, suite
+from .test_scoring import _es256, _keyset, _sign
 
 
 @pytest.fixture(scope="module")
@@ -127,7 +128,8 @@ def test_a_0_4_0_verified_scorecard_without_nonce_source_stays_valid(
     del legacy["manifest"]["shift_ladder"]["nonce_source"]
     validate(legacy)
     assert "unknown" in _nonce_note(legacy)
-    assert _nonce_note(_as_verified(host)) == ""  # verified + host: nothing to flag
+    # A verified claim with `host` is flagged only when its signature does not verify (see
+    # test_nonce_note_trusts_the_signature_not_the_claim).
 
 
 def test_reproducing_a_generated_run_keeps_the_deterministic_view(
@@ -178,3 +180,16 @@ def test_cli_docker_backend_passes_the_nonce_on(
     assert seen["shift_nonce"] == NONCE
     sc = json.loads(out.read_text())
     assert sc["manifest"]["shift_ladder"]["nonce"] == NONCE and _source(sc) == "supplied"
+
+
+def test_nonce_note_trusts_the_signature_not_the_claim(host: dict[str, Any]) -> None:
+    """A Scorecard that only *claims* ``vexlari-verified`` (dummy or unpinned signature) gets
+    the self-reported note; one whose signature verifies against the keyset does not."""
+    claimed = _as_verified(host)  # dummy signature value
+    assert "self-reported" in _nonce_note(claimed)
+    key, pem = _es256()
+    doc = copy.deepcopy(host)
+    doc["scoring"] = _as_verified(host)["scoring"]
+    signed = _sign(doc, key, "vexlari-test-1")
+    assert "self-reported" in _nonce_note(signed)  # not pinned in the shipped keyset
+    assert _nonce_note(signed, _keyset(pem)) == ""  # pinned: attested
