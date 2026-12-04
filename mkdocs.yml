@@ -42,6 +42,7 @@ nav:
       - Four-part template: suites/four-part-template.md
   - Scoring v1: scoring.md
   - Embodiment manifest: embodiment.md
+  - Fault injection: fault-injection.md
   - Hardware bridge (stub): hardware-bridge.md
   - Architecture: architecture.md
   - SAI v0.1:
@@ -67,6 +68,7 @@ nav:
       - Suite v1.1 schema: reference/suite-v1.1.md
       - Scorecard credential v1 schema: reference/scorecard-credential-v1.md
       - Embodiment manifest schema: reference/embodiment.md
+      - Fault spec schema: reference/faults.md
       - Releasing: releasing.md
   - Project:
       - Roadmap: roadmap.md

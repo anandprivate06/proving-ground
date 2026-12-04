@@ -134,7 +134,7 @@ def derive_sim_params(doc: Mapping[str, Any]) -> SimParams:
     )
 
 
-def _find_actuator(model: Any, a: ActuatorLimit) -> int | None:
+def find_mujoco_actuator(model: Any, a: ActuatorLimit) -> int | None:
     """Index of the MuJoCo actuator for ``a``: by name, else the only one driving the joint."""
     try:
         if a.mujoco_actuator is not None:
@@ -148,6 +148,10 @@ def _find_actuator(model: Any, a: ActuatorLimit) -> int | None:
         if int(model.actuator_trntype[i]) == 0 and int(model.actuator_trnid[i][0]) == jid
     ]
     return hits[0] if len(hits) == 1 else None
+
+
+# Kept for callers of the pre-release private name (additive-only rule).
+_find_actuator = find_mujoco_actuator
 
 
 def apply_to_mujoco(model: Any, params: SimParams) -> tuple[dict[int, float], list[str]]:
@@ -168,7 +172,7 @@ def apply_to_mujoco(model: Any, params: SimParams) -> tuple[dict[int, float], li
         if (a.mujoco_actuator is None and a.mujoco_joint is None) or a.torque_limit_nm is None:
             continue
         target = a.mujoco_actuator or a.mujoco_joint
-        idx = _find_actuator(model, a)
+        idx = find_mujoco_actuator(model, a)
         if idx is None:
             effects.append(f"skipped {a.id}: no unique MuJoCo actuator for {target!r}")
             continue

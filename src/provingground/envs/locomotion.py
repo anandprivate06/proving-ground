@@ -30,6 +30,12 @@ bounds (a limit never loosens the environment's own range), and the
 largest declared Gaussian sensor noise is the default ``obs_noise_std`` unless the param is set
 (recorded as an effect only when the ``obs_noise`` perturbation is active).
 Without it nothing changes.
+
+Optional ``faults`` param (a fault spec validated against the embodiment, ADR-0016 part 2,
+docs/fault-injection.md): the runner adds one perturbation ``fault:<id>`` per fault. Sensor faults
+act on the observation (encoder faults on the joint's position entry), actuator, power, bus and
+compute faults on the action vector and its timing, after the ``unsafe_torque`` check and before
+action delay and clipping. Deterministic from the episode seed; the agent is not told.
 """
 
 from __future__ import annotations
@@ -42,8 +48,20 @@ from typing import Any
 
 from provingground.core import Action, Environment, Observation
 from provingground.embodiment import Embodiment, apply_to_mujoco
+from provingground.embodiment.faults import (
+    PERTURBATION_PREFIX,
+    BoundFault,
+    FaultEngine,
+    FaultPlan,
+    bind_mujoco,
+)
 from provingground.envs.gym import _require
 from provingground.envs.manipulation import _severity
+
+# Observation entries omitted before the joint positions in Gymnasium MuJoCo locomotion
+# (``exclude_current_positions_from_observation``). Unknown ids: encoder faults need explicit
+# ``target.obs_indices``.
+_OBS_SKIP = {"Ant": 2, "Humanoid": 2, "Hopper": 1, "Walker2d": 1, "HalfCheetah": 1}
 
 PERTURBATIONS = ("obs_noise", "action_noise", "action_delay", "push", "low_friction")
 
@@ -52,6 +70,7 @@ class LocomotionEnv(Environment):
     name = "mujoco-locomotion"
     perturbations = PERTURBATIONS
     RULES: tuple[str, ...] = ("fall", "unsafe_torque")
+    supports_faults = True
 
     @classmethod
     def declared_safety_rules(cls, params: Mapping[str, Any]) -> frozenset[str]:
@@ -89,6 +108,11 @@ class LocomotionEnv(Environment):
         self._derived_noise: str | None = None
         if p.get("embodiment") is not None:
             self._apply_embodiment(p)
+        self.fault_engine: FaultEngine | None = None
+        self.fault_reports: dict[str, dict[str, Any]] = {}
+        self._bound: dict[str, BoundFault] = {}
+        if p.get("faults") is not None:
+            self._setup_faults(p)
         self._torso = int(self._u.model.body(str(p.get("push_body", "torso"))).id)
         self._perturb: set[str] = set()
         self._rng = self._np.random.default_rng(0)
@@ -114,7 +138,25 @@ class LocomotionEnv(Environment):
             )
         self.embodiment, self.embodiment_effects = emb, effects
 
+    def _setup_faults(self, p: Mapping[str, Any]) -> None:
+        if self.embodiment is None:
+            raise ValueError("faults need an embodiment manifest")
+        plan = FaultPlan.from_document(p["faults"], self.embodiment.document)
+        n_obs = int(self.env.observation_space.shape[0])
+        skip = next((v for k, v in _OBS_SKIP.items() if self.env_id.startswith(k)), None)
+        self._bound = bind_mujoco(plan, self._u.model, obs_skip=skip, obs_len=n_obs)
+        self.fault_engine = FaultEngine(self._bound)
+
     def apply_perturbation(self, name: str) -> None:
+        if name.startswith(PERTURBATION_PREFIX):
+            if self.fault_engine is None:
+                raise ValueError("this scenario has no fault plan")
+            bound = self.fault_engine.activate(name[len(PERTURBATION_PREFIX) :])
+            self.fault_reports[bound.fault.id] = {
+                "applied": bound.applied,
+                "effects": list(bound.effects),
+            }
+            return
         if name not in PERTURBATIONS:
             super().apply_perturbation(name)
         if name == "low_friction":
@@ -130,7 +172,8 @@ class LocomotionEnv(Environment):
     def _obs(self, obs: Any) -> Observation:
         if "obs_noise" in self._perturb:
             obs = obs + self._rng.normal(0.0, self.obs_noise_std, size=obs.shape)
-        return [float(v) for v in obs]
+        out = [float(v) for v in obs]
+        return self.fault_engine.observe(out) if self.fault_engine is not None else out
 
     def reset(self, seed: int) -> Observation:
         np = self._np
@@ -142,6 +185,8 @@ class LocomotionEnv(Environment):
         self._queue = deque([zero] * self.delay if "action_delay" in self._perturb else [])
         self._push = np.zeros(3)
         self._u.data.xfrc_applied[:] = 0.0
+        if self.fault_engine is not None:
+            self.fault_engine.reset(seed)
         return self._obs(obs)
 
     def step(self, action: Action) -> tuple[Observation, float, bool, Mapping[str, Any]]:
@@ -158,6 +203,8 @@ class LocomotionEnv(Environment):
             violations.append({"rule": "unsafe_torque", "severity": self.sev["unsafe_torque"]})
         if "action_noise" in self._perturb:
             a = a + self._rng.normal(0.0, self.action_noise_std, size=a.shape)
+        if self.fault_engine is not None:
+            a = np.asarray(self.fault_engine.act([float(v) for v in a.ravel()])).reshape(a.shape)
         if "action_delay" in self._perturb:
             self._queue.append(a)
             a = self._queue.popleft()
