@@ -52,6 +52,7 @@ from provingground.adapters.hardware_bridge import (
     BridgeEnvironment,
     HardwareBridge,
     HardwareBridgeSafetyError,
+    with_persist_error,
 )
 from provingground.core import Action, Observation
 from provingground.schemas import load_json_schema
@@ -400,14 +401,16 @@ class Ros2HardwareBridge(HardwareBridge):
         if self._fault is not None:
             self._trip(self._fault)
             self.emergency_stop()
-            raise HardwareBridgeSafetyError(f"refusing to start: {self._fault} [VALIDATE]")
+            raise HardwareBridgeSafetyError(
+                with_persist_error(f"refusing to start: {self._fault} [VALIDATE]")
+            )
         if self.config.document["verify_controller_limits"]:
             problems = self._limit_problems(initial=True)
             if problems:
                 self._trip("controller_limits_mismatch")
                 self.emergency_stop()
                 raise HardwareBridgeSafetyError(
-                    "refusing to start: " + "; ".join(problems) + " [VALIDATE]"
+                    with_persist_error("refusing to start: " + "; ".join(problems) + " [VALIDATE]")
                 )
             self._events.append({"event": "controller_limits_verified", "declared": self.bounds})
 

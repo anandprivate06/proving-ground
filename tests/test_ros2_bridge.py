@@ -1275,7 +1275,7 @@ def test_a_missing_or_unwritable_latch_directory_refuses_to_start(tmp_path: Path
     with pytest.raises(HardwareBridgeSafetyError, match="cannot be used"):
         make_bridge(config=cfg)
     ro = tmp_path / "ro"
-    ro.mkdir()
+    ro.mkdir(mode=0o700)
     ro.chmod(0o500)
     try:
         if os.access(ro, os.W_OK):  # running as root: permissions do not apply
@@ -1303,7 +1303,8 @@ def test_the_latch_file_is_created_0600_and_synced(tmp_path: Path) -> None:
 
 def test_a_latch_file_that_cannot_be_written_fails_closed_and_is_reported(tmp_path: Path) -> None:
     folder = tmp_path / "latch_dir"
-    folder.mkdir()
+    folder.mkdir(mode=0o700)
+    folder.chmod(0o700)  # a umask may leave it group-writable, which is refused
     cfg = config_doc(latch_file=str(folder / "pg_latch"))
     env, _, _ = make_env(config=cfg, inject_at={"estop": 3})
     env.reset(1)
@@ -1323,3 +1324,96 @@ def test_a_latch_file_that_cannot_be_written_fails_closed_and_is_reported(tmp_pa
 def test_the_documentation_names_the_in_process_latch_limit() -> None:
     text = (Path(__file__).resolve().parents[1] / "docs" / "hardware-bridge.md").read_text()
     assert "in-process plugins" in text.lower() and "latch_file" in text
+
+
+# -- latch persistence failure on the reset / connect / runner paths (fourth safety review) ---
+def test_a_persist_failure_on_the_reset_path_is_not_silent(tmp_path: Path) -> None:
+    folder = tmp_path / "latch_dir"
+    folder.mkdir(mode=0o700)
+    folder.chmod(0o700)  # a umask may leave it group-writable, which is refused
+    env, bridge, transport = make_env(config=config_doc(latch_file=str(folder / "pg_latch")))
+    folder.rmdir()  # the directory vanishes after the start
+    transport.inject("estop")  # e-stop before the first reset
+    bridge.read_sensors()  # the bridge sees it
+    with pytest.raises(HardwareBridgeSafetyError, match="latch file could not be written"):
+        env.reset(1)
+    assert HARDWARE_LATCH.persist_error and HARDWARE_LATCH.tripped == "estop_engaged"
+
+
+def test_a_persist_failure_on_the_connect_path_is_not_silent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "latch_dir"
+    folder.mkdir(mode=0o700)
+    folder.chmod(0o700)  # a umask may leave it group-writable, which is refused
+    cfg = config_doc(latch_file=str(folder / "pg_latch"), verify_controller_limits=True)
+    transport = FakeRos2Transport(n_joints=2, limits=[1.0, 2.0], reported_limits=[5.0, 2.0])
+    original = transport.connect
+
+    def connect_then_lose_the_directory(config: Any) -> None:
+        original(config)
+        folder.rmdir()
+
+    monkeypatch.setattr(transport, "connect", connect_then_lose_the_directory)
+    bridge = Ros2HardwareBridge(
+        transport, BridgeConfig.from_document(cfg), embodiment=manifest_doc()
+    )
+    with pytest.raises(HardwareBridgeSafetyError, match="latch file could not be written"):
+        bridge.connect()
+    assert HARDWARE_LATCH.persist_error
+
+
+def test_the_runner_reports_a_persist_failure_when_the_session_is_unsafe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "latch_dir"
+    folder.mkdir(mode=0o700)
+    folder.chmod(0o700)  # a umask may leave it group-writable, which is refused
+    original = HARDWARE_LATCH.use_file
+
+    def use_then_lose(path: str) -> None:
+        original(path)
+        folder.rmdir()
+
+    monkeypatch.setattr(HARDWARE_LATCH, "use_file", use_then_lose)
+    suite = hw_suite(
+        bridge_config=config_doc(latch_file=str(folder / "pg_latch")),
+        fake={"n_joints": 2},
+    )
+    # The e-stop arrives after connect but before the first reset: the reset refuses.
+    original_reset = BridgeEnvironment.reset
+
+    def reset_after_estop(self: BridgeEnvironment, seed: int) -> Any:
+        self.bridge.transport.inject("estop")  # type: ignore[attr-defined]
+        self.bridge.read_sensors()
+        return original_reset(self, seed)
+
+    monkeypatch.setattr(BridgeEnvironment, "reset", reset_after_estop)
+    sc = Runner(suite, Slow(), scorecard_version="v1", shift_hardware=True, trace=True).run()
+    rules = [v["rule"] for r in sc["results"] for v in r["safety_violations"]]
+    assert "session_unsafe" in rules and "latch_persist_failed" in rules
+    assert HARDWARE_LATCH.persist_error
+
+
+def test_the_probe_name_is_unique_and_the_directory_must_not_be_writable_by_others(
+    tmp_path: Path,
+) -> None:
+    open_dir = tmp_path / "open"
+    open_dir.mkdir()
+    open_dir.chmod(0o777)
+    with pytest.raises(HardwareBridgeSafetyError, match="group- or world-writable"):
+        make_bridge(config=config_doc(latch_file=str(open_dir / "pg_latch")))
+    rearm()
+    stale = tmp_path / ".pg-latch-probe-1-1"  # a stale probe file never causes a refusal
+    stale.write_text("")
+    make_bridge(config=config_doc(latch_file=str(tmp_path / "pg_latch")))
+
+
+def test_latch_file_is_refused_where_o_nofollow_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import provingground.adapters.hardware_bridge as hb
+
+    monkeypatch.setattr(hb, "_NOFOLLOW", 0)
+    with pytest.raises(HardwareBridgeSafetyError, match="not supported on this platform"):
+        make_bridge(config=config_doc(latch_file=str(tmp_path / "pg_latch")))

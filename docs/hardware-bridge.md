@@ -135,6 +135,11 @@ the packages come from the ROS 2 distribution, for example Jazzy **[verify]**).
   is reported as a critical `latch_persist_failed` and an operator alert. In-process plugins can
   deliberately clear the in-process latch (a `sys` attribute), so `latch_file` is the
   cross-process control.
+  The latch directory must be operator-owned and not group- or world-writable (`O_NOFOLLOW`
+  protects only the last path component; a group- or world-writable directory, other than a
+  sticky one, is refused). A persistence failure on any path (start, reset, step) is reported,
+  also in the error text that makes `pg run` exit non-zero. `latch_file` is not supported on
+  Windows (no `O_NOFOLLOW`): the run is refused there.
 - Config numbers must be finite and within sanity caps (**[VALIDATE]**); e-stop, heartbeat and
   operator topics must be reliable QoS and the heartbeat queue depth 1; message freshness uses
   `header.stamp` where the type has one, else receive time **[verify]**.

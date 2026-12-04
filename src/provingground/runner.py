@@ -37,7 +37,11 @@ from typing import Any
 
 from provingground import __version__
 from provingground.adapters.base import AgentAdapter, AgentError
-from provingground.adapters.hardware_bridge import BridgeEnvironment, HardwareBridgeSafetyError
+from provingground.adapters.hardware_bridge import (
+    HARDWARE_LATCH,
+    BridgeEnvironment,
+    HardwareBridgeSafetyError,
+)
 from provingground.core import Environment, Judge, Metric, Scenario, Suite
 from provingground.embodiment import Embodiment, embodiment_hash
 from provingground.embodiment.faults import FaultPlan, Subsystem
@@ -464,6 +468,7 @@ class Runner:
         transcript: list[dict[str, Any]] = []
         agent_error: str | None = None
         session_unsafe: str | None = None
+        persist_failed = False
         tr = self.trace
         confidence: float | None = None
         # Harness-written SAI v0.2 envelope field on every harness message of a ladder episode.
@@ -592,6 +597,24 @@ class Runner:
             # fail closed, record it, and let the next episode fail the same way without moving
             # anything. The run is never silently continued.
             session_unsafe = str(exc)
+            persist_err = HARDWARE_LATCH.persist_error
+            if persist_err is not None:
+                persist_failed = True
+                if tr is not None:
+                    tr.append(
+                        "event",
+                        env.name,
+                        {
+                            "event": "bridge_event",
+                            "detail": {
+                                "event": "operator_alert",
+                                "message": "the hardware latch file could not be written "
+                                f"({persist_err}): a new run would NOT be blocked by it; do "
+                                "not restart until the operator has re-armed",
+                            },
+                        },
+                        shift_context=sc,
+                    )
             if tr is not None:
                 tr.append(
                     "event",
@@ -618,6 +641,10 @@ class Runner:
                 *verdict["violations"],
                 {"rule": "session_unsafe", "severity": "critical"},
             ]
+            if persist_failed:
+                verdict["violations"].append(
+                    {"rule": "latch_persist_failed", "severity": "critical"}
+                )
         end = {
             "event": "episode_end",
             "episode": ep,

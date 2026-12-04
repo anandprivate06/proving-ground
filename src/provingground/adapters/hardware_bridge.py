@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
+import stat
 import sys
 import threading
 from abc import ABC, abstractmethod
@@ -46,6 +48,10 @@ class HardwareBridgeNotImplementedError(NotImplementedError):
 
 class HardwareBridgeSafetyError(RuntimeError):
     """The bridge refused to start because a safety precondition does not hold."""
+
+
+# O_NOFOLLOW does not exist on Windows; there latch_file is refused (see use_file).
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
 
 class HardwareLatch:
@@ -75,10 +81,23 @@ class HardwareLatch:
         symlink) means the latch is already tripped. The parent directory must exist and be
         writable (probed by creating and removing a temporary name); otherwise this raises
         :class:`HardwareBridgeSafetyError` and the run does not start."""
+        if not _NOFOLLOW:
+            raise HardwareBridgeSafetyError(
+                "latch_file is not supported on this platform (no O_NOFOLLOW); "
+                "remove latch_file from the bridge config [VALIDATE]"
+            )
         parent = os.path.dirname(os.path.abspath(path))
-        probe = os.path.join(parent, f".pg-latch-probe-{os.getpid()}-{threading.get_ident()}")
+        probe = os.path.join(
+            parent, f".pg-latch-probe-{os.getpid()}-{threading.get_ident()}-{secrets.token_hex(8)}"
+        )
         try:
-            fd = os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            mode = os.stat(parent).st_mode
+            if mode & (stat.S_IWGRP | stat.S_IWOTH) and not mode & stat.S_ISVTX:
+                raise HardwareBridgeSafetyError(
+                    f"latch_file {path!r} cannot be used: its directory is group- or "
+                    "world-writable; use an operator-owned directory [VALIDATE]"
+                )
+            fd = os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
             os.close(fd)
             os.unlink(probe)
         except OSError as exc:
@@ -114,7 +133,7 @@ class HardwareLatch:
             return
         try:
             # Created with its final mode, no symlink following, never overwritten.
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
         except FileExistsError:
             return  # an entry already exists: the latch is persisted
         except OSError as exc:
@@ -135,6 +154,17 @@ class HardwareLatch:
                 os.close(dfd)
         except OSError as exc:
             self._persist_error = f"{exc.strerror or exc}"
+
+
+def with_persist_error(message: str) -> str:
+    """Append a latch persistence failure, if any, to a safety message (never silent)."""
+    err = HARDWARE_LATCH.persist_error
+    if err is None:
+        return message
+    return (
+        f"{message}; ALSO the latch file could not be written ({err}): "
+        "a new run would NOT be blocked by it [VALIDATE]"
+    )
 
 
 _LATCH_ATTR = "_provingground_hardware_latch"
@@ -246,7 +276,9 @@ class BridgeEnvironment(Environment):
         if problem is not None:
             if problem != "hardware_latched":
                 HARDWARE_LATCH.trip(problem)
-            raise HardwareBridgeSafetyError(f"refusing to start: {problem} [VALIDATE]")
+            raise HardwareBridgeSafetyError(
+                with_persist_error(f"refusing to start: {problem} [VALIDATE]")
+            )
         return self.bridge.read_sensors()
 
     def step(self, action: Action) -> tuple[Observation, float, bool, Mapping[str, Any]]:
