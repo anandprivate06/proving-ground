@@ -137,3 +137,91 @@ def test_stage_agent_rejects_symlinks(tmp_path: Path) -> None:
     with pytest.raises(dk.DockerError, match="symlink"):
         dk.stage_agent(link, dest)
     assert list(dest.iterdir()) == []
+
+
+# Note: tests/test_worker_meta.py has smaller tests of the same two behaviours (mode stripping and
+# the staged-hash check); these are the fuller regression versions. Both are kept on purpose.
+def _modes(root: Path) -> dict[str, int]:
+    import os
+    import stat
+
+    out = {str(root.name): stat.S_IMODE(root.stat().st_mode)}
+    for base, dirs, files in os.walk(root):
+        for n in (*dirs, *files):
+            p = Path(base, n)
+            out[str(p.relative_to(root.parent))] = stat.S_IMODE(p.stat().st_mode)
+    return out
+
+
+def test_staging_strips_group_other_write_and_special_bits(tmp_path: Path) -> None:
+    import stat
+
+    src = tmp_path / "agent_pkg"
+    (src / "sub").mkdir(parents=True)
+    f1, f2, f3 = src / "agent.py", src / "sub" / "helper.py", src / "sub" / "data.bin"
+    for f in (f1, f2, f3):
+        f.write_text("x = 1\n")
+    f1.chmod(0o777)
+    f2.chmod(0o666)
+    f3.chmod(0o755)
+    try:
+        f3.chmod(0o755 | stat.S_ISUID | stat.S_ISGID)
+    except OSError:  # pragma: no cover - platform dependent
+        pass
+    src.chmod(0o777)
+    (src / "sub").chmod(0o777)
+    try:
+        (src / "sub").chmod(0o777 | stat.S_ISVTX | stat.S_ISGID)
+    except OSError:  # pragma: no cover - platform dependent
+        pass
+
+    dest = tmp_path / "staged"
+    dest.mkdir()
+    dk.stage_agent(src, dest)
+    dk.make_readable_in_container(dest)
+
+    bad = stat.S_IWGRP | stat.S_IWOTH | stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX
+    modes = _modes(dest)
+    assert len(modes) >= 5
+    for name, mode in modes.items():
+        assert mode & bad == 0, f"{name} kept {oct(mode)}"
+        assert mode & stat.S_IROTH, f"{name} not readable by others: {oct(mode)}"
+    staged_pkg = dest / "agent_pkg"
+    assert stat.S_IMODE(staged_pkg.stat().st_mode) & stat.S_IXOTH
+    assert stat.S_IMODE((staged_pkg / "agent.py").stat().st_mode) == 0o755  # 0777 minus g/o write
+    assert stat.S_IMODE((staged_pkg / "sub" / "helper.py").stat().st_mode) == 0o644
+    assert stat.S_IMODE((staged_pkg / "sub" / "data.bin").stat().st_mode) == 0o755
+    # the source is untouched
+    assert stat.S_IMODE(f1.stat().st_mode) == 0o777
+
+
+def test_staged_copy_hash_check_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If the staged copy is altered after staging, no container is launched."""
+    agent = tmp_path / "agent.py"
+    agent.write_text("def make_agent():\n    return None\n")
+    staged_dirs: list[Path] = []
+    real_mkdtemp = dk.tempfile.mkdtemp
+    real_readable = dk.make_readable_in_container
+
+    def spy_mkdtemp(*a: Any, **kw: Any) -> str:
+        d = real_mkdtemp(*a, **kw)
+        staged_dirs.append(Path(d))
+        return d
+
+    def tamper(staged: Path) -> None:
+        real_readable(staged)
+        target = staged / "agent.py"
+        target.chmod(0o644)
+        target.write_text("def make_agent():\n    return 'evil'\n")
+
+    launched: list[Any] = []
+    monkeypatch.setattr(dk, "docker_available", lambda: True)
+    monkeypatch.setattr(dk.tempfile, "mkdtemp", spy_mkdtemp)
+    monkeypatch.setattr(dk, "make_readable_in_container", tamper)
+    monkeypatch.setattr("provingground.worker.subprocess.Popen", lambda *a, **k: launched.append(a))
+    with pytest.raises(dk.DockerError, match="differs from the source"):
+        dk.DockerBackend("img").make_agent(agent)
+    assert not launched
+    assert staged_dirs and not staged_dirs[0].exists()  # the staged copy was removed

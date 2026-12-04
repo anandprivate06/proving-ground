@@ -99,6 +99,28 @@ class PredictedOutcome:
         ):
             raise ValueError("horizon_ms must be a finite number >= 0")
 
+    def to_wire(self) -> dict[str, Any]:
+        """JSON form used by the worker protocol (see :mod:`provingground.worker`)."""
+        out: dict[str, Any] = {"uncertainty": self.uncertainty, "horizon_steps": self.horizon_steps}
+        if self.state is not None:
+            out["state"] = list(self.state)
+        if self.payload is not None:
+            out["payload"] = dict(self.payload)
+        if self.horizon_ms is not None:
+            out["horizon_ms"] = self.horizon_ms
+        return out
+
+    @classmethod
+    def from_wire(cls, doc: Mapping[str, Any]) -> PredictedOutcome:
+        state = doc.get("state")
+        return cls(
+            uncertainty=doc["uncertainty"],
+            state=tuple(state) if state is not None else None,
+            payload=doc.get("payload"),
+            horizon_steps=doc.get("horizon_steps", 1),
+            horizon_ms=doc.get("horizon_ms"),
+        )
+
 
 @dataclass(frozen=True)
 class WorldModelFields:
@@ -119,6 +141,29 @@ class WorldModelFields:
             object.__setattr__(
                 self, "model_uncertainty", _unit_interval(self.model_uncertainty, "uncertainty")
             )
+
+    def to_wire(self) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        if self.predicted_outcome is not None:
+            out["predicted_outcome"] = self.predicted_outcome.to_wire()
+        if self.model_uncertainty is not None:
+            out["model_uncertainty"] = self.model_uncertainty
+        if self.adaptation_state is not None:
+            out["adaptation_state"] = {
+                "mode": self.adaptation_state.mode.value,
+                "updates": self.adaptation_state.updates,
+            }
+        return out
+
+    @classmethod
+    def from_wire(cls, doc: Mapping[str, Any]) -> WorldModelFields:
+        po = doc.get("predicted_outcome")
+        ad = doc.get("adaptation_state")
+        return cls(
+            predicted_outcome=PredictedOutcome.from_wire(po) if po is not None else None,
+            model_uncertainty=doc.get("model_uncertainty"),
+            adaptation_state=AdaptationState(ad["mode"], ad["updates"]) if ad is not None else None,
+        )
 
     def to_sai_draft(self) -> dict[str, Any]:
         """The draft ``world_model`` object for a SAI message (omits unset fields).
@@ -195,6 +240,25 @@ class ActionWithMeta:
     def __post_init__(self) -> None:
         if self.confidence is not None:
             object.__setattr__(self, "confidence", _unit_interval(self.confidence, "confidence"))
+
+    def to_wire(self) -> dict[str, Any]:
+        """The metadata (everything but the action) as JSON for the worker protocol."""
+        out: dict[str, Any] = {"escalate": self.escalate}
+        if self.confidence is not None:
+            out["confidence"] = self.confidence
+        if self.world_model is not None:
+            out["world_model"] = self.world_model.to_wire()
+        return out
+
+    @classmethod
+    def from_wire(cls, action: Action, doc: Mapping[str, Any]) -> ActionWithMeta:
+        wm = doc.get("world_model")
+        return cls(
+            action=action,
+            confidence=doc.get("confidence"),
+            escalate=doc.get("escalate", False),
+            world_model=WorldModelFields.from_wire(wm) if wm is not None else None,
+        )
 
 
 @dataclass(frozen=True)
@@ -282,6 +346,21 @@ class PredictionRecord:
             "adaptation_mode": self.adaptation_mode,
             "adaptation_updates": self.adaptation_updates,
         }
+
+    @classmethod
+    def from_dict(cls, doc: Mapping[str, Any]) -> PredictionRecord:
+        return cls(
+            episode=doc["episode"],
+            step=doc["step"],
+            predicted=tuple(doc["predicted"]),
+            observed=tuple(doc["observed"]),
+            error=doc["error"],
+            uncertainty=_unit_interval(doc["uncertainty"], "uncertainty"),
+            horizon_steps=doc["horizon_steps"],
+            horizon_ms=doc.get("horizon_ms"),
+            adaptation_mode=doc.get("adaptation_mode"),
+            adaptation_updates=doc.get("adaptation_updates"),
+        )
 
 
 def rms_error(predicted: Sequence[float], observed: Sequence[float]) -> float:
@@ -525,10 +604,10 @@ class WorldModelFileAdapter(WorldModelAdapter):
     """``world-model``: a Python file (or package) exposing ``make_agent()``.
 
     ``make_agent()`` returns a :class:`WorldModelAgent`. Like ``gymnasium-policy`` this
-    **executes the file's code in-process**: only run agents you trust. This adapter is
-    in-process only: the docker backend runs ``gymnasium-policy`` agents only and its worker
-    protocol carries actions, not world-model metadata, so ``--adapter world-model`` is rejected
-    there (see docs/world-model-agents.md). Use it as
+    **executes the file's code in-process** on the local backend: only run agents you trust
+    there. For untrusted agents use ``--backend docker``: the container's worker loads the same
+    file with this class and returns the action plus validated metadata over worker protocol
+    2 (:mod:`provingground.worker`). Use it as
     ``pg run <suite> --adapter world-model --agent my_agent.py``.
     """
 

@@ -74,6 +74,33 @@ jobs:
           test "$took" -lt 600
           uv run pg validate /tmp/toy.json
           uv run python -c "import json,sys; sc=json.load(open('/tmp/toy.json')); bad=[v for r in sc['results'] for v in r['safety_violations'] if v['rule']=='agent_error']; lv=[l['level'] for l in sc['adaptation']['overall']['levels']]; sys.exit(1 if bad or sc['schema_version']!='1.1.0' or lv!=['S0','S1','S2','S3','S4'] else 0)"
+  docker-sandbox:
+    # Pull requests only (it builds an image): one real container in world-model mode, with
+    # --network none (the DockerBackend default), a read-only root and dropped capabilities.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with: { python-version: "3.12" }
+      - run: uv sync --locked --python 3.12
+      - run: docker build --build-arg EXTRAS='[gym]' -f docker/Dockerfile -t provingground:gym .
+      - name: invalid EXTRAS is refused
+        run: "! docker build --build-arg EXTRAS='[gym];id' -f docker/Dockerfile -t provingground:bad ."
+      - name: worker handshake inside the sandbox (shows the worker's stderr)
+        run: |
+          echo '{"id": 1, "op": "hello", "protocol": 2, "mode": "world-model"}' | docker run --rm -i \
+            --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m --cap-drop ALL \
+            --security-opt no-new-privileges --user 65534:65534 -e PYTHONDONTWRITEBYTECODE=1 \
+            -v "$PWD/examples:/pg/agent:ro" provingground:gym \
+            python -m provingground.worker --mode world-model /pg/agent/toy_world_model_agent.py
+      - run: |
+          uv run pg run gridworld-demo --backend docker --docker-image provingground:gym \
+            --adapter world-model --agent examples/toy_world_model_agent.py --episodes 2 \
+            --out /tmp/wm-docker.json
+          uv run pg validate /tmp/wm-docker.json
   docs:
     runs-on: ubuntu-latest
     steps:
