@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://proving.vexlari.tech/schema/capture/v0.json",
+  "title": "Proving Ground capture bundle manifest",
+  "description": "Describes a real-to-sim capture bundle (ADR-0017): the capture inputs with their SHA-256 hashes, provenance (date, device, operator consent, PII notes) and a scene source. Raw media stays in the bundle and is never copied into a Scorecard; only hashes are recorded. Draft v0: every dimension, friction and tolerance a manifest states is a measurement or estimate by the capturer and is [VALIDATE]; the harness supplies no defaults for them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["capture_schema_version", "name", "provenance", "scene"],
+  "properties": {
+    "capture_schema_version": { "const": "0.1.0" },
+    "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+    "description": { "type": "string", "maxLength": 2000 },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["capture_date", "device", "operator_consent", "pii"],
+      "properties": {
+        "capture_date": { "type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "description": "Date the environment was captured (ISO 8601 date)." },
+        "device": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "model"],
+          "properties": {
+            "kind": { "enum": ["phone", "camera", "depth_sensor", "lidar", "scanner", "synthetic", "other"] },
+            "model": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+/()-]{0,63}$", "description": "Short device model label or the generator name for synthetic captures (at most 64 characters from a restricted set; not free text, so no names, places or other personal data). It is recorded in the run manifest." }
+          }
+        },
+        "operator_consent": { "type": "boolean", "description": "The capture operator and the site owner consented to this capture being processed. A build is refused unless true." },
+        "pii": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["notes", "contains_identifiable_people"],
+          "properties": {
+            "notes": { "type": "string", "minLength": 1, "maxLength": 2000, "description": "What personal or sensitive content the raw media may hold and how it was handled. Describe categories, never identities. Stays in the bundle; not copied to the scene build." },
+            "contains_identifiable_people": { "type": "boolean", "description": "Raw media shows identifiable people." }
+          }
+        }
+      }
+    },
+    "inputs": {
+      "type": "array",
+      "maxItems": 256,
+      "description": "Capture inputs inside the bundle (relative paths). Each is hashed and the hash is checked on load. Optional for a structured manifest.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "path", "sha256"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" },
+          "kind": { "enum": ["photo", "video", "depth", "point_cloud", "mesh"] },
+          "path": { "type": "string", "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$", "maxLength": 255, "description": "Path relative to the bundle root: no absolute paths, no `..`, no symlinks." },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "note": { "type": "string", "maxLength": 500 }
+        }
+      }
+    },
+    "scene": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source"],
+      "properties": {
+        "source": {
+          "oneOf": [
+            { "$ref": "#/$defs/structured_source" },
+            { "$ref": "#/$defs/file_source" }
+          ]
+        },
+        "task": { "$ref": "#/$defs/task" },
+        "perturbations": {
+          "type": "array",
+          "maxItems": 32,
+          "description": "Scene-level perturbations a shift ladder can enable by name (lighting, friction, clutter placement). Magnitudes come from here; the harness has no defaults.",
+          "items": { "$ref": "#/$defs/perturbation" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" },
+    "vec3": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+    "positive": { "type": "number", "exclusiveMinimum": 0 },
+    "structured_source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "room", "materials", "objects"],
+      "properties": {
+        "kind": { "const": "structured" },
+        "room": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["size", "wall_thickness", "floor_material", "wall_material"],
+          "properties": {
+            "size": { "type": "array", "items": { "$ref": "#/$defs/positive" }, "minItems": 3, "maxItems": 3, "description": "Width (x), depth (y), height (z) in metres; centred on the origin, floor at z = 0." },
+            "wall_thickness": { "$ref": "#/$defs/positive" },
+            "floor_material": { "type": "string" },
+            "wall_material": { "type": "string" }
+          }
+        },
+        "materials": {
+          "type": "object",
+          "maxProperties": 64,
+          "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,31}$" },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["friction", "rgba"],
+            "properties": {
+              "friction": { "type": "array", "items": { "type": "number", "minimum": 0 }, "minItems": 3, "maxItems": 3, "description": "Sliding, torsional, rolling friction coefficients [VALIDATE]." },
+              "rgba": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": 4, "maxItems": 4 }
+            }
+          }
+        },
+        "objects": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "category", "shape", "size", "position", "material"],
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "label": { "type": "string", "maxLength": 100 },
+              "category": { "enum": ["furniture", "object"] },
+              "shape": { "enum": ["box", "cylinder", "sphere", "mesh"] },
+              "size": { "type": "array", "items": { "$ref": "#/$defs/positive" }, "minItems": 1, "maxItems": 3, "description": "box: full extents [x, y, z]; cylinder: [radius, height]; sphere: [radius]; mesh: [scale]. Metres." },
+              "position": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "Footprint centre [x, y] in room coordinates." },
+              "base_z": { "type": "number", "description": "Height of the object's underside above the floor (mesh: z of the mesh origin). Default 0." },
+              "yaw_deg": { "type": "number", "description": "Rotation about z in degrees. Default 0." },
+              "material": { "type": "string" },
+              "mass": { "$ref": "#/$defs/positive" },
+              "movable": { "type": "boolean", "description": "Free body (default false: fixed to the world)." },
+              "mesh_input": { "$ref": "#/$defs/id" }
+            }
+          }
+        }
+      }
+    },
+    "file_source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "format", "path"],
+      "properties": {
+        "kind": { "const": "file" },
+        "format": { "enum": ["mjcf", "urdf", "usd"], "description": "`usd` needs the optional usd-core package (licence [verify]) and is not shipped." },
+        "path": { "type": "string", "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$", "maxLength": 255 }
+      }
+    },
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "object", "surface", "target_offset", "workspace", "tolerance"],
+      "properties": {
+        "type": { "const": "pick_place" },
+        "object": { "$ref": "#/$defs/id" },
+        "surface": { "$ref": "#/$defs/id" },
+        "target_offset": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "Target [x, y] relative to the surface centre, metres." },
+        "workspace": { "$ref": "#/$defs/positive" },
+        "tolerance": { "$ref": "#/$defs/positive" }
+      }
+    },
+    "perturbation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "kind"],
+      "properties": {
+        "name": { "$ref": "#/$defs/id" },
+        "kind": { "enum": ["lighting", "friction", "clutter_placement"] },
+        "scale": { "$ref": "#/$defs/positive", "description": "lighting: light intensity factor; friction: sliding-friction factor." },
+        "targets": { "type": "array", "items": { "$ref": "#/$defs/id" }, "maxItems": 256, "description": "friction: object ids (default all); clutter_placement: movable object ids." },
+        "radius": { "$ref": "#/$defs/positive", "description": "clutter_placement: radius in metres around the nominal position." }
+      }
+    }
+  }
+}

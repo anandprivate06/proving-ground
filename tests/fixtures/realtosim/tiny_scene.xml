@@ -1,0 +1,6 @@
+<mujoco model="tiny">
+  <worldbody>
+    <geom name="floor" type="box" size="1 1 0.05" pos="0 0 -0.05"/>
+    <body name="ball" pos="0 0 0.2"><freejoint/><geom type="sphere" size="0.05" mass="0.1"/></body>
+  </worldbody>
+</mujoco>
