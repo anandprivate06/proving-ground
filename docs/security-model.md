@@ -6,7 +6,7 @@
 |---|---|---|
 | Runner, environments, metrics, judges (this package and plugins you install) | yes | Plugins run with your privileges: install only plugins you trust. |
 | Agent code (`gymnasium-policy` file/package) | **no** | Local backend: imported in-process, so it has your privileges. Use the docker backend for untrusted agents. |
-| Agent code (`world-model` adapter: a file exposing `make_agent()`) | **no** | In-process only: the file is imported and run with your privileges, like `gymnasium-policy` on the local backend. The docker backend rejects it (its worker protocol carries actions only). Only run world-model agents you trust. See [World-model agents](world-model-agents.md). |
+| Agent code (`world-model` adapter: a file exposing `make_agent()`) | **no** | Local backend: imported in-process with your privileges, like `gymnasium-policy`. Use the docker backend for untrusted agents: it returns the action plus metadata over worker protocol 2, strictly validated and size-capped. Prediction records from an isolated agent are agent-reported. See [World-model agents](world-model-agents.md). |
 | HTTP agents, LLM APIs | no | Responses are size-capped, parsed as JSON with a nesting limit (64) and checked; redirects are refused. |
 | LLM judge output | no | Must match a strict JSON Schema; can only make outcomes stricter; any failure makes the run `inconclusive` (fail closed). |
 | Transcript sent to the LLM judge | data | Agent- and tool-controlled text; delimited and size-capped (see below). |
@@ -23,10 +23,18 @@
   message is size-capped (1 MB default), nesting-limited (64 levels) and schema-checked; each call has a timeout (30 s
   default) and the whole run a wall-clock limit (`--docker-timeout`, 900 s default). Inside
   the worker, stdout is redirected to stderr so agent prints cannot inject protocol messages.
+  World-model agents (`--adapter world-model`) use protocol version 2: the same channel, plus a
+  `hello` handshake and, per action, a `meta` object and the agent's own scored predictions,
+  all validated against strict schemas with size caps (version-1 workers and hosts are
+  unaffected). Any deviation kills the worker.
 - Container flags: `--network none`, `--read-only`, `--tmpfs /tmp` (noexec, 64 MB),
   `--cap-drop ALL`, `--security-opt no-new-privileges`, `--user 65534:65534`, `--cpus 1`,
   `--memory 1g` (no swap), `--pids-limit 256`.
-- Only a private copy of the agent file (or package directory) is mounted, read-only.
+- Only a private copy of the agent file (or package directory) is mounted, read-only. The copy
+  is made readable by the container's unprivileged user (others read and search, group and other
+  write stripped, setuid/setgid/sticky cleared), which means **other local users on the host can
+  read the staged agent code while the run lasts**: use a single-tenant host for private agents.
+  The staged copy is hashed against the source before launch, so staged tampering aborts the run.
 - The manifest records `backend: docker` and the image's repo digest when available.
 - Build an image with `docker build -f docker/Dockerfile -t provingground:local .`. Pin
   images by digest for reproducible runs.

@@ -41,7 +41,7 @@ def act(obs):
     `--backend local` (the default) imports and runs the agent code **in-process, with your
     privileges**: it can read your files, use the network and see your environment variables.
     Only run code you trust that way. For untrusted agents use
-    `--backend docker --docker-image IMG` (gymnasium-policy agents only), which isolates the
+    `--backend docker --docker-image IMG` (`gymnasium-policy` and `world-model` agents), which isolates the
     agent in a locked-down container. See [Security model](security-model.md).
 
 ## Other agents

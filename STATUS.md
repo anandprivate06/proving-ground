@@ -1,15 +1,15 @@
 # Status
 
-Roadmap detail: [docs/roadmap.md](docs/roadmap.md). Current release: **v0.3.1 (alpha)**.
+Roadmap detail: [docs/roadmap.md](docs/roadmap.md). Current release: **v0.4.0 (alpha)**.
 
 | Stage | Scope | Status |
 |---|---|---|
 | R0 | Harness core | Done (v0.1.x) |
 | R1 | SAI v0.1 + hash-chained traces | Done |
 | R2 | Scoring v1 + tiers | Done (v0.2.0) |
-| R3 | Pick-and-place battery + shift ladder | Battery done, shift ladder in progress |
-| R3.5 | Adaptation metrics + SAI v0.2 (SAI-WM) + toy world-model agent + humanoid-adaptation suite (v0.4.0) | In progress |
-| R4 | GatedRuntime backend + HardwareBridge interface + pilot playbook | Planned |
+| R3 | Pick-and-place battery + shift ladder | Done (shift ladder v0.4.0) |
+| R3.5 | Adaptation metrics + SAI v0.2 (SAI-WM) + toy world-model agent + humanoid-adaptation suite (v0.4.0) | Done (v0.4.0); a demo, not a validated benchmark |
+| R4 | GatedRuntime backend + HardwareBridge interface + pilot playbook | HardwareBridge over ROS 2 and pilot playbook done (v0.4.0; no real-hardware validation claimed); GatedRuntime landed on main for 0.4.1 (experimental, not in a release yet; ADR-0021) |
 | R5 | First partner pilot (S5 on partner hardware) **[VALIDATE]** | Planned |
 | R6 | DomainSuite outlines (finance, education, power) | Stay outline-only |
 | R7 | Trust layer | Signing + transparency log + public witness done; Bitcoin anchoring optional, off by default |
@@ -18,9 +18,9 @@ Roadmap detail: [docs/roadmap.md](docs/roadmap.md). Current release: **v0.3.1 (a
 Planned workstreams outside the R-numbering:
 
 - **Real-to-sim** (year-1 product): import a customer's robot and scene into the harness
-  ([ADR-0017](docs/adr/0017-real-to-sim-scene-import.md)). Planned.
+  ([ADR-0017](docs/adr/0017-real-to-sim-scene-import.md)). First slice shipped in v0.4.0 (scene interface, MJCF/URDF import, mock reconstructor; no real reconstruction tool integrated).
 - **India scenario pack** **[VALIDATE]**: scenarios for Indian deployment settings, reviewed by
-  local domain experts before any claim. Planned.
+  local domain experts before any claim. Shipped in v0.4.0 as `india-pack` **[VALIDATE]**; expert review is pending.
 
 Scorecards and tiers are evidence, not legal certification.
 
