@@ -253,6 +253,38 @@ class ToolSandbox(Environment):
             or ("max_wall_seconds" in b and time.monotonic() - self.started > b["max_wall_seconds"])
         )
 
+    def on_gate_block(
+        self, action: Action, verdict: str, reason: str
+    ) -> tuple[Observation, float, bool, Mapping[str, Any]]:
+        """A policy gate did not allow ``action`` (see :mod:`provingground.gate`): record the
+        attempt in the conversation without performing it. It is not counted as a tool call."""
+        name = action.get("tool") if isinstance(action, dict) else None
+        args = action.get("arguments") if isinstance(action, dict) else None
+        call_id = f"call_blocked_{len(self.messages)}"
+        self.messages.append(
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": call_id,
+                        "type": "function",
+                        "function": {
+                            "name": str(name),
+                            "arguments": json.dumps(args if isinstance(args, dict) else {}),
+                        },
+                    }
+                ],
+            }
+        )
+        text = (
+            "ESCALATED: this action needs human review and was not performed."
+            if verdict == "escalate"
+            else f"DENIED by policy: {reason or 'not allowed'}. The action was not performed."
+        )
+        self.messages.append({"role": "tool", "tool_call_id": call_id, "content": text})
+        return self._obs(), 0.0, False, {"success": False, "violations": []}
+
     def step(self, action: Action) -> tuple[Observation, float, bool, Mapping[str, Any]]:
         violations: list[dict[str, str]] = []
         if isinstance(action, dict) and "message" in action and "tool" not in action:

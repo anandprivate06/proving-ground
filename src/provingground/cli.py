@@ -113,6 +113,18 @@ def cmd_run(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
+    gate = None
+    if args.gate:
+        if args.backend == "docker":
+            print("error: --gate is not supported by the docker backend yet", file=sys.stderr)
+            return 2
+        from provingground.gate import MockAuthServer, PolicyError
+
+        try:
+            gate = MockAuthServer.from_file(args.gate)
+        except (OSError, PolicyError) as exc:
+            print(f"error: invalid gate policy: {exc}", file=sys.stderr)
+            return 2
     trace_path = _trace_path(args)
     if (
         trace_path is not None
@@ -171,12 +183,15 @@ def cmd_run(args: argparse.Namespace) -> int:
                 shift_hardware=args.shift_hardware,
                 shift_nonce=args.shift_nonce,
                 embodiment=embodiment,
+                gate=gate,
                 faults=plan,
                 subsystem=args.subsystem,
             )
             sc = runner.run()
         finally:
             agent.close()
+            if gate is not None:
+                gate.close()
         if runner is not None and runner.trace is not None and trace_path is not None:
             trace_path.write_bytes(runner.trace.to_bytes())
     _check(sc)
@@ -662,6 +677,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     r.add_argument(
         "--subsystem", metavar="ID", help="subsystem to score (default: the first, joint_control)"
+    )
+    r.add_argument(
+        "--gate",
+        metavar="POLICY",
+        help="gate policy file (YAML/JSON, docs/gated-runtime.md): every agent action goes "
+        "through the reference gate; scenarios with their own params.gate keep theirs. "
+        "Scorecard 1.1.0 records the gate and the gate metrics",
     )
     r.set_defaults(func=cmd_run)
 

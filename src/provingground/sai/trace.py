@@ -507,6 +507,10 @@ def verify_trace(
     head = last_hash or (genesis_hash(trace_id) if trace_id else None)
     if scorecard is not None:
         _compare(scorecard, errors, len(messages), head, digest.hexdigest(), level, wm)
+        from provingground.gate.verify import check_gate_against_trace
+
+        for code, text in check_gate_against_trace(scorecard, messages):
+            errors.append(TraceError(0, code, text))
     result = TraceVerification(not errors, errors, len(messages), head, digest.hexdigest(), level)
     result.sai_wm = wm
     if keep_messages:

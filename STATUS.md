@@ -9,7 +9,7 @@ Roadmap detail: [docs/roadmap.md](docs/roadmap.md). Current release: **v0.4.0 (a
 | R2 | Scoring v1 + tiers | Done (v0.2.0) |
 | R3 | Pick-and-place battery + shift ladder | Done (shift ladder v0.4.0) |
 | R3.5 | Adaptation metrics + SAI v0.2 (SAI-WM) + toy world-model agent + humanoid-adaptation suite (v0.4.0) | Done (v0.4.0); a demo, not a validated benchmark |
-| R4 | GatedRuntime backend + HardwareBridge interface + pilot playbook | HardwareBridge over ROS 2 and pilot playbook done (v0.4.0; no real-hardware validation claimed); GatedRuntime proposed only (ADR-0021) |
+| R4 | GatedRuntime backend + HardwareBridge interface + pilot playbook | HardwareBridge over ROS 2 and pilot playbook done (v0.4.0; no real-hardware validation claimed); GatedRuntime landed on main for 0.4.1 (experimental, not in a release yet; ADR-0021) |
 | R5 | First partner pilot (S5 on partner hardware) **[VALIDATE]** | Planned |
 | R6 | DomainSuite outlines (finance, education, power) | Stay outline-only |
 | R7 | Trust layer | Signing + transparency log + public witness done; Bitcoin anchoring optional, off by default |

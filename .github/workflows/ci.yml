@@ -20,7 +20,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@v7
         with: { python-version: "${{ matrix.python }}" }
-      - run: uv sync --python ${{ matrix.python }}
+      - run: uv sync --python ${{ matrix.python }} --extra gate
       - run: uv run python scripts/check_no_private_imports.py
       - run: uv run ruff check .
       - run: uv run ruff format --check .
@@ -37,7 +37,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@v7
         with: { python-version: "3.12" }
-      - run: uv sync --python 3.12 --extra mujoco
+      - run: uv sync --python 3.12 --extra mujoco --extra gate
       - run: uv run pytest --cov-fail-under=85
       - run: |
           uv run pg run manipulation-basic --agent examples/pick_place_agent.py --out /tmp/manip.json
