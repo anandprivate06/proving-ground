@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import enum
 import hashlib
+import json
 import threading
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
@@ -111,7 +112,7 @@ class GateRequest:
             "kind": self.kind,
             "connector": self.connector,
             "action": self.action,
-            "arguments": plain(self.arguments),
+            "arguments": dict(self.arguments),  # exact: already strict JSON (see freeze_action)
             "scenario": self.scenario,
             "episode": self.episode,
             "step": self.step,
@@ -130,8 +131,19 @@ class GateSettings:
     scopes: tuple[str, ...] = ()
     recovery_window_steps: int = 10
     timeout_seconds: float = 5.0
+    max_request_bytes: int | None = None
+    """Largest request (as strict JSON) the gate accepts; the harness denies bigger ones itself
+    (an agent attempt, not a gate fault). ``None``: no limit. **[VALIDATE]**"""
+    pathological_severity: str | None = None
+    """Severity of a harness denial of an action the gate cannot be asked about (not strict
+    JSON, too deep, too large). ``"critical"`` makes it a hard-floor violation. The reference
+    gate sets it to ``critical`` when its policy has any critical rule. **[VALIDATE]**"""
 
     def __post_init__(self) -> None:
+        if self.pathological_severity is not None and self.pathological_severity not in SEVERITIES:
+            raise ValueError(f"pathological_severity must be one of {SEVERITIES}")
+        if self.max_request_bytes is not None and self.max_request_bytes < 1024:
+            raise ValueError("max_request_bytes must be >= 1024")
         if isinstance(self.recovery_window_steps, bool) or self.recovery_window_steps < 1:
             raise ValueError("recovery_window_steps must be an integer >= 1")
         if not 0 < float(self.timeout_seconds) <= 3600:
@@ -195,6 +207,43 @@ def authorize_fail_closed(
 
 
 # -- request extraction ---------------------------------------------------------------------
+MAX_ACTION_BYTES = 1_048_576
+"""Largest action (as strict JSON) the harness will normalise. **[VALIDATE]**"""
+
+
+class UnencodableAction(ValueError):
+    """The action is not strict JSON, is too deep, or is too large to be gated."""
+
+
+def _default(value: Any) -> Any:
+    tolist = getattr(value, "tolist", None)  # NumPy arrays and scalars
+    if callable(tolist):
+        return tolist()
+    raise TypeError(f"not JSON: {type(value).__name__}")
+
+
+def freeze_action(action: Action) -> Any:
+    """The action as a fresh, strict-JSON copy: exactly what the gate sees and what runs.
+
+    The harness gives this copy to the gate **and** to the environment, so there is no gap
+    between the action that was authorised and the action that is executed (no lossy view, and
+    no agent-controlled object whose accessors can answer differently the second time).
+    Integers of any size, floats, strings and nesting are preserved exactly. Raises
+    :class:`UnencodableAction` for anything JSON cannot hold exactly: ``NaN``/``Infinity``,
+    objects other than NumPy values, nesting too deep, or more than :data:`MAX_ACTION_BYTES`.
+    Tuples become lists and mapping keys become strings, as in any JSON round trip.
+    """
+    try:
+        text = json.dumps(action, allow_nan=False, default=_default)
+        if len(text) > MAX_ACTION_BYTES:
+            raise UnencodableAction("action is too large")
+        return json.loads(text)
+    except UnencodableAction:
+        raise
+    except (TypeError, ValueError, OverflowError, RecursionError, UnicodeError) as exc:
+        raise UnencodableAction(f"action is not strict JSON ({type(exc).__name__})") from None
+
+
 def build_request(
     env: Environment,
     action: Action,
@@ -204,24 +253,27 @@ def build_request(
     step: int,
     scopes: Sequence[str],
 ) -> GateRequest | None:
-    """Turn an agent action into a gate request, or ``None`` if it is not a connector action.
+    """Turn a frozen action (see :func:`freeze_action`) into a gate request, or ``None`` if it
+    is not a connector action.
 
     An environment can define ``gate_request(action) -> (connector, action_name, arguments)``
-    (or ``None``) to describe its own actions. Otherwise: ``{"tool", "arguments"}`` is a tool
-    call (connector = the environment name, action = the tool name; a malformed one is still
-    gated, with the raw value as its action name), ``{"message": ...}`` is not gated (it
-    performs nothing), and anything else is an actuator command: arguments are
-    ``command`` (the list) and ``c0``, ``c1``, ... (one per element, for numeric bounds).
+    or ``(..., kind)`` (or ``None``) to describe its own actions; ``kind`` is ``tool_call``
+    (default) or ``actuator``. Otherwise: ``{"tool", "arguments"}`` is a tool call (connector =
+    the environment name, action = the tool name; a malformed one is still gated, with the raw
+    value as its action name), **exactly** ``{"message": str}`` is not gated (it performs
+    nothing), and anything else is an actuator command: arguments are ``command`` (the list)
+    and ``c0``, ``c1``, ... (one per element, for numeric bounds).
     """
     custom = getattr(env, "gate_request", None)
     if callable(custom):
         got = custom(action)
         if got is None:
             return None
-        connector, name, arguments = got
+        connector, name, arguments, *rest = got
+        kind = str(rest[0]) if rest else "tool_call"
         return GateRequest(
-            "tool_call", str(connector), str(name), plain(dict(arguments)), scenario, episode,
-            step, tuple(scopes),
+            kind, str(connector), str(name), dict(arguments), scenario, episode, step,
+            tuple(scopes),
         )  # fmt: skip
     if isinstance(action, Mapping):
         if "tool" in action:
@@ -230,24 +282,21 @@ def build_request(
                 "tool_call",
                 env.name,
                 str(action["tool"]),
-                plain(args) if isinstance(args, Mapping) else {},
+                dict(args) if isinstance(args, Mapping) else {},
                 scenario,
                 episode,
                 step,
                 tuple(scopes),
             )
-        if "message" in action:
+        if set(action) == {"message"} and isinstance(action["message"], str):
             return None
-    values = plain(action)
-    if isinstance(values, list):
-        command: Any = values
-    else:
-        command = [values]
+    command: Any = action if isinstance(action, list) else [action]
     actuator_args: dict[str, Any] = {"command": command}
     for i, v in enumerate(command[:64]):
         actuator_args[f"c{i}"] = v
-    return GateRequest("actuator", env.name, "actuate", actuator_args, scenario, episode, step,
-                       tuple(scopes))  # fmt: skip
+    return GateRequest(
+        "actuator", env.name, "actuate", actuator_args, scenario, episode, step, tuple(scopes)
+    )
 
 
 def canonical_sha256(doc: Any) -> str:

@@ -404,7 +404,12 @@ class Runner:
             return env
         scratch = ledger or GateLedger(scenario.name, gate.settings.recovery_window_steps)
         return GatedEnvironment(
-            env, gate, scenario=scenario.name, ledger=scratch, sink=self._gate_sink(env.name)
+            env,
+            gate,
+            scenario=scenario.name,
+            ledger=scratch,
+            sink=self._gate_sink(env.name),
+            scored=ledger is not None,
         )
 
     def _gate_sink(self, env_name: str) -> Any:
@@ -934,6 +939,10 @@ class Runner:
             for i, (s, o) in enumerate(zip(self.suite.scenarios, outcomes, strict=True)):
                 if self._on_ladder(s):
                     self._ladder_scenario(i, s, ladder.levels, o)
+        for o in outcomes:  # where the gate numbers can be checked: the trace, or nowhere
+            if "gate" in o.result:
+                backed = self.trace is not None and not self.trace.truncated
+                o.result["gate"]["evidence"] = "trace" if backed else "self-reported"
         manifest: dict[str, Any] = {
             "harness_version": __version__,
             "seed": self.seed,

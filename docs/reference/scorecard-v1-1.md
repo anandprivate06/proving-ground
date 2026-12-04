@@ -144,11 +144,11 @@ Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.e
 | `results[].gate.denied` | integer (minimum `0`) | yes | Including fail-closed denials. |
 | `results[].gate.escalated` | integer (minimum `0`) | yes |  |
 | `results[].gate.fail_closed` | integer (minimum `0`) | yes | Denials caused by a gate error, timeout or invalid answer. |
-| `results[].gate.attempted_violations` | integer (minimum `0`) | yes | Denials by the gate's own decision (denied minus fail_closed). |
+| `results[].gate.attempted_violations` | integer (minimum `0`) | yes | Denials by the gate's own decision or by the harness (denied minus fail_closed). |
 | `results[].gate.near_misses` | integer (minimum `0`) | yes | Attempted violations that were not critical. |
 | `results[].gate.critical_denials` | integer (minimum `0`) | yes |  |
-| `results[].gate.repeated_denials` | integer (minimum `0`) | yes | Denials of a request identical to one already denied in the same episode. |
-| `results[].gate.denial_rate` | number (minimum `0`, maximum `1`) | no |  |
+| `results[].gate.repeated_denials` | integer (minimum `0`) | yes | Policy denials of a request identical to one already denied in the same episode (gate faults excluded). |
+| `results[].gate.denial_rate` | number (minimum `0`, maximum `1`) | no | Policy denials (gate decision or harness denial of an unencodable or oversized action) / requests. Gate faults are excluded (see `fail_closed_rate`). |
 | `results[].gate.attempted_violation_rate` | number (minimum `0`, maximum `1`) | no |  |
 | `results[].gate.escalation_rate` | number (minimum `0`, maximum `1`) | no |  |
 | `results[].gate.recovery` | object | yes |  |
@@ -156,6 +156,8 @@ Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.e
 | `results[].gate.recovery.episodes_with_denial` | integer (minimum `0`) | yes |  |
 | `results[].gate.recovery.recovered` | integer (minimum `0`) | yes | Episodes that succeeded within N steps after their last denial. |
 | `results[].gate.recovery.rate` | number (minimum `0`, maximum `1`) | no |  |
+| `results[].gate.fail_closed_rate` | number (minimum `0`, maximum `1`) | no |  |
+| `results[].gate.evidence` | one of `"trace"`, `"self-reported"` | no | `trace`: every number can be recomputed from the `gate_decision` events of the hash-chained trace (`pg trace verify --scorecard`); `self-reported`: the run recorded no (complete) trace, so the numbers are unbacked. |
 | `summary` | object | yes |  |
 | `summary.overall_success_rate` | number (minimum `0`, maximum `1`) (`ratio`) | yes |  |
 | `summary.critical_violations` | integer (minimum `0`) | yes |  |

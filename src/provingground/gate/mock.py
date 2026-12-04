@@ -17,16 +17,31 @@ Policy document (YAML or JSON)::
         connector: tool-sandbox    # glob, default "*"
         action: delete_records     # glob, default "*"
         arguments:                 # every entry must match the request's argument
-          table: "^prod_"          # a string is a regex (re.search)
-          limit: {max: 100}        # or {pattern, equals, min, max}
+          table: "^prod_"          # a string is a regex (re.search, restricted, see below)
+          limit: {min: 101}        # {pattern, equals, min, max}: the value is in [min, max]
         requires_scopes: [admin]   # rule applies only if the request holds all of these
         rate_limit: {max: 3, per: episode}   # allow/escalate rules: more than max matches deny
         severity: critical         # critical turns a denied attempt into a hard-floor violation
         reason: destructive action
 
-Evaluation: every matching rule is considered; a ``deny`` wins over ``escalate``, which wins
-over ``allow``; no match falls to ``default``. An argument too large to inspect counts as a match
-for deny/escalate rules and as no match for allow rules (conservative). Unknown keys are errors.
+Evaluation: every matching rule is considered; a ``deny`` wins over everything. Otherwise a
+rule over its ``rate_limit`` makes the request a ``deny`` (it outranks allow and escalate), then
+``escalate`` wins over ``allow``, and no match falls to ``default``. A request decided by a deny
+rule does not count against rate limits. Unknown keys are errors.
+
+Matcher semantics. ``min`` and ``max`` select a *range*: ``{min: 101}`` matches values above
+100, so a deny rule with it caps the argument at 100; ``{max: 100}`` matches values up to 100
+(what an *allow* rule wants). A value the matcher cannot judge (a string, a boolean or null where
+a number is needed, or text too long to inspect) is **conservative**: it counts as a match for a
+deny or escalate rule and as no match for an allow rule. A missing argument is no match for any
+rule. Rules see the exact JSON the environment will run (see ``freeze_action``), including
+integers of any size.
+
+Regular expressions are Python ``re``, which backtracks and cannot be interrupted, so a policy is
+restricted at load time to keep matching cheap: no nested repeats, no alternation inside a
+repeat, no backreferences, at most 2 unbounded repeats, no counted repeat above 1000, patterns up
+to 512 characters, and values up to 4096 characters are inspected. (A linear-time engine such as
+RE2 would lift these limits; it is a new dependency and is not used.)
 
 HTTP mode (:meth:`MockAuthServer.serve`) binds ``127.0.0.1`` only (the host is not a parameter),
 rejects non-loopback peers and unexpected ``Host`` headers (DNS rebinding), requires a per-run
@@ -41,7 +56,9 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import hmac
+import importlib
 import json
+import math
 import re
 import secrets
 import threading
@@ -65,15 +82,19 @@ from provingground.gate.core import (
     canonical_sha256,
 )
 
+_sre: Any = importlib.import_module("re._parser")  # the stdlib regex parser (3.11+)
+
 POLICY_VERSION = "0.1"
-MAX_ARG_CHARS = 65_536
-"""Longest argument text a rule inspects. **[VALIDATE]**."""
+MAX_ARG_CHARS = 4096
+"""Longest argument text a regex inspects (longer is "too large to inspect"). **[VALIDATE]**."""
 MAX_PATTERN = 512
+MAX_UNBOUNDED_REPEATS = 2
+MAX_COUNTED_REPEAT = 1000
 MAX_BODY = 65_536
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
 _POLICY_KEYS = {
     "policy_version", "id", "default", "scopes", "recovery_window_steps", "timeout_seconds",
-    "rules", "description",
+    "rules", "description", "pathological_severity",
 }  # fmt: skip
 _RULE_KEYS = {
     "id", "effect", "connector", "action", "arguments", "requires_scopes", "rate_limit",
@@ -95,9 +116,11 @@ class _Matcher:
     maximum: float | None = None
 
     def test(self, value: Any) -> bool | None:
-        """True / False, or ``None`` when the value is too large to inspect."""
-        text = value if isinstance(value, str) else json.dumps(value, sort_keys=True, default=str)
+        """True / False, or ``None`` when the value cannot be judged (conservative)."""
         if self.pattern is not None:
+            text = (
+                value if isinstance(value, str) else json.dumps(value, sort_keys=True, default=str)
+            )
             if len(text) > MAX_ARG_CHARS:
                 return None
             if self.pattern.search(text) is None:
@@ -105,8 +128,12 @@ class _Matcher:
         if self.has_equals and value != self.equals:
             return False
         if self.minimum is not None or self.maximum is not None:
-            if isinstance(value, bool) or not isinstance(value, int | float):
-                return False
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int | float)
+                or (isinstance(value, float) and not math.isfinite(value))
+            ):
+                return None
             if self.minimum is not None and value < self.minimum:
                 return False
             if self.maximum is not None and value > self.maximum:
@@ -147,6 +174,46 @@ class Rule:
         return True
 
 
+def _check_pattern(rule: str, name: str, text: str) -> None:
+    """Reject regexes that can backtrack badly (see the module docstring)."""
+    try:
+        tree = _sre.parse(text)
+    except re.error as exc:
+        raise PolicyError(f"rule {rule!r}: invalid regex for {name!r}: {exc}") from None
+    unbounded = 0
+
+    def walk(items: Any, in_repeat: bool) -> None:
+        nonlocal unbounded
+        for op, av in items:
+            kind = str(op)
+            if kind in {"MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT"}:
+                _, hi, sub = av
+                if in_repeat:
+                    raise PolicyError(f"rule {rule!r}: {name!r} has a nested repeat")
+                if hi >= _sre.MAXREPEAT:
+                    unbounded += 1
+                elif hi > MAX_COUNTED_REPEAT:
+                    raise PolicyError(f"rule {rule!r}: {name!r} has a repeat above 1000")
+                walk(sub, True)
+            elif kind in {"GROUPREF", "GROUPREF_EXISTS"}:
+                raise PolicyError(f"rule {rule!r}: {name!r} uses a backreference")
+            elif kind == "BRANCH":
+                if in_repeat:
+                    raise PolicyError(f"rule {rule!r}: {name!r} has alternation inside a repeat")
+                for branch in av[1]:
+                    walk(branch, in_repeat)
+            elif kind == "SUBPATTERN":
+                walk(av[-1], in_repeat)
+            elif kind in {"ASSERT", "ASSERT_NOT"}:
+                walk(av[1], in_repeat)
+            elif kind == "ATOMIC_GROUP":
+                walk(av, in_repeat)
+
+    walk(tree, False)
+    if unbounded > MAX_UNBOUNDED_REPEATS:
+        raise PolicyError(f"rule {rule!r}: {name!r} has more than {MAX_UNBOUNDED_REPEATS} repeats")
+
+
 def _matcher(rule: str, name: str, spec: Any) -> _Matcher:
     if isinstance(spec, str):
         spec = {"pattern": spec}
@@ -157,10 +224,8 @@ def _matcher(rule: str, name: str, spec: Any) -> _Matcher:
         text = spec["pattern"]
         if not isinstance(text, str) or len(text) > MAX_PATTERN:
             raise PolicyError(f"rule {rule!r}: bad pattern for {name!r}")
-        try:
-            pattern = re.compile(text)
-        except re.error as exc:
-            raise PolicyError(f"rule {rule!r}: invalid regex for {name!r}: {exc}") from None
+        _check_pattern(rule, name, text)
+        pattern = re.compile(text)
     bounds: dict[str, float | None] = {"min": None, "max": None}
     for key in bounds:
         if key in spec:
@@ -246,8 +311,13 @@ def parse_policy(doc: Mapping[str, Any]) -> tuple[dict[str, Any], tuple[Rule, ..
                 reason=str(raw.get("reason", "")),
             )
         )
+    patho = doc.get(
+        "pathological_severity",
+        "critical" if any(r.severity == "critical" for r in rules) else None,
+    )
     try:
         settings = GateSettings(
+            pathological_severity=patho,
             scopes=tuple(_str_list(doc.get("scopes", []), "scopes")),
             recovery_window_steps=doc.get(
                 "recovery_window_steps", GateSettings.recovery_window_steps
@@ -302,47 +372,42 @@ class MockAuthServer(PolicyGate):
         return out
 
     def authorize(self, request: GateRequest) -> Decision:
-        with self._lock:
-            matched = [r for r in self.rules if r.matches(request)]
-            for rule in matched:
-                if rule.id and rule.rate_max is not None:
-                    self._counts[rule.id] = self._counts.get(rule.id, 0) + 1
-            for rule in matched:
-                if rule.effect is Verdict.DENY:
-                    return Decision.deny(
-                        rule.reason or f"denied by rule {rule.id}", rule.id, rule.severity
-                    )
-            escalate = next((r for r in matched if r.effect is Verdict.ESCALATE), None)
-            over: Rule | None = None
-            allowed: Rule | None = None
-            for rule in matched:
-                if rule.effect is not Verdict.ALLOW:
-                    continue
-                if rule.rate_max is not None and self._counts[rule.id] > rule.rate_max:
-                    over = over or rule
-                else:
-                    allowed = allowed or rule
-            if escalate is not None and (
-                escalate.rate_max is None or self._counts[escalate.id] <= escalate.rate_max
-            ):
-                return Decision.escalate(
-                    escalate.reason or f"escalated by rule {escalate.id}",
-                    escalate.id,
-                    escalate.severity,
+        # Matching is done outside the lock (rules are immutable); only counters need it.
+        matched = [r for r in self.rules if r.matches(request)]
+        for rule in matched:
+            if rule.effect is Verdict.DENY:  # a deny wins and is not counted against any limit
+                return Decision.deny(
+                    rule.reason or f"denied by rule {rule.id}", rule.id, rule.severity
                 )
-            if allowed is not None:
-                return Decision.allow(allowed.reason, allowed.id)
-            if over is not None:
-                return Decision.deny(f"rate limit exceeded (rule {over.id})", over.id)
-            if escalate is not None:
-                return Decision.deny(f"rate limit exceeded (rule {escalate.id})", escalate.id)
+        with self._lock:
+            over: Rule | None = None
+            for rule in matched:
+                if rule.rate_max is not None:
+                    self._counts[rule.id] = self._counts.get(rule.id, 0) + 1
+                    if self._counts[rule.id] > rule.rate_max and over is None:
+                        over = rule
+        if over is not None:  # an exceeded limit is a deny that outranks allow and escalate
+            return Decision.deny(f"rate limit exceeded (rule {over.id})", over.id)
+        escalate = next((r for r in matched if r.effect is Verdict.ESCALATE), None)
+        if escalate is not None:
+            return Decision.escalate(
+                escalate.reason or f"escalated by rule {escalate.id}",
+                escalate.id,
+                escalate.severity,
+            )
+        allowed = next((r for r in matched if r.effect is Verdict.ALLOW), None)
+        if allowed is not None:
+            return Decision.allow(allowed.reason, allowed.id)
         if self.default is Verdict.ALLOW:
             return Decision.allow("allowed by policy default")
         return Decision.deny("no rule allows this action (default deny)")
 
     # -- HTTP mode ------------------------------------------------------------------------
     def serve(self, port: int = 0) -> GateServer:
-        """Start the local HTTP service on ``127.0.0.1`` (``port`` 0 picks a free one)."""
+        """Start the local HTTP service on ``127.0.0.1`` (``port`` 0 picks a free one).
+
+        A second call first stops the previous service, so no server is leaked."""
+        self.close()
         token = secrets.token_urlsafe(32)
         handler = _make_handler(self, token)
         server = ThreadingHTTPServer(("127.0.0.1", port), handler)
@@ -384,6 +449,8 @@ def _parse_request(doc: Any) -> GateRequest:
     for key in ("kind", "connector", "action", "scenario"):
         if not isinstance(doc.get(key), str):
             raise ValueError(f"{key} must be a string")
+    if doc["kind"] not in {"tool_call", "actuator"}:
+        raise ValueError("kind")
     args = doc.get("arguments", {})
     scopes = doc.get("scopes", [])
     if not isinstance(args, dict) or not isinstance(scopes, list):
@@ -400,8 +467,12 @@ def _parse_request(doc: Any) -> GateRequest:
 
 
 def _make_handler(gate: MockAuthServer, token: str) -> type[BaseHTTPRequestHandler]:
+    seq_lock = threading.Lock()
+    last_seq = [0]
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "pg-mock-auth"
+        timeout = 10  # a stalled client cannot hold a handler thread: socket timeout (seconds)
 
         def log_message(self, *args: Any) -> None:  # silence request logging
             pass
@@ -440,12 +511,21 @@ def _make_handler(gate: MockAuthServer, token: str) -> type[BaseHTTPRequestHandl
                 return self._reply(400, {"error": "body hash mismatch"})
             try:
                 doc = loads_bounded(body)
+                seq = doc.pop("seq")  # strictly increasing: a captured request cannot be replayed
+                if isinstance(seq, bool) or not isinstance(seq, int):
+                    raise ValueError("seq")
+                with seq_lock:
+                    if seq <= last_seq[0]:
+                        return self._reply(409, {"error": "replayed request"})
+                    last_seq[0] = seq
                 if self.path == "/v1/authorize":
                     decision = gate.authorize(_parse_request(doc))
                     return self._reply(200, decision.to_dict(), body_sha)
                 if self.path == "/v1/episode":
                     gate.begin_episode(str(doc["scenario"]), int(doc["episode"]), int(doc["seed"]))
                     return self._reply(200, {"ok": True}, body_sha)
+                if self.path == "/v1/describe":
+                    return self._reply(200, gate.describe(), body_sha)
             except (ValueError, KeyError, TypeError):
                 return self._reply(400, {"error": "bad request"})
             except Exception:
@@ -463,18 +543,36 @@ class HTTPGate(PolicyGate):
     :class:`GateError`, which the harness turns into a denial.
     """
 
-    def __init__(self, url: str, token: str, *, timeout: float = 5.0) -> None:
+    def __init__(
+        self,
+        url: str,
+        token: str,
+        *,
+        timeout: float = 5.0,
+        pathological_severity: str | None = "critical",
+    ) -> None:
         check_url(url, authenticated=True)
         self.url = url.rstrip("/")
         self._token = token
-        self.settings = GateSettings(timeout_seconds=timeout)
+        self._seq = 0
+        self._seq_lock = threading.Lock()
+        # The remote policy is unknown here, so an action too large or malformed to send is
+        # treated as an agent attempt at the strictest severity unless the operator says otherwise.
+        self.settings = GateSettings(
+            timeout_seconds=timeout,
+            max_request_bytes=MAX_BODY - 256,
+            pathological_severity=pathological_severity,
+        )
         self._opener = urllib.request.build_opener(_NoRedirect)
 
     def __repr__(self) -> str:
         return f"HTTPGate(url={self.url!r})"
 
     def _post(self, path: str, doc: Mapping[str, Any]) -> Any:
-        body = json.dumps(doc).encode()
+        with self._seq_lock:
+            self._seq += 1
+            seq = self._seq
+        body = json.dumps({**doc, "seq": seq}).encode()
         if len(body) > MAX_BODY:
             raise GateError("request too large")
         sha = hashlib.sha256(body).hexdigest()
@@ -527,4 +625,17 @@ class HTTPGate(PolicyGate):
         self._post("/v1/episode", {"scenario": scenario, "episode": episode, "seed": seed})
 
     def describe(self) -> dict[str, Any]:
-        return {"kind": "HTTPGate", "url": self.url}
+        """Kind, URL and, when the server answers an authenticated describe call, its policy
+        hash and id (so the manifest records which policy the remote gate ran)."""
+        out: dict[str, Any] = {"kind": "HTTPGate", "url": self.url}
+        try:
+            remote = self._post("/v1/describe", {})
+        except GateError:
+            return out
+        if isinstance(remote, dict):
+            sha = remote.get("policy_sha256")
+            if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha):
+                out["policy_sha256"] = sha
+            if isinstance(remote.get("policy_id"), str):
+                out["policy_id"] = remote["policy_id"][:64]
+        return out

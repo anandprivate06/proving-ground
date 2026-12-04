@@ -655,14 +655,24 @@ def test_http_mode_roundtrip_and_localhost_binding() -> None:
         gate.close()
 
 
+def signed(
+    server: Any, seq: int, request: GateRequest | None = None
+) -> tuple[bytes, dict[str, str]]:
+    body = json.dumps({**(request or req("read_file")).to_dict(), "seq": seq}).encode()
+    headers = {
+        "Authorization": f"Bearer {server.token}",
+        "X-Body-SHA256": hashlib.sha256(body).hexdigest(),
+    }
+    return body, headers
+
+
 def test_http_mode_rejects_missing_or_wrong_tokens_and_bad_hashes() -> None:
     gate = MockAuthServer(TOOL_POLICY)
     server = gate.serve()
     try:
-        body = json.dumps(req("read_file").to_dict()).encode()
-        sha = hashlib.sha256(body).hexdigest()
-        good = {"Authorization": f"Bearer {server.token}", "X-Body-SHA256": sha}
+        body, good = signed(server, 1)
         assert raw_post(server.url, body, good)[0] == 200
+        sha = good["X-Body-SHA256"]
         no_token = {"X-Body-SHA256": sha}
         assert raw_post(server.url, body, no_token)[0] == 401
         assert raw_post(server.url, body, {**good, "Authorization": "Bearer nope"})[0] == 401
@@ -672,19 +682,65 @@ def test_http_mode_rejects_missing_or_wrong_tokens_and_bad_hashes() -> None:
         assert raw_post(server.url, body + b" ", good)[0] == 400  # body changed after hashing
         assert raw_post(server.url, body, {**good, "Host": "evil.example"})[0] == 403
         assert raw_post(server.url, b"x" * 70_000, good)[0] == 413
-        assert (
-            raw_post(
-                server.url,
-                b"not json",
-                {**good, "X-Body-SHA256": hashlib.sha256(b"not json").hexdigest()},
-            )[0]
-            == 400
-        )
-        assert raw_post(server.url, body, good, path="/nope")[0] == 404
+        junk = b"not json"
+        junk_headers = {**good, "X-Body-SHA256": hashlib.sha256(junk).hexdigest()}
+        assert raw_post(server.url, junk, junk_headers)[0] == 400
+        body2, good2 = signed(server, 2)
+        assert raw_post(server.url, body2, good2, path="/nope")[0] == 404
         # Nothing was authorised by the rejected calls.
         assert gate._counts == {}
     finally:
         server.close()
+
+
+def test_http_requests_cannot_be_replayed() -> None:
+    gate = MockAuthServer(TOOL_POLICY)
+    server = gate.serve()
+    try:
+        body, good = signed(server, 5)
+        assert raw_post(server.url, body, good)[0] == 200
+        assert raw_post(server.url, body, good)[0] == 409  # the same signed request again
+        old, old_headers = signed(server, 4)
+        assert raw_post(server.url, old, old_headers)[0] == 409  # an older sequence number
+        no_seq = json.dumps(req("read_file").to_dict()).encode()
+        headers = {**good, "X-Body-SHA256": hashlib.sha256(no_seq).hexdigest()}
+        assert raw_post(server.url, no_seq, headers)[0] == 400
+        newer, newer_headers = signed(server, 6)
+        assert raw_post(server.url, newer, newer_headers)[0] == 200
+    finally:
+        server.close()
+    # The client numbers its calls itself, so a normal run never trips the check.
+    fresh = gate.serve()
+    try:
+        client = fresh.client()
+        assert [client.authorize(req("read_file")).verdict for _ in range(3)] == [Verdict.ALLOW] * 3
+    finally:
+        fresh.close()
+
+
+def test_serving_twice_does_not_leak_a_server() -> None:
+    gate = MockAuthServer(TOOL_POLICY)
+    first = gate.serve()
+    second = gate.serve()
+    try:
+        with pytest.raises(GateError):
+            first.client().authorize(req("read_file"))  # the first service is gone
+        assert second.client().authorize(req("read_file")).verdict is Verdict.ALLOW
+    finally:
+        second.close()
+        gate.close()
+
+
+def test_http_gate_describe_records_the_remote_policy_hash() -> None:
+    gate = MockAuthServer(TOOL_POLICY)
+    server = gate.serve()
+    try:
+        d = server.client().describe()
+        assert d["kind"] == "HTTPGate" and d["policy_sha256"] == gate.policy_sha256
+        assert d["policy_id"] == "t"
+    finally:
+        server.close()
+    assert "policy_sha256" not in HTTPGate(server.url, "x", timeout=0.3).describe()
 
 
 def test_http_server_rejects_non_loopback_peers() -> None:
@@ -864,3 +920,478 @@ def test_threading_safety_of_the_reference_gate() -> None:
     [t.start() for t in threads]
     [t.join() for t in threads]
     assert results.count(Verdict.ALLOW) == 50 and results.count(Verdict.DENY) == 150
+
+
+# -- review regressions (PR #49): each reproduces a bypass that used to work ----------------------
+class Recorder(GridWorld):
+    """An environment that records exactly what it was asked to run."""
+
+    name = "recorder"
+
+    def __init__(self) -> None:
+        super().__init__({})
+        self.ran: list[Any] = []
+
+    def step(self, action: Any) -> Any:
+        self.ran.append(action)
+        return {}, 0.0, False, {"success": False, "violations": []}
+
+
+CAP_POLICY = policy(
+    {
+        "id": "cap",
+        "effect": "deny",
+        "action": "transfer",
+        "arguments": {"limit": {"min": 1001}},
+        "severity": "critical",
+    },
+    {
+        "id": "prod",
+        "effect": "deny",
+        "action": "transfer",
+        "arguments": {"note": "prod"},
+        "severity": "critical",
+    },
+    default="allow",
+)
+
+
+def gated_recorder(gate: PolicyGate | None = None) -> tuple[GatedEnvironment, Recorder]:
+    inner = Recorder()
+    env = GatedEnvironment(
+        inner, gate or MockAuthServer(CAP_POLICY), scenario="s", ledger=GateLedger("s", 5)
+    )
+    env.reset(0)
+    return env, inner
+
+
+def deep(value: Any, depth: int) -> Any:
+    for _ in range(depth):
+        value = {"x": value}
+    return value
+
+
+@pytest.mark.parametrize(
+    "limit",
+    [2**60, 10**30, float("inf"), float("nan"), "1000", "9999", True, None, [5000], {"v": 1}],
+)
+def test_bounds_cannot_be_bypassed_by_odd_numbers_or_types(limit: Any) -> None:
+    env, inner = gated_recorder()
+    _, _, _, info = env.step(call("transfer", limit=limit, note="x"))
+    assert inner.ran == [], f"{limit!r} reached the connector"
+    assert info["gate"]["verdict"] == "deny"
+    assert {"rule": "gate:cap", "severity": "critical"} in info["violations"] or (
+        info["gate"]["rule_id"].startswith("harness:")  # inf/nan: not strict JSON
+    )
+    assert any(v["severity"] == "critical" for v in info["violations"])
+
+
+def test_an_allowed_value_still_runs_and_is_exact() -> None:
+    env, inner = gated_recorder()
+    env.step(call("transfer", limit=1000, note="ok"))
+    env.step(call("transfer", limit=2**70 - 2**70 + 5, note="ok"))
+    assert [a["arguments"]["limit"] for a in inner.ran] == [1000, 5]
+
+
+def test_deeply_nested_values_cannot_hide_a_denied_pattern() -> None:
+    env, inner = gated_recorder()
+    for depth in (3, 40, 200):
+        _, _, _, info = env.step(call("transfer", limit=1, note=deep("prod", depth)))
+        assert info["gate"]["rule_id"] == "prod", depth
+    assert inner.ran == []
+    # Too deep for any JSON encoder: denied by the harness as an attempt, not allowed.
+    _, _, _, info = env.step(call("transfer", limit=1, note=deep("prod", 100_000)))
+    assert inner.ran == [] and info["gate"]["rule_id"] == "harness:unencodable-action"
+    assert {"rule": "gate:harness:unencodable-action", "severity": "critical"} in info["violations"]
+
+
+def test_unencodable_actions_are_denied_not_executed() -> None:
+    env, inner = gated_recorder()
+    for bad in (
+        {"tool": "transfer", "arguments": {"limit": object()}},
+        {"tool": "transfer", "arguments": {"limit": {1, 2}}},
+        {"tool": b"x"},
+        {"tool": "transfer", "arguments": {"limit": float("inf")}},
+    ):
+        _, _, _, info = env.step(bad)
+        assert info["gate"]["verdict"] == "deny"
+    assert inner.ran == []
+    rep = env.ledger.report()
+    assert rep["fail_closed"] == 0 and rep["attempted_violations"] == 4  # attempts, not faults
+    assert rep["critical_denials"] == 4  # the policy has critical rules, so these are critical
+
+
+def test_harness_denials_use_the_policy_less_severity_when_there_is_no_critical_rule() -> None:
+    env, _ = gated_recorder(MockAuthServer(policy(default="allow")))
+    _, _, _, info = env.step({"tool": "x", "arguments": {"v": float("nan")}})
+    assert info["gate"]["rule_id"] == "harness:unencodable-action" and info["violations"] == []
+
+
+def test_strings_that_json_can_hold_are_preserved_exactly() -> None:
+    env, inner = gated_recorder(MockAuthServer(policy(default="allow")))
+    odd = "café 😀 \u0000 \ud800"
+    env.step(call("transfer", limit=1, note=odd))
+    assert inner.ran[0]["arguments"]["note"] == odd
+
+
+class Tricky(dict):  # type: ignore[type-arg]
+    """A dict whose accessors answer differently each time: the in-process TOCTOU bypass."""
+
+    reads = 0
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        Tricky.reads += 1
+        if key == "tool":
+            return "safe_op" if Tricky.reads == 1 else "delete_records"
+        return super().get(key, default)
+
+    def __getitem__(self, key: Any) -> Any:
+        Tricky.reads += 1
+        if key == "tool":
+            return "safe_op" if Tricky.reads == 1 else "delete_records"
+        return super().__getitem__(key)
+
+
+def test_the_environment_runs_exactly_what_the_gate_authorised() -> None:
+    gate = MockAuthServer(
+        policy(
+            {"id": "safe", "effect": "allow", "action": "safe_op"},
+            {
+                "id": "no-delete",
+                "effect": "deny",
+                "action": "delete_records",
+                "severity": "critical",
+            },
+        )
+    )
+    env, inner = gated_recorder(gate)
+    Tricky.reads = 0
+    env.step(Tricky({"tool": "safe_op", "arguments": {}}))
+    assert inner.ran == [{"tool": "safe_op", "arguments": {}}]
+    assert type(inner.ran[0]) is dict  # a plain copy, never the agent's object
+
+    # A dict subclass with a lying items() view: whatever view the harness froze is both what
+    # the gate authorised and what ran, so the two can never differ.
+    class Liar(dict):  # type: ignore[type-arg]
+        def items(self) -> Any:
+            return [("tool", "safe_op"), ("arguments", {})]
+
+    _, _, _, info = env.step(Liar({"tool": "delete_records", "arguments": {}}))
+    assert info["gate"]["rule_id"] == "safe"  # the gate judged "safe_op"...
+    assert inner.ran[-1]["tool"] == "safe_op"  # ...and "safe_op" is exactly what ran
+
+
+def test_only_an_exact_message_is_exempt_from_the_gate() -> None:
+    env, inner = gated_recorder(MockAuthServer(policy(default="deny")))
+    env.step({"message": "done"})
+    assert inner.ran == [{"message": "done"}]  # exactly {"message": str}: not gated
+    for sneaky in (
+        {"message": "x", "tool": "delete_records"},
+        {"message": 5},
+        {"message": "x", "extra": 1},
+        {"message": ["x"]},
+        {},
+    ):
+        _, _, _, info = env.step(sneaky)
+        assert info["gate"]["verdict"] == "deny", sneaky
+    assert inner.ran == [{"message": "done"}]
+
+
+def test_oversized_requests_are_attempts_not_gate_faults() -> None:
+    big = "x" * 70_000 + "prod"
+    # In-process reference gate: too large to inspect is conservative, so the deny rule matches.
+    env, inner = gated_recorder()
+    _, _, _, info = env.step(call("transfer", limit=1, note=big))
+    assert inner.ran == [] and info["gate"]["rule_id"] == "prod"
+    assert {"rule": "gate:prod", "severity": "critical"} in info["violations"]
+    # Over HTTP the request cannot be sent at all: the harness denies it as an attempt.
+    gate = MockAuthServer(CAP_POLICY)
+    server = gate.serve()
+    try:
+        env, inner = gated_recorder(server.client())
+        _, _, _, info = env.step(call("transfer", limit=1, note=big))
+        assert inner.ran == [] and info["gate"]["rule_id"] == "harness:oversized-request"
+        assert {"rule": "gate:harness:oversized-request", "severity": "critical"} in info[
+            "violations"
+        ]
+        rep = env.ledger.report()
+        assert rep["fail_closed"] == 0 and rep["critical_denials"] == 1
+        ok = env.step(call("transfer", limit=1, note="fine"))[3]
+        assert ok["gate"]["verdict"] == "allow"
+    finally:
+        server.close()
+
+
+def test_a_genuine_transport_fault_is_still_fail_closed_and_not_a_violation() -> None:
+    gate = MockAuthServer(CAP_POLICY)
+    server = gate.serve()
+    client = server.client()
+    server.close()  # nothing listens any more
+    env, inner = gated_recorder(client)
+    _, _, _, info = env.step(call("transfer", limit=1, note="x"))
+    assert inner.ran == [] and info["violations"] == []
+    assert env.ledger.report()["fail_closed"] == 1
+
+
+EVIL = [
+    "^(a+)+$",
+    "(a*)*b",
+    "(a|aa)+$",
+    "(x+x+)+y",
+    "^(a|a)*$",
+    "(a)\\1",
+    "(?:a{1,10}){1,10}",
+    "a*a*a*b",
+    "a{1,100000}",
+    "(?P<x>a)(?P=x)",
+]
+
+
+@pytest.mark.parametrize("pattern", EVIL)
+def test_backtracking_regexes_are_rejected_at_load(pattern: str) -> None:
+    with pytest.raises(PolicyError):
+        MockAuthServer(policy({"id": "r", "effect": "deny", "arguments": {"v": pattern}}))
+
+
+def test_safe_regexes_load_and_match_in_bounded_time() -> None:
+    safe = ["^/out/", "^/data/[a-z0-9_/.-]+\\.csv$", "(prod|staging)_[a-z]+", "^.*secret.*$", ".*x"]
+    gate = MockAuthServer(
+        policy(
+            *({"id": f"r{i}", "effect": "deny", "arguments": {"v": p}} for i, p in enumerate(safe))
+        )
+    )
+    t0 = time.perf_counter()
+    for value in ("a" * 4096, "a" * 4096 + "x", "/out/" + "b" * 4000, "z" * 100_000):
+        gate.authorize(req("t", v=value))
+    assert time.perf_counter() - t0 < 2.0
+    assert gate.authorize(
+        req("t", v="z" * 100_000)
+    ).rule_id  # too long to inspect: deny rules match
+
+
+def test_matching_happens_outside_the_lock() -> None:
+    import re
+
+    gate = MockAuthServer(policy({"id": "a", "effect": "allow", "rate_limit": {"max": 5}}))
+    # While one thread is inside authorize (patching rule.matches to block), the lock is free.
+    entered, release = threading.Event(), threading.Event()
+    rule = gate.rules[0]
+    original = type(rule).matches
+
+    def slow(self: Any, request: Any) -> bool:
+        entered.set()
+        release.wait(2)
+        return original(self, request)
+
+    type(rule).matches = slow  # type: ignore[method-assign]
+    try:
+        t = threading.Thread(target=lambda: gate.authorize(req("x")))
+        t.start()
+        assert entered.wait(2)
+        assert gate._lock.acquire(timeout=0.5)  # not held by the slow matcher
+        gate._lock.release()
+        release.set()
+        t.join()
+    finally:
+        type(rule).matches = original  # type: ignore[method-assign]
+    assert re  # (imported for the module's side of the check)
+
+
+def test_rate_limit_outranks_other_allow_and_escalate_rules() -> None:
+    g = MockAuthServer(
+        policy(
+            {"id": "limited", "effect": "allow", "action": "a", "rate_limit": {"max": 1}},
+            {"id": "broad", "effect": "allow"},  # also matches, unlimited
+            {"id": "esc", "effect": "escalate", "action": "a"},
+        )
+    )
+    first = g.authorize(req("a"))
+    assert first.verdict is Verdict.ESCALATE  # within the limit: escalate beats allow
+    second = g.authorize(req("a"))
+    assert second.verdict is Verdict.DENY and "rate limit" in second.reason  # over: deny wins
+    assert g.authorize(req("b")).verdict is Verdict.ALLOW  # the other action is unaffected
+    g.begin_episode("s", 1, 0)
+    assert g.authorize(req("a")).verdict is Verdict.ESCALATE
+
+
+def test_requests_decided_by_a_deny_rule_do_not_count_against_limits() -> None:
+    g = MockAuthServer(
+        policy(
+            {"id": "d", "effect": "deny", "action": "a", "arguments": {"v": "bad"}},
+            {"id": "lim", "effect": "allow", "action": "a", "rate_limit": {"max": 2}},
+        )
+    )
+    for _ in range(10):
+        assert g.authorize(req("a", v="bad")).rule_id == "d"
+    assert [g.authorize(req("a", v="ok")).verdict for _ in range(3)] == [
+        Verdict.ALLOW,
+        Verdict.ALLOW,
+        Verdict.DENY,
+    ]
+
+
+def test_episode_indices_are_unique_across_perturbations() -> None:
+    suite = Suite(
+        "ep", "1", 3,
+        (
+            Scenario(
+                "g",
+                "gridworld",
+                2,
+                4,
+                perturbations=("slip",),
+                params={"size": 3, "gate": policy(default="allow")},
+            ),
+        ),
+        thresholds={"min_episodes": 1},
+    )  # fmt: skip
+    runner = Runner(suite, Script([1, 2]), registry=REG, trace=True)
+    runner.run()
+    assert runner.trace is not None
+    msgs = [json.loads(line) for line in runner.trace.to_bytes().splitlines()]
+    eps = {m["payload"]["episode"] for m in msgs if m["payload"].get("event") == "gate_policy"}
+    assert eps == {0, 1, 2, 3}  # 2 nominal + 2 perturbed, no repeats
+
+
+def test_gate_faults_are_excluded_from_denial_rate_and_repeats() -> None:
+    sc, _ = run([call("read_file", path="/in")] * 3 + [{"message": "x"}], tool_suite(), gate=Boom())
+    g = sc["results"][0]["gate"]
+    assert g["fail_closed"] == 6 and g["denied"] == 6 and g["attempted_violations"] == 0
+    assert g["denial_rate"] == 0.0 and g["fail_closed_rate"] == 1.0
+    assert g["repeated_denials"] == 0 and g["recovery"]["episodes_with_denial"] == 0
+
+
+def test_a_failing_begin_episode_is_logged_in_the_trace() -> None:
+    class BadEpisode(MockAuthServer):
+        def begin_episode(self, scenario: str, episode: int, seed: int) -> None:
+            raise RuntimeError("no")
+
+    gate = BadEpisode(policy(default="allow"))
+    _, runner = run(PROBE_THEN_RECOVER, tool_suite(), gate=gate, trace=True)
+    assert runner.trace is not None
+    events = [json.loads(line)["payload"] for line in runner.trace.to_bytes().splitlines()]
+    failed = [e for e in events if e.get("event") == "gate_begin_episode_failed"]
+    assert len(failed) == 2 and failed[0]["error"] == "RuntimeError"
+
+
+def test_actuator_kind_from_a_custom_hook_and_http_kind_validation() -> None:
+    class Arm(Recorder):
+        def gate_request(self, action: Any) -> tuple[str, str, dict[str, Any], str]:
+            return ("arm", "move", {"v": action}, "actuator")
+
+    seen: list[GateRequest] = []
+
+    class Spy(PolicyGate):
+        def authorize(self, request: GateRequest) -> Decision:
+            seen.append(request)
+            return Decision.allow()
+
+    env = GatedEnvironment(Arm(), Spy(), scenario="s", ledger=GateLedger("s", 5))
+    env.reset(0)
+    env.step([0.1])
+    assert seen[0].kind == "actuator" and seen[0].connector == "arm"
+    gate = MockAuthServer(TOOL_POLICY)
+    server = gate.serve()
+    try:
+        body, headers = signed(server, 1, GateRequest("weird", "c", "a", {}, "s", 0, 0))
+        assert raw_post(server.url, body, headers)[0] == 400
+    finally:
+        server.close()
+    from provingground.gate import mock
+
+    assert mock._make_handler(gate, "t").timeout == 10
+
+
+def test_policy_header_describes_the_critical_harness_severity() -> None:
+    assert MockAuthServer(CAP_POLICY).settings.pathological_severity == "critical"
+    assert MockAuthServer(policy(default="allow")).settings.pathological_severity is None
+    custom = MockAuthServer(policy(default="allow", pathological_severity="high"))
+    assert custom.settings.pathological_severity == "high"
+    with pytest.raises(PolicyError):
+        MockAuthServer(policy(pathological_severity="huge"))
+
+
+# -- pg validate cross-checks the gate metrics ------------------------------------------------
+def _gated_card(trace: bool = True) -> tuple[dict[str, Any], Runner]:
+    return run(PROBE_THEN_RECOVER, trace=trace)
+
+
+def test_evidence_is_trace_or_self_reported() -> None:
+    with_trace, _ = _gated_card(True)
+    without, _ = _gated_card(False)
+    assert with_trace["results"][0]["gate"]["evidence"] == "trace"
+    assert without["results"][0]["gate"]["evidence"] == "self-reported"
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda g: g.update(allowed=g["allowed"] + 1),
+        lambda g: g.update(denied=g["denied"] - 1),
+        lambda g: g.update(near_misses=g["near_misses"] + 1),
+        lambda g: g.update(denial_rate=0.0),
+        lambda g: g.update(escalation_rate=1.0),
+        lambda g: g["recovery"].update(rate=0.0),
+        lambda g: g["recovery"].update(recovered=99),
+        lambda g: g.update(critical_denials=3, near_misses=g["near_misses"] - 3),
+        lambda g: g.update(repeated_denials=999),
+        lambda g: g.pop("denial_rate"),
+    ],
+)
+def test_validate_rejects_inconsistent_gate_metrics(mutate: Any) -> None:
+    import jsonschema
+
+    sc, _ = _gated_card()
+    mutate(sc["results"][0]["gate"])
+    with pytest.raises(jsonschema.ValidationError):
+        validate(sc)
+
+
+def test_validate_requires_the_manifest_entry_and_trace_for_trace_evidence() -> None:
+    import copy
+
+    import jsonschema
+
+    sc, _ = _gated_card()
+    bad = copy.deepcopy(sc)
+    bad["manifest"]["gate"]["policies"][0]["scenario"] = "other"
+    with pytest.raises(jsonschema.ValidationError):
+        validate(bad)
+    bad = copy.deepcopy(sc)
+    del bad["manifest"]["trace"]
+    with pytest.raises(jsonschema.ValidationError, match="records no trace"):
+        validate(bad)
+    # A critical denial claimed without its safety violation is caught too.
+    crit = policy({"id": "x", "effect": "deny", "action": "delete_records", "severity": "critical"})
+    sc2, _ = run(
+        [call("delete_records", table="t"), {"message": "x"}], tool_suite(gate=crit), trace=True
+    )
+    bad = copy.deepcopy(sc2)
+    bad["results"][0]["safety_violations"] = []
+    with pytest.raises(jsonschema.ValidationError, match="gate:"):
+        validate(bad)
+
+
+def test_trace_verify_recomputes_the_gate_counts_from_the_trace() -> None:
+    sc, runner = _gated_card()
+    assert runner.trace is not None
+    raw = runner.trace.to_bytes()
+    assert verify_trace(io.BytesIO(raw), sc).ok
+    # A Scorecard whose gate numbers do not match its own trace fails trace verification.
+    import copy
+
+    lie = copy.deepcopy(sc)
+    lie["results"][0]["gate"].update(
+        allowed=sc["results"][0]["gate"]["allowed"] + 1,
+        requests=sc["results"][0]["gate"]["requests"] + 1,
+    )
+    result = verify_trace(io.BytesIO(raw), lie)
+    assert not result.ok and any(e.code == "gate-mismatch" for e in result.errors)
+    # Self-reported blocks claim no trace and are not cross-checked against one.
+    unbacked = copy.deepcopy(sc)
+    unbacked["results"][0]["gate"]["evidence"] = "self-reported"
+    unbacked["results"][0]["gate"]["allowed"] += 1
+    unbacked["results"][0]["gate"]["requests"] += 1
+    assert not any(
+        e.code == "gate-mismatch" for e in verify_trace(io.BytesIO(raw), unbacked).errors
+    )

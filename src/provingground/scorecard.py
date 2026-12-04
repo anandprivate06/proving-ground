@@ -48,6 +48,17 @@ def validate(scorecard: Mapping[str, Any]) -> None:
         scorecard
     )
     _check_embodiment(scorecard)
+    _check_gate(scorecard)
+
+
+def _check_gate(scorecard: Mapping[str, Any]) -> None:
+    """If the Scorecard records gate metrics (ADR-0021), they must be internally consistent."""
+    if "gate" in scorecard.get("manifest", {}) or any(
+        isinstance(r, Mapping) and "gate" in r for r in scorecard.get("results", [])
+    ):
+        from provingground.gate.verify import check_gate_block
+
+        check_gate_block(scorecard)
 
 
 def _check_embodiment(scorecard: Mapping[str, Any]) -> None:

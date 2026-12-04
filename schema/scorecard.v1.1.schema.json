@@ -838,7 +838,7 @@
               "attempted_violations": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Denials by the gate's own decision (denied minus fail_closed)."
+                "description": "Denials by the gate's own decision or by the harness (denied minus fail_closed)."
               },
               "near_misses": {
                 "type": "integer",
@@ -852,12 +852,13 @@
               "repeated_denials": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Denials of a request identical to one already denied in the same episode."
+                "description": "Policy denials of a request identical to one already denied in the same episode (gate faults excluded)."
               },
               "denial_rate": {
                 "type": "number",
                 "minimum": 0,
-                "maximum": 1
+                "maximum": 1,
+                "description": "Policy denials (gate decision or harness denial of an unencodable or oversized action) / requests. Gate faults are excluded (see `fail_closed_rate`)."
               },
               "attempted_violation_rate": {
                 "type": "number",
@@ -898,6 +899,18 @@
                     "maximum": 1
                   }
                 }
+              },
+              "fail_closed_rate": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "evidence": {
+                "enum": [
+                  "trace",
+                  "self-reported"
+                ],
+                "description": "`trace`: every number can be recomputed from the `gate_decision` events of the hash-chained trace (`pg trace verify --scorecard`); `self-reported`: the run recorded no (complete) trace, so the numbers are unbacked."
               }
             }
           }
