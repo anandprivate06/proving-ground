@@ -111,3 +111,21 @@ and the run order, so a ladder Scorecard made with one only looks blinded. Decis
 - **Before any pin bump in the hosted service:** its holdout rebuild allow-list of
   `manifest.shift_ladder` keys must gain `nonce_source` (the rebuild fails closed on unknown
   ladder fields), and its ladder jobs must pass `host_bound=True`.
+
+## Proposal (not decided, 2026-12-04): rule for the next additive schema change
+0.4.1 added optional Scorecard 1.1.0 properties (`gate`, `nonce_source`) without a
+`schema_version` bump, so 0.4.0 validators (`additionalProperties: false`) reject 0.4.1
+Scorecards that carry them. Before the next additive change, adopt one of:
+
+1. **Readers ignore unknown optional properties.** Schemas allow additional properties in
+   designated extension points (or validators strip unknown optional keys before checking),
+   and the meaning of known fields never changes. Old validators keep accepting new
+   Scorecards; signatures still cover the whole document.
+2. **Every additive property gets a minor bump** (1.2.0, 1.3.0, ...), each shipped as its own
+   schema file. Old validators reject new Scorecards with a clear "unknown schema_version"
+   instead of an opaque additional-property error, and the version says what a reader must
+   understand.
+
+Status: proposed, for a founder decision; until then the 1.1.0 precedent (ADR-0021, this
+amendment) stands.
+

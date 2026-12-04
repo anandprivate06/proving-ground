@@ -35,5 +35,5 @@ Start with the [Quickstart](quickstart.md), then read [Concepts](concepts.md).
 Coming, not shipped: a trust layer for hosted results (verifiable credentials, a transparency
 log, Bitcoin timestamp anchoring of hashes); see the [roadmap](roadmap.md).
 
-Status: **alpha (v0.4.0)**. Scoring, SAI and the domain contracts are drafts and may change
+Status: **alpha (v0.4.1)**. Scoring, SAI and the domain contracts are drafts and may change
 before 1.0; all thresholds are placeholders pending expert review.

@@ -41,7 +41,7 @@ from provingground.suite import (
     refuse_holdout,
     safe_load_yaml,
 )
-from provingground.trust import is_pinned_public_key
+from provingground.trust import Keyset, is_pinned_public_key
 from provingground.trust.cli import add_trust_commands
 
 
@@ -271,8 +271,12 @@ def cmd_validate(args: argparse.Namespace) -> int:
     return 0
 
 
-def _nonce_note(sc: Mapping[str, Any]) -> str:
-    """A warning for a ladder run whose blinding nonce was not drawn by the run (issue #55)."""
+def _nonce_note(sc: Mapping[str, Any], keyset: Keyset | None = None) -> str:
+    """A warning for a ladder run whose blinding nonce was not drawn by the run (issue #55).
+
+    Whether the source is attested is decided by the signature check (``assessment_label``
+    against the pinned keyset, or ``keyset``), not by the claimed ``scoring.assessment``.
+    """
     ladder = sc.get("manifest", {}).get("shift_ladder")
     if not isinstance(ladder, Mapping):
         return ""
@@ -284,8 +288,7 @@ def _nonce_note(sc: Mapping[str, Any]) -> str:
         )
     if source is None:
         return "the Scorecard does not record where its shift-ladder nonce came from (unknown)"
-    scoring = sc.get("scoring")
-    if not (isinstance(scoring, Mapping) and scoring.get("assessment") == "vexlari-verified"):
+    if assessment_label(sc, keyset) != VERIFIED:
         return (
             f"shift-ladder nonce_source {source!r} is self-reported: only a VEXLARI-verified "
             "Scorecard attests where the nonce came from"
