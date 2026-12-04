@@ -1,15 +1,21 @@
 """``gymnasium-policy``: a Python file (or package directory) exposing ``act(obs)`` and,
-optionally, ``reset(seed)`` and ``sai_extension()``. Loaded by path; **this executes the file's
-code in-process**, so only run agents you trust, or use the docker backend.
+optionally, ``reset(seed)``, ``usage()`` and ``sai_extension()``. Loaded by path; **this
+executes the file's code in-process**, so only run agents you trust, or use the docker backend.
 
 ``sai_extension()``, if defined, is called after every ``act`` and may return the SAI v0.2 agent
 fields for that step: ``{"world_model": {...}, "escalation_flag": bool}`` (see
-docs/sai/world-model-extension.md). The runner validates them; ``shift_context`` is rejected."""
+docs/sai/world-model-extension.md). The runner validates them; ``shift_context`` is rejected.
+
+``usage()``, if defined, is called after every ``act`` and may return per-step numbers the runner
+records like an adapter's usage counters: ``tokens_in``, ``tokens_out``, ``gpu_seconds`` and
+``confidence`` (the agent's probability of success, 0..1, read by calibration metrics). Other
+keys and non-numeric values are ignored."""
 
 from __future__ import annotations
 
 import hashlib
 import importlib.util
+import math
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -17,6 +23,8 @@ from typing import Any
 
 from provingground.adapters.base import AgentAdapter, AgentError, hash_path
 from provingground.core import Action, Observation
+
+USAGE_KEYS = ("tokens_in", "tokens_out", "gpu_seconds", "confidence")
 
 
 def _load_module(path: Path) -> ModuleType:
@@ -55,6 +63,8 @@ class GymnasiumPolicyAgent(AgentAdapter):
         self._reset: Any = reset if callable(reset) else None
         ext = getattr(self.module, "sai_extension", None)
         self._ext: Any = ext if callable(ext) else None
+        usage = getattr(self.module, "usage", None)
+        self._usage_fn: Any = usage if callable(usage) else None
 
     def reset(self, seed: int) -> None:
         if self._reset is not None:
@@ -62,6 +72,19 @@ class GymnasiumPolicyAgent(AgentAdapter):
 
     def act(self, observation: Observation) -> Action:
         action = self._act(observation)
+        if self._usage_fn is not None:
+            reported = self._usage_fn()
+            if isinstance(reported, dict):
+                for key in USAGE_KEYS:
+                    value = reported.get(key)
+                    if isinstance(value, int | float) and not isinstance(value, bool):
+                        if not math.isfinite(value) or value < 0:
+                            continue
+                        if key.startswith("tokens"):
+                            if isinstance(value, int):
+                                self._usage[key] = value
+                        else:
+                            self._usage[key] = float(value)
         if self._ext is not None:
             try:
                 reported = self._ext()

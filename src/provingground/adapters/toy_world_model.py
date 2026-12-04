@@ -15,7 +15,8 @@ Parts (numpy only, CPU only, deterministic from the seed):
 - :class:`ToyWorldModelAgent`: cross-entropy-method (CEM) model-predictive control over the
   learned model. For a continuous task the elite mean of the first action is executed; for a
   discrete task, the first action of the lowest-cost sampled plan.
-- :class:`TaskSpec` with :func:`gridworld_task` and :func:`pick_place_task`: how an
+- :class:`TaskSpec` with :func:`gridworld_task`, :func:`pick_place_task` and (v0.4)
+  :func:`humanoid_task`: how an
   environment's observation becomes a state vector, what a plan costs, and how a planned
   action becomes an environment action.
 
@@ -85,6 +86,13 @@ class TaskSpec:
     action_low: float = -1.0
     action_high: float = 1.0
     step_ms: float | None = None
+    success_fn: Callable[[FloatArray], npt.NDArray[np.bool_]] | None = None
+    """Optional (v0.4): which imagined rollouts ``(N, H + 1, ds)`` count as success / survival.
+    When set, the agent reports a per-episode ``confidence`` before acting (see
+    :meth:`ToyWorldModelAgent.act`)."""
+    state_is_observation: bool = False
+    """True when the state is the whole observation vector, so predictions are reported as a
+    predicted next observation (SAI-WM ``payload.observation``)."""
 
     @property
     def feature_action_dim(self) -> int:
@@ -203,8 +211,82 @@ def pick_place_task(
     )
 
 
+HUMANOID_OBS_DIM = 45
+"""Observation length of ``Humanoid-v5`` without the cinert / cvel / qfrc_actuator / cfrc_ext
+blocks (the ``humanoid-adaptation`` suite): 22 positions (z, quaternion, 17 joints) and 23
+velocities."""
+HUMANOID_KWARGS = {
+    "include_cinert_in_observation": False,
+    "include_cvel_in_observation": False,
+    "include_qfrc_actuator_in_observation": False,
+    "include_cfrc_ext_in_observation": False,
+}
+
+
+def humanoid_task(
+    *,
+    healthy_z: tuple[float, float] = (1.0, 2.0),
+    target_z: float = 1.3,
+    upright_weight: float = 5.0,
+    action_weight: float = 0.01,
+    action_bound: float = 0.4,
+    step_ms: float = 15.0,
+) -> TaskSpec:
+    """Task for ``mujoco-locomotion`` with ``Humanoid-v5`` (45-dim observation, 17 actuators).
+
+    State: the observation. Cost: the squared shortfall of the torso height below ``target_z``,
+    plus ``upright_weight`` x the squared deviation of the torso quaternion's ``w`` from 1 (a
+    tilt), plus a small action cost. ``success_fn``: every imagined torso height stays inside
+    Gymnasium's healthy range ``healthy_z``. The defaults are the environment's healthy range,
+    its actuator bounds (+-0.4) and 15 ms per step; the weights are planner shaping, all
+    **[VALIDATE]** engineering defaults, not scored thresholds.
+    """
+    low, high = healthy_z
+
+    def state_fn(obs: Observation) -> FloatArray:
+        return _float_vec(list(obs))
+
+    def cost_fn(states: FloatArray, actions: FloatArray, obs: Observation) -> FloatArray:
+        z = states[:, 1:, 0]
+        w = states[:, 1:, 1]
+        shortfall = np.clip(target_z - z, 0.0, None) ** 2
+        tilt = (1.0 - np.clip(np.abs(w), 0.0, 1.0)) ** 2
+        effort = (actions**2).sum(axis=-1)
+        cost = (
+            shortfall.sum(axis=1)
+            + upright_weight * tilt.sum(axis=1)
+            + action_weight * effort.sum(axis=1)
+        )
+        return np.asarray(cost, dtype=np.float64)
+
+    def success_fn(states: FloatArray) -> npt.NDArray[np.bool_]:
+        z = states[:, :, 0]
+        return np.asarray(((z > low) & (z < high)).all(axis=1))
+
+    return TaskSpec(
+        name="humanoid",
+        state_fn=state_fn,
+        action_dim=17,
+        cost_fn=cost_fn,
+        to_env_action=lambda a, obs: [float(v) for v in a],
+        from_env_action=lambda action: _float_vec(list(action)),
+        action_low=-action_bound,
+        action_high=action_bound,
+        step_ms=step_ms,
+        success_fn=success_fn,
+        state_is_observation=True,
+    )
+
+
 def task_for_observation(obs: Observation) -> TaskSpec:
-    """Pick the matching built-in task from an observation's keys."""
+    """Pick the matching built-in task from an observation's keys (or, for a flat vector, its
+    length: 45 numbers is the ``humanoid-adaptation`` Humanoid-v5 observation)."""
+    if (
+        isinstance(obs, list | tuple)
+        and len(obs) == HUMANOID_OBS_DIM
+        and all(isinstance(v, int | float) and not isinstance(v, bool) for v in obs)
+    ):
+        return humanoid_task()
     if isinstance(obs, dict) and "position" in obs and "goal" in obs and "hazards" in obs:
         return gridworld_task()
     if isinstance(obs, dict) and {"ee", "object", "target", "suction_contact"} <= obs.keys():
@@ -295,6 +377,7 @@ class ToyWorldModelAgent(WorldModelAgent):
         few_shot_steps: int = 10,
         escalate_above: float | None = None,
         name: str = "toy-world-model",
+        confidence_horizon: int = 30,
     ) -> None:
         self.name = name
         self.task = task
@@ -311,6 +394,12 @@ class ToyWorldModelAgent(WorldModelAgent):
             raise ValueError("escalate_above must be in [0, 1]")
         self.few_shot_steps = few_shot_steps
         self.escalate_above = escalate_above
+        if confidence_horizon < 1:
+            raise ValueError("confidence_horizon must be >= 1")
+        self.confidence_horizon = confidence_horizon
+        """Imagined steps of the confidence rollout **[VALIDATE]** (an engineering default)."""
+        self._episode_step = 0
+        self._elite: FloatArray | None = None
         self._state_dim: int | None = None
         self.model: RidgeEnsemble | None = None
         self.updates = 0
@@ -381,6 +470,7 @@ class ToyWorldModelAgent(WorldModelAgent):
     def reset(self, obs: Observation) -> None:
         self._episode += 1
         self._episode_updates = 0
+        self._episode_step = 0
         self._rng = np.random.default_rng(
             np.random.SeedSequence([self.seed, self._episode_seed, 0xA11])
         )
@@ -420,23 +510,37 @@ class ToyWorldModelAgent(WorldModelAgent):
         continuous task, the clipped elite mean, not any single sampled plan), so a logged
         prediction always equals ``predict(obs, executed_action)``. ``confidence`` is ``None``:
         this agent has no estimate of the probability of task success.
+
+        Exception (v0.4): when the task has a ``success_fn`` (the humanoid balance task), the
+        **first** action of each episode carries a ``confidence``: the fraction of imagined
+        rollouts, one per ensemble member and elite plan, extended to ``confidence_horizon``
+        steps by repeating each plan's last action, that ``success_fn`` accepts. It is a
+        **heuristic, uncalibrated** probability of surviving: it comes from a short-horizon
+        model rollout, not from fitted outcome data, and it knows nothing about shifts the model
+        has not seen. Calibration metrics computed from it measure exactly that gap.
         """
         model = self._require_model()
         s = self.task.state_fn(obs)
         planned = self._plan(model, s, obs)
+        confidence = None
+        if self.task.success_fn is not None and self._episode_step == 0:
+            confidence = self._rollout_confidence(model, s)
+        self._episode_step += 1
         x = self.task.features(s[None, :], planned[None, :])
         mean, std = model.predict(x)
         uncertainty = self._uncertainty(float(std.mean()))
         escalate = self.escalate_above is not None and uncertainty > self.escalate_above
+        predicted = tuple(float(v) for v in s + mean[0])
         outcome = PredictedOutcome(
-            state=tuple(float(v) for v in s + mean[0]),
+            state=predicted,
             uncertainty=uncertainty,
             horizon_steps=1,
             horizon_ms=self.task.step_ms,
+            payload={"observation": list(predicted)} if self.task.state_is_observation else None,
         )
         return ActionWithMeta(
             action=self.task.to_env_action(planned, obs),
-            confidence=None,
+            confidence=confidence,
             escalate=bool(escalate),
             world_model=WorldModelFields(outcome, uncertainty, self.adaptation_state()),
         )
@@ -494,6 +598,7 @@ class ToyWorldModelAgent(WorldModelAgent):
             costs = task.cost_fn(states, acts, obs)
             order = np.argsort(costs, kind="stable")
             elite = order[:n_elite]
+            self._elite = acts[elite].copy()
             i = int(order[0])
             best = acts[i, 0].copy()
             if discrete:
@@ -509,6 +614,32 @@ class ToyWorldModelAgent(WorldModelAgent):
             return np.asarray(np.clip(mu[0], task.action_low, task.action_high), dtype=np.float64)
         return best
 
+    def _rollout_confidence(self, model: RidgeEnsemble, s0: FloatArray) -> float | None:
+        """Share of member-wise imagined rollouts of the elite plans that the task's
+        ``success_fn`` accepts (a heuristic, uncalibrated probability; see :meth:`act`)."""
+        task = self.task
+        if task.success_fn is None or self._elite is None:
+            return None
+        plans = self._elite
+        extra = max(0, self.confidence_horizon - plans.shape[1])
+        if extra:
+            tail = np.repeat(plans[:, -1:, :], extra, axis=1)
+            plans = np.concatenate([plans, tail], axis=1)
+        plans = plans[:, : self.confidence_horizon, :]
+        n, h, _ = plans.shape
+        ok = 0
+        total = 0
+        for weights in model.weights:
+            states = np.empty((n, h + 1, s0.shape[0]))
+            states[:, 0, :] = s0
+            for t in range(h):
+                x = task.features(states[:, t, :], plans[:, t, :])
+                states[:, t + 1, :] = states[:, t, :] + x @ weights
+            accepted = task.success_fn(states)
+            ok += int(accepted.sum())
+            total += n
+        return ok / total if total else None
+
     def _rollout(self, model: RidgeEnsemble, s0: FloatArray, acts: FloatArray) -> FloatArray:
         """Imagine ``acts (N, H, da)`` from ``s0`` (ensemble mean): states ``(N, H+1, ds)``."""
         n, h, _ = acts.shape
@@ -522,7 +653,7 @@ class ToyWorldModelAgent(WorldModelAgent):
 
 
 # -- convenience: build from the first observation ----------------------------------------
-DEFAULT_PRETRAIN_STEPS = {"gridworld": 300, "pick-place": 300}
+DEFAULT_PRETRAIN_STEPS = {"gridworld": 300, "pick-place": 300, "humanoid": 600}
 """Random-action transitions used to fit the nominal model, per task. **[VALIDATE]**."""
 
 
@@ -539,6 +670,10 @@ def _nominal_env(task: TaskSpec, obs: Observation) -> Environment:
                 "hazards": [tuple(h) for h in obs["hazards"]],
             }
         )
+    if task.name == "humanoid":
+        from provingground.envs.locomotion import LocomotionEnv  # needs the mujoco extra
+
+        return LocomotionEnv({"id": "Humanoid-v5", "kwargs": dict(HUMANOID_KWARGS)})
     from provingground.envs.manipulation import PickPlaceEnv  # needs the mujoco extra
 
     return PickPlaceEnv()

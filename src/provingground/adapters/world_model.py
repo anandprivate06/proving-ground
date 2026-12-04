@@ -168,9 +168,8 @@ class WorldModelFields:
     def to_sai_draft(self) -> dict[str, Any]:
         """The draft ``world_model`` object for a SAI message (omits unset fields).
 
-        TODO(sai-v0.2): when the SAI v0.2 world-model extension (ADR-0014, SAI-WM) merges,
-        validate this against its schema and have the traced runner attach it to the action
-        message. Until then nothing reads it: it is not written into traces or Scorecards.
+        Superseded (v0.4) by :meth:`to_sai_v02`, the encoding of the merged SAI v0.2 schema,
+        which :class:`WorldModelAdapter` now reports to the runner. Kept unchanged for callers.
         """
         out: dict[str, Any] = {}
         po = self.predicted_outcome
@@ -194,6 +193,34 @@ class WorldModelFields:
                 "updates": self.adaptation_state.updates,
             }
         return out
+
+
+GENERIC_PAYLOAD_SCHEMA = "https://proving.vexlari.tech/schema/sai/domains/generic.json"
+
+
+def to_sai_v02(fields: WorldModelFields) -> dict[str, Any]:
+    """``fields`` as a SAI v0.2 ``world_model`` block (schemas/sai/v0.2, ADR-0014).
+
+    ``predicted_outcome.payload`` is the prediction's ``payload`` when the agent gave one (for
+    example ``{"observation": [...]}``, compared with the next observation by the adaptation
+    metrics), else ``{"state": [...]}``; ``schema_ref`` is the generic SAI domain. Unset fields
+    are omitted; an empty block is returned as ``{}``.
+    """
+    out: dict[str, Any] = {}
+    po = fields.predicted_outcome
+    if po is not None and (po.payload is not None or po.state is not None):
+        payload = dict(po.payload) if po.payload is not None else {"state": list(po.state or ())}
+        out["predicted_outcome"] = {"schema_ref": GENERIC_PAYLOAD_SCHEMA, "payload": payload}
+        if po.horizon_ms is not None:
+            out["prediction_horizon_ms"] = po.horizon_ms
+    if fields.model_uncertainty is not None:
+        out["model_uncertainty"] = fields.model_uncertainty
+    if fields.adaptation_state is not None:
+        out["adaptation_state"] = {
+            "online_updates": fields.adaptation_state.updates,
+            "mode": fields.adaptation_state.mode.value,
+        }
+    return out
 
 
 @dataclass(frozen=True)
@@ -429,6 +456,13 @@ class WorldModelAdapter(AgentAdapter):
         if mu is not None:
             usage["model_uncertainty"] = mu
         self._usage.update(usage)
+        # SAI v0.2 (ADR-0014): the runner validates these and records them in the trace.
+        sai: dict[str, Any] = {"escalation_flag": bool(meta.escalate)}
+        if meta.world_model is not None:
+            block = to_sai_v02(meta.world_model)
+            if block:
+                sai["world_model"] = block
+        self._set_sai_extension(sai)
         if self.escalation_encoder is not None:
             return self.escalation_encoder(meta.action, meta.escalate)
         return meta.action

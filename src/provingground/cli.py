@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ from provingground.runner import Runner
 from provingground.sai.conformance import MAX_FILE_BYTES
 from provingground.scorecard import schema_label, validate
 from provingground.scoring import check_scoring
+from provingground.scoring.adaptation import check_adaptation
 from provingground.suite import (
     SuiteError,
     builtin_suites,
@@ -211,6 +213,7 @@ def _check(sc: dict[str, Any]) -> str:
     label = schema_label(sc)
     if label == "v1":
         check_scoring(sc)
+        check_adaptation(sc)  # Scorecard v1.1 ladder runs: the reported adaptation block
     return label
 
 
@@ -293,6 +296,40 @@ def cmd_domains_show(args: argparse.Namespace) -> int:
         print(f"error: unknown domain {args.id!r} (installed: {known})", file=sys.stderr)
         return 1
     print(json.dumps(dom.describe(), indent=2, sort_keys=True))
+    return 0
+
+
+def cmd_sign(args: argparse.Namespace) -> int:
+    """Self-sign a Scorecard v1/v1.1 with your own key (it stays self-assessed)."""
+    from provingground.verify import SignatureError, self_sign
+
+    sc = _load(args.path)
+    _check(sc)
+    password = None
+    if args.password_env:
+        value = os.environ.get(args.password_env)
+        if value is None:
+            print("error: the variable named by --password-env is not set", file=sys.stderr)
+            return 2
+        password = value.encode()
+    try:
+        signed = self_sign(
+            sc,
+            Path(args.key).read_bytes(),
+            key_id=args.key_id,
+            verify_url=args.verify_url,
+            password=password,
+        )
+    except (SignatureError, ValueError, TypeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    _check(signed)
+    out = args.out or str(Path(args.path).with_suffix(".signed.json"))
+    Path(out).write_text(json.dumps(signed, indent=2) + "\n", encoding="utf-8")
+    print(
+        f"{out}: self-signed ({signed['signature']['alg']}, key_id={args.key_id}, "
+        f"self-asserted: not a VEXLARI key); {assessment_label(signed)}"
+    )
     return 0
 
 
@@ -643,6 +680,26 @@ def build_parser() -> argparse.ArgumentParser:
     dms = dm_sub.add_parser("show", help="show one domain: schemas, constraint sets, suites")
     dms.add_argument("id", help="domain id")
     dms.set_defaults(func=cmd_domains_show)
+
+    sg = sub.add_parser(
+        "sign",
+        help="self-sign a Scorecard v1/v1.1 with your own key (stays self-assessed)",
+    )
+    sg.add_argument("path", type=Path)
+    sg.add_argument("--key", required=True, help="private key PEM (P-256 EC or RSA)")
+    sg.add_argument("--key-id", required=True, help="key id recorded in the signature")
+    sg.add_argument(
+        "--verify-url",
+        required=True,
+        help="https:// URL where you publish your public key (recorded, never fetched by pg)",
+    )
+    sg.add_argument(
+        "--password-env",
+        metavar="NAME",
+        help="environment variable holding the password of an encrypted private key",
+    )
+    sg.add_argument("--out", help="output path (default: <path>.signed.json)")
+    sg.set_defaults(func=cmd_sign)
 
     ver = sub.add_parser(
         "verify",

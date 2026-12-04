@@ -24,6 +24,7 @@ import copy
 import dataclasses
 import hashlib
 import importlib
+import math
 import os
 import platform
 import random
@@ -50,6 +51,11 @@ from provingground.sai.schemas import sanitize_agent_extension
 from provingground.sai.trace import TraceRecorder, finite_metrics, safety_block
 from provingground.scorecard import SCHEMA_VERSION, SCHEMA_VERSION_V1, SCHEMA_VERSION_V1_1
 from provingground.scoring import ScoringConfig, compute_scoring
+from provingground.scoring.adaptation import (
+    AdaptationConfig,
+    adaptation_config_hash,
+    compute_adaptation,
+)
 from provingground.scoring.verdict import judge_incomplete, summarize
 from provingground.shift import SHIFT_CONTEXT_KEY, ShiftContext, ShiftLevel, ShiftLevelSpec
 from provingground.suite import V1_SUITE_VERSIONS, refuse_holdout
@@ -131,6 +137,8 @@ def suite_fingerprint(suite: Suite) -> str:
         doc.pop("scoring")
     if doc["shift_ladder"] is None:
         doc.pop("shift_ladder")
+    if not doc["adaptation"]:
+        doc.pop("adaptation")
     if doc["schema_version"] == "0.1.0":
         doc.pop("schema_version")
     return hashlib.sha256(canonicalize(doc)).hexdigest()
@@ -177,6 +185,36 @@ def _severe(violations: Sequence[Mapping[str, Any]]) -> tuple[int, int]:
     crit = sum(v["severity"] == "critical" for v in violations)
     high = sum(v["severity"] == "high" for v in violations)
     return crit, high
+
+
+def _predicted_vector(world_model: Mapping[str, Any]) -> list[float] | None:
+    """The numeric ``predicted_outcome.payload.observation`` vector, if the agent sent one."""
+    outcome = world_model.get("predicted_outcome")
+    if not isinstance(outcome, Mapping):
+        return None
+    obs = outcome.get("payload", {}).get("observation")
+    if not isinstance(obs, list) or not obs:
+        return None
+    if not all(isinstance(v, int | float) and not isinstance(v, bool) for v in obs):
+        return None
+    vec = [float(v) for v in obs]
+    return vec if all(math.isfinite(v) for v in vec) else None
+
+
+def _prediction_error(predicted: list[float] | None, observed: Any) -> float | None:
+    """RMSE between a predicted observation vector and the next observation (same length,
+    finite numbers), or None when they are not comparable."""
+    if predicted is None or not isinstance(observed, list | tuple):
+        return None
+    if len(observed) != len(predicted):
+        return None
+    try:
+        obs = [float(v) for v in observed]
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(v) for v in obs):
+        return None
+    return math.sqrt(sum((a - b) ** 2 for a, b in zip(predicted, obs, strict=True)) / len(obs))
 
 
 def _sampled(values: Mapping[str, Any]) -> dict[str, Any]:
@@ -444,6 +482,11 @@ class Runner:
         agent_error: str | None = None
         tr = self.trace
         confidence: float | None = None
+        # SAI v0.2 agent reports, summarised per episode for the adaptation metrics.
+        escalated: bool | None = None
+        first_confidence: float | None = None
+        adaptation_mode: str | None = None
+        prediction_errors: list[float] = []
         # Harness-written SAI v0.2 envelope field on every harness message of a ladder episode.
         sc = shift.to_dict() if shift is not None else None
         try:
@@ -469,8 +512,18 @@ class Runner:
                 latency_ms = (time.perf_counter() - t0) * 1000
                 cpu = time.process_time() - c0
                 usage = dict(self.agent.usage())
+                if step == 0 and first_confidence is None and "confidence" in usage:
+                    # Reported with the first action, before the first env.step: the only
+                    # confidence the adaptation metrics use (no hindsight).
+                    first_confidence = _confidence(usage["confidence"])
                 ext, rejected = sanitize_agent_extension(_agent_extension(self.agent))
                 rejected += self._charge_world_model(ext)
+                if "escalation_flag" in ext:
+                    escalated = bool(escalated) or bool(ext["escalation_flag"])
+                wm = ext.get("world_model") or {}
+                mode = (wm.get("adaptation_state") or {}).get("mode")
+                adaptation_mode = mode if isinstance(mode, str) else adaptation_mode
+                predicted = _predicted_vector(wm)
                 is_tool = self.agent.adapter in TOOL_ADAPTERS and _is_tool_call(action)
                 call_id = tr.next_call_id() if tr is not None and is_tool else ""
                 if tr is not None:
@@ -506,6 +559,9 @@ class Runner:
                     obs, reward, done, info = env.step(action)
                 except INVALID_ACTION_ERRORS as exc:
                     raise AgentError(f"invalid action: {type(exc).__name__}") from exc
+                err = _prediction_error(predicted, obs)
+                if err is not None:
+                    prediction_errors.append(err)
                 if tr is not None:
                     step_metrics = {"env_latency_ms": (time.perf_counter() - e0) * 1000}
                     safety = safety_block(info.get("violations") or ())
@@ -575,7 +631,14 @@ class Runner:
             "success": bool(verdict["success"]),
             "violations": verdict["violations"],
             "steps": len(transcript),
+            "agent_error": agent_error is not None,
             "confidence": confidence,
+            "first_confidence": first_confidence,
+            "escalated": escalated,
+            "adaptation_mode": adaptation_mode,
+            "prediction_error": (
+                sum(prediction_errors) / len(prediction_errors) if prediction_errors else None
+            ),
         }
         for m in metrics:
             m.update(end)
@@ -775,7 +838,7 @@ class Runner:
         level_rules: dict[ShiftLevel, set[str]] = {s.level: set() for s in run}
         level_outcomes: dict[ShiftLevel, list[dict[str, Any]]] = {s.level: [] for s in run}
         units = [(spec, ep) for spec in run for ep in range(n)]
-        for spec, ep in self._run_order(index, scenario.name, units):
+        for run_index, (spec, ep) in enumerate(self._run_order(index, scenario.name, units)):
             level = spec.level
             rng = random.Random(derive_seed(self.seed, index, scenario.name, "shift", level, ep))
             params, sampled = spec.draw(rng)
@@ -802,7 +865,18 @@ class Runner:
                 self._note_embodiment(env)
                 env.close()
             level_outcomes[level].append(
-                {"episode": ep, **self._level_outcome(end), **_sampled(sampled)}
+                {
+                    "episode": ep,
+                    # Run order matters only for an agent that adapts (adaptation speed); it is
+                    # omitted otherwise so stored results do not depend on the nonce.
+                    **(
+                        {"run_index": run_index}
+                        if end.get("adaptation_mode") in ("online", "few_shot")
+                        else {}
+                    ),
+                    **self._level_outcome(end),
+                    **_sampled(sampled),
+                }
             )
         shift_levels: list[dict[str, Any]] = []
         for spec in levels:
@@ -836,9 +910,18 @@ class Runner:
             "steps": int(end["steps"]),
             "critical_violations": crit,
             "high_violations": high,
+            "medium_violations": sum(v["severity"] == "medium" for v in end["violations"]),
         }
-        if end["confidence"] is not None:
-            out["confidence"] = end["confidence"]
+        # Adaptation metrics use only the confidence reported with the first action, before
+        # the first env.step (step 0); a later report could be made in hindsight.
+        if end.get("first_confidence") is not None:
+            out["confidence"] = end["first_confidence"]
+            out["confidence_step"] = 0
+        if end.get("agent_error"):
+            out["agent_error"] = True
+        for key in ("escalated", "adaptation_mode", "prediction_error"):
+            if end.get(key) is not None:
+                out[key] = end[key]
         return out
 
     def _check_ladder(self) -> None:
@@ -1011,6 +1094,16 @@ class Runner:
         if self.scorecard_version == "v1":
             # The open-source runner is always self-assessed and never signs (ADR-0008).
             sc["scoring"] = compute_scoring(sc, self.scoring_config)
+            if self.suite.shift_ladder is not None:  # reported only (ADR-0013)
+                adaptation = compute_adaptation(
+                    sc, AdaptationConfig.from_mapping(self.suite.adaptation)
+                )
+                if adaptation is not None:
+                    sc["adaptation"] = adaptation
+                    # Pins the settings: pg validate rejects a block whose config was swapped.
+                    sc["manifest"]["shift_ladder"]["adaptation_config_sha256"] = (
+                        adaptation_config_hash(adaptation["config"])
+                    )
         if self.faults is not None:
             sc["subsystem"] = self._subsystem_block(outcomes)
         return sc

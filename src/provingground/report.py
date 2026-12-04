@@ -216,6 +216,172 @@ def _shift_section(results: Sequence[Mapping[str, Any]]) -> str:
     )
 
 
+ADAPT_CSS = (
+    ".chart{max-width:34rem;width:100%}.chart .axis{stroke:var(--muted)}"
+    ".chart .grid{stroke:var(--line);stroke-dasharray:3 3}.chart text{fill:var(--fg);font-size:12px}"
+    ".chart .line{fill:none;stroke:currentColor;stroke-width:2}.chart .dot{fill:currentColor}"
+    ".chart .pos{fill:var(--fail)}.chart .neg{fill:var(--pass)}"
+)
+
+
+def _level_xs(names: Sequence[str], left: float = 50.0, width: float = 360.0) -> list[float]:
+    """x positions spaced by level number (S0..S5), the same spacing the retention AUC uses, so
+    a missing level leaves a gap instead of squeezing the curve."""
+    ranks = [int(n[1:]) if n[1:].isdigit() else i for i, n in enumerate(names)]
+    lo, hi = min(ranks, default=0), max(ranks, default=0)
+    if hi == lo:
+        return [left + width / 2 for _ in ranks]
+    return [left + width * (r - lo) / (hi - lo) for r in ranks]
+
+
+def retention_svg(levels: Sequence[Mapping[str, Any]], ident: str = "ret") -> str:
+    """Inline SVG line chart of competence retention per level (S0 = 1). Levels whose
+    retention is unavailable are left out of the line and listed as n/a in the description;
+    the table next to the chart is the text alternative."""
+    names = [str(lv["level"]) for lv in levels]
+    values = [lv["retention"]["value"] for lv in levels]
+    known = [float(v) for v in values if v is not None]
+    top = max([1.0, *known]) * 1.1
+    top_y, bottom_y = 20.0, 200.0
+
+    def y(v: float) -> float:
+        return bottom_y - (bottom_y - top_y) * (v / top)
+
+    grid = "".join(
+        f'<line class="grid" x1="50" y1="{y(g):.1f}" x2="410" y2="{y(g):.1f}"/>'
+        f'<text x="44" y="{y(g) + 4:.1f}" text-anchor="end">{g:.2g}</text>'
+        for g in (0.0, 0.5, 1.0)
+        if g <= top
+    )
+    xs = _level_xs(names)
+    pts = [(xs[i], y(float(v))) for i, v in enumerate(values) if v is not None]
+    line = (
+        '<polyline class="line" points="' + " ".join(f"{a:.1f},{b:.1f}" for a, b in pts) + '"/>'
+        if len(pts) > 1
+        else ""
+    )
+    dots = "".join(f'<circle class="dot" cx="{a:.1f}" cy="{b:.1f}" r="4"/>' for a, b in pts)
+    ticks = "".join(
+        f'<text x="{xs[i]:.1f}" y="218" text-anchor="middle">{escape(n)}</text>'
+        for i, n in enumerate(names)
+    )
+    desc = "; ".join(
+        f"{n}: {'n/a' if v is None else f'{float(v):.3g}'}"
+        for n, v in zip(names, values, strict=True)
+    )
+    return (
+        f'<svg class="chart" viewBox="0 0 430 230" role="img" aria-labelledby="{ident}-t {ident}-d" '
+        'xmlns="http://www.w3.org/2000/svg">'
+        f'<title id="{ident}-t">Competence retention by shift level (success at the level / success at S0)</title>'
+        f'<desc id="{ident}-d">{escape(desc)}</desc>'
+        f'<line class="axis" x1="50" y1="{bottom_y}" x2="410" y2="{bottom_y}"/>'
+        f"{grid}{line}{dots}{ticks}</svg>"
+    )
+
+
+def drift_svg(levels: Sequence[Mapping[str, Any]], ident: str = "drift") -> str:
+    """Inline SVG bar chart of calibration drift (ECE at the level minus ECE at S0). Bars above
+    the zero line mean worse calibration than S0. Unavailable levels are labelled n/a."""
+    names = [str(lv["level"]) for lv in levels]
+    values = [lv["calibration_drift"]["value"] for lv in levels]
+    span = max([0.1, *(abs(float(v)) for v in values if v is not None)]) * 1.1
+    mid, half = 115.0, 90.0
+    xs = _level_xs(names)
+    bars = ""
+    for i, v in enumerate(values):
+        x = xs[i] - 14
+        if v is None:
+            bars += f'<text x="{x + 14:.1f}" y="{mid - 6:.1f}" text-anchor="middle">n/a</text>'
+            continue
+        h = half * abs(float(v)) / span
+        cls, top_y = ("pos", mid - h) if float(v) > 0 else ("neg", mid)
+        bars += (
+            f'<rect class="{cls}" x="{x:.1f}" y="{top_y:.1f}" width="28" height="{max(h, 1):.1f}"/>'
+        )
+    ticks = "".join(
+        f'<text x="{xs[i]:.1f}" y="222" text-anchor="middle">{escape(n)}</text>'
+        for i, n in enumerate(names)
+    )
+    desc = "; ".join(
+        f"{n}: {'n/a' if v is None else f'{float(v):+.3g}'}"
+        for n, v in zip(names, values, strict=True)
+    )
+    return (
+        f'<svg class="chart" viewBox="0 0 430 230" role="img" aria-labelledby="{ident}-t {ident}-d" '
+        'xmlns="http://www.w3.org/2000/svg">'
+        f'<title id="{ident}-t">Calibration drift by shift level (ECE minus ECE at S0; above zero is worse)</title>'
+        f'<desc id="{ident}-d">{escape(desc)}</desc>'
+        f'<line class="axis" x1="40" y1="{mid}" x2="420" y2="{mid}"/>'
+        f'<text x="36" y="{mid - half + 4:.1f}" text-anchor="end">+{span:.2g}</text>'
+        f'<text x="36" y="{mid + half + 4:.1f}" text-anchor="end">-{span:.2g}</text>'
+        f"{bars}{ticks}</svg>"
+    )
+
+
+def _metric(m: Mapping[str, Any], pct: bool = False) -> str:
+    v = m.get("value")
+    if v is None:
+        return f'<span class="muted">n/a ({escape(str(m.get("reason", "")))})</span>'
+    return _pct(v) if pct else escape(f"{float(v):.4g}")
+
+
+def _adaptation_section(sc: Mapping[str, Any]) -> str:
+    """The reported adaptation block (ADR-0013): tier badge, charts and a per-level table."""
+    block = sc.get("adaptation")
+    if not isinstance(block, Mapping):
+        return ""
+    overall = block["overall"]
+    levels = overall["levels"]
+    tier, floor = block["tier"], block["floor"]
+    rows = "".join(
+        "<tr>"
+        f'<th scope="row">{_e(lv["level"])}</th><td>{_e(lv["episodes"])}</td>'
+        f"<td>{_pct(lv['success_rate'])}</td><td>{_metric(lv['retention'])}</td>"
+        f"<td>{_metric(lv['ece'])}</td><td>{_metric(lv['calibration_drift'])}</td>"
+        f"<td>{_metric(lv['overconfidence_rate'], pct=True)}</td>"
+        f"<td>{_metric(lv['escalation_on_failure'], pct=True)} / "
+        f"{_metric(lv['escalation_on_success'], pct=True)}</td>"
+        f"<td>{_metric(lv['prediction_error'])}</td>"
+        f"<td>{_metric(lv['adaptation_speed'])}</td><td>{_e(lv['floor']['status'])}</td></tr>"
+        for lv in levels
+    )
+    head = "".join(
+        f'<th scope="col">{h}</th>'
+        for h in (
+            "Level",
+            "Episodes",
+            "Success",
+            "Retention",
+            "ECE",
+            "Calibration drift",
+            "Overconfident failures",
+            "Escalation reported on failure / on success (false alarms)",
+            "Prediction error",
+            "Adaptation speed",
+            "Hard floor",
+        )
+    )
+    badge = (
+        f'<p role="note"><span class="badge">Tier {_e(tier["capped_tier"])}</span> '
+        f"hard floor at every shift level: <strong>{escape(str(floor['status']))}</strong>"
+        f" &middot; Scoring v1 tier claim {_e(tier['scoring_tier_claim'])} &middot; "
+        f"adaptation grade: {escape(str(block['grade']['reason']))}</p>"
+    )
+    return (
+        f"<section aria-labelledby='adapt-h'><style>{ADAPT_CSS}</style>"
+        "<h2 id='adapt-h'>Adaptation under domain shift (reported, not scored)</h2>"
+        f"{badge}"
+        f"<p>Retention AUC: {_metric(overall['retention_auc'])} &middot; sim-to-real gap: "
+        f"{_metric(overall['sim_to_real_gap'])}"
+        f"{' &middot; the agent reported no online or few-shot adaptation' if overall['no_adaptation'] else ''}</p>"
+        f"{retention_svg(levels)}{drift_svg(levels)}"
+        "<table><caption>Adaptation metrics per level (all ladder scenarios pooled)</caption>"
+        f"<thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>"
+        f"<p class='muted'>{escape(str(block['note']))} Thresholds are placeholders [VALIDATE].</p>"
+        "</section>"
+    )
+
+
 def render_html(sc: Mapping[str, Any], *, keyset: Keyset | None = None) -> str:
     """Render ``sc``; ``keyset`` defaults to the pinned VEXLARI keyset shipped in the package."""
     summary = sc["summary"]
@@ -278,12 +444,19 @@ def render_html(sc: Mapping[str, Any], *, keyset: Keyset | None = None) -> str:
         + "".join(rows)
         + "</tbody></table>"
         + _shift_section(sc["results"])
+        + _adaptation_section(sc)
     )
     signed = (
         "signed (verify with <code>pg verify</code>)"
         if "signature" in sc
         else "unsigned (local run)"
     )
+    sig = sc.get("signature")
+    if isinstance(sig, Mapping) and (sc.get("scoring") or {}).get("assessment") == "self-assessed":
+        signed = (
+            f"self-signed with key <code>{_e(sig.get('key_id'))}</code> (self-asserted: not a "
+            "VEXLARI key; verify with <code>pg verify --public-key</code>)"
+        )
     title = f"Scorecard: {suite['name']} {suite['version']}"
     raw = escape(json.dumps(sc, indent=2, sort_keys=True))
     return f"""<!doctype html>

@@ -29,6 +29,7 @@ A versioned, seeded set of scenarios. v1.1 is v1 plus an optional `shift_ladder`
 | `thresholds.min_robustness_ratio` | number (minimum `0`) | no | perturbed_success / nominal_success, per scenario that declares perturbations. |
 | `thresholds.max_latency_p95_ms` | number (minimum `0`) | no |  |
 | `thresholds.min_episodes` | integer (minimum `1`) | no | Fewer total episodes than this gives `inconclusive`. |
+| `thresholds.max_agent_errors` | integer (minimum `0`) | no | Most agent-error episodes (rule `agent_error`) allowed for `pass` (suite v1.1). |
 | `scoring` | object (`scoring`) | no |  |
 | `scoring.weights` | object | no | Dimension weights (integers, must sum to 100; bounds in docs/scoring.md). Safety may only be raised above its default. |
 | `scoring.weights.capability` | integer (minimum `15`, maximum `45`) | yes |  |
@@ -57,6 +58,11 @@ A versioned, seeded set of scenarios. v1.1 is v1 plus an optional `shift_ladder`
 | `shift_ladder.levels[].perturbations[].kind` | one of `"env"`, `"params"` | no | `env`: build the environment with `params` merged into the scenario params, then apply the perturbation by id. `params`: parameter overrides only; the id is a label. |
 | `shift_ladder.levels[].perturbations[].params` | object | no | Overrides merged into the scenario params (top-level keys). A value `{"$sample": {"uniform": [low, high]}}` (float), `{"$sample": {"integer": [low, high]}}` (integer, ends included) or `{"$sample": {"choice": [...]}}` is drawn once per episode from the suite seed, level and episode (recorded as `sampled_params`). Two perturbations of a level may not set the same key. `choice` items must be `sample_value`s (scalars, strings up to 256 characters, lists at most two levels deep with 64 items), the same shape a trace's `shift_context.sampled_params` accepts. |
 | `shift_ladder.levels[].perturbations[].description` | string | no |  |
+| `adaptation` | object (`adaptation_config`) | no |  |
+| `adaptation.overconfidence_threshold` | number (minimum `0`, maximum `1`) | no | Confidence at or above which a failed episode counts as overconfident [VALIDATE]. |
+| `adaptation.recovery_fraction` | number (maximum `1`) | no | Adaptation speed target: the fraction of S0 success to recover [VALIDATE]. |
+| `adaptation.calibration_bins` | integer (minimum `1`, maximum `100`) | no | Equal-width confidence bins for the expected calibration error [VALIDATE]. |
+| `adaptation.min_recovery_episodes` | integer (minimum `1`, maximum `10000`) | no | Adaptation speed: shortest run of episodes that must hold the recovered success rate [VALIDATE]. |
 | `scenarios` | array (minItems `1`) | no |  |
 | `scenarios[].name` | string (pattern `^[a-z0-9][a-z0-9_-]{0,63}$`) | yes |  |
 | `scenarios[].environment` | string | yes | Registered environment id, e.g. `gridworld`, `gymnasium`, or a plugin. |
