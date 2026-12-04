@@ -7,3 +7,14 @@
 | 2026-12-02 | Founder approvals: GitHub owner = personal account `anandprivate06`; Azure plan approved; region canadacentral; edge = **Cloudflare proxy + WAF in front of Container Apps custom domains** (no Azure Front Door); budget caps dev CAD 60 / prod CAD 250 per month (alerts at 50/80/100%) | cloud ADR-0001, ADR-0005, COST_TABLE |
 | 2026-12-02 | Phase 2 core: suite schema v0, deterministic runner, rule judge default / LLM judge opt-in and tighten-only, docker backend isolates the agent from the runner; Scorecard schema unchanged (0.1.0) | ADR-0003 |
 | 2026-12-02 | PyPI distribution name `vexlari-proving-ground` (`provingground` is taken by an unrelated project and `proving-ground` normalises to it); import package `provingground` and CLI `pg` unchanged | ADR-0003, `pyproject.toml` |
+| 2026-12-04 | Proposed (not decided): Shift ladder | ADR-0012 |
+| 2026-12-04 | Proposed (not decided): Adaptation metrics | ADR-0013 |
+| 2026-12-04 | Proposed (not decided): SAI v0.2 world-model extension | ADR-0014 |
+| 2026-12-04 | Proposed (not decided): WorldModelAgent | ADR-0015 |
+| 2026-12-04 | Proposed (not decided): Embodiment manifest | ADR-0016 |
+| 2026-12-04 | Proposed (not decided): Real-to-sim import | ADR-0017 |
+| 2026-12-04 | Proposed (not decided): Humanoid environments | ADR-0018 |
+| 2026-12-04 | Proposed (not decided): External world-model platforms | ADR-0019 |
+| 2026-12-04 | Proposed (not decided): HardwareBridge over ROS 2 | ADR-0020 |
+| 2026-12-04 | Proposed (not decided): Gated runtime | ADR-0021 |
+| 2026-12-04 | Proposed (not decided): Optional anchoring | ADR-0022 |

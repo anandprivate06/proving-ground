@@ -50,3 +50,6 @@ Founder decision of 2026-12-03 settles the earlier **[VALIDATE]** points:
   context planned at `https://proving.vexlari.tech/credentials/v1` is published, before
   credentials are issued publicly.
 - Not a cryptocurrency feature; no tokens are involved.
+
+## Update, 4 Dec 2026
+The daily Bitcoin anchoring in decision 4 is proposed to become optional and off by default; see [ADR-0022](0022-trust-layer-optional-anchoring.md) (Proposed). Nothing above is removed.

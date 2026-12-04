@@ -29,3 +29,47 @@ review is marked **[VALIDATE]** and is not a claim until validated.
 - Real-world certification or regulatory approval.
 - Guaranteeing that an agent is safe outside the tested suites.
 - Storing agent data or secrets on a public ledger. Only hashes are ever anchored.
+
+## Positioning update, 4 Dec 2026
+This section adds to, and does not replace, the text above. Everything above still applies,
+including that Proving Ground is not an "OS for everything".
+
+**One line.** The crash-test rating for world-model robots: how much competence and calibrated
+confidence a policy keeps when it crosses from simulation to the real world.
+
+### World-model framing
+"Agentic physics" here means agents driven by learned models of physics and environment
+dynamics, not LLM agents. The thing we score is how such an agent holds up under **domain
+shift** (see the [glossary](glossary.md) and [ADR-0012](adr/0012-domain-shift-ladder.md)).
+
+### Competitive guardrail
+Physical-robot benchmarking of frontier models, human-robot safety simulation and simulation
+platforms already exist; our wedge is the adaptation (sim-to-real shift) score, the open SAI
+and forward-deployed pilots; we do not build a general simulator or a general robot-safety sim.
+
+Examples we could confirm from public sources (each description is from the project's own
+site, checked 4 Dec 2026; this is not a comparison or an endorsement):
+
+- Real-robot benchmarking: [Robocurve](https://robocurve.org/) and
+  [RoboColosseum](https://robocolosseum.ai/).
+- Human-robot safety simulation: [SafeWorld](https://www.safeworld.ai/).
+- Robot simulation platform: [Antioch](https://antioch.com/).
+
+### Forward-deployed model
+The tool is sold together with engineers who run paid pilots with customers. There are no
+prices in this repository; commercial terms are not set here.
+
+### Real-to-sim is the year-1 product
+Bringing a customer's robot and scene into the harness, so the same scorecard can be compared
+between simulation and the real deployment ([ADR-0017](adr/0017-real-to-sim-scene-import.md)).
+
+### Deferred until funded
+- Training our own world model, or a fused one.
+- Physical test sets.
+- Live testing with humans or animals.
+
+### Constraints
+- Hardware is customer-owned.
+- Only open or openly licensed models are used, each licence verified before integration.
+- Quantum remains a roadmap footnote only (the mock sub-test in the domain outlines); it is
+  not part of this positioning.
