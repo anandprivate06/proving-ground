@@ -220,8 +220,12 @@ model.** Do not compare other agents against its scores.
   ladder suite (such as `humanoid-adaptation`) the agent's reset seeds are blinded by a per-run
   random nonce, so two default runs differ even with the same `--seed`** (issue #53). Pass the
   recorded `manifest.shift_ladder.nonce` back with `--shift-nonce` to reproduce a run exactly;
-  `tests/test_determinism.py` checks that two in-process runs and a fresh process then give
-  identical Scorecards.
+  `tests/test_determinism.py` checks that two in-process runs and a fresh process (with a
+  different `PYTHONHASHSEED`) then give identical Scorecards, for both the `world-model` and
+  the `gymnasium-policy` adapter, and that two interleaved agents share no state. How much the
+  nonce moves results is the agent's own sensitivity to its reset seeds and to the order of
+  episodes (it adapts online across episodes): on `humanoid-adaptation` with four episodes
+  per level, two nonces gave visibly different per-level success rates, each reproducible.
 
 Run it (the second needs the `mujoco` extra; numpy comes with the `gym` and `mujoco` extras):
 
