@@ -38,3 +38,25 @@ def validate(scorecard: Mapping[str, Any]) -> None:
     jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker()).validate(
         scorecard
     )
+    _check_embodiment(scorecard)
+
+
+def _check_embodiment(scorecard: Mapping[str, Any]) -> None:
+    """If the Scorecard records an embodiment manifest, it must be valid and match its hash.
+
+    Scorecards without ``manifest.embodiment`` (everything before ADR-0016) are unaffected.
+    """
+    block = scorecard.get("manifest", {}).get("embodiment")
+    if block is None:
+        return
+    # Local import keeps this module light for callers that never touch embodiments.
+    from provingground.embodiment import EmbodimentError, embodiment_hash, validate_manifest
+
+    try:
+        validate_manifest(block["document"])
+    except EmbodimentError as exc:
+        raise jsonschema.ValidationError(f"manifest.embodiment.document: {exc}") from exc
+    if embodiment_hash(block["document"]) != block["sha256"]:
+        raise jsonschema.ValidationError(
+            "manifest.embodiment.sha256 does not match the canonical hash of the document"
+        )

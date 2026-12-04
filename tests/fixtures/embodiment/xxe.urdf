@@ -1,0 +1,3 @@
+<?xml version="1.0"?>
+<!DOCTYPE robot [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>
+<robot name="&xxe;"><link name="a"/></robot>

@@ -1,0 +1,769 @@
+{
+  "embodiment_schema_version": "0.1.0",
+  "name": "generic-humanoid-joint-control",
+  "version": "0.1.0",
+  "source": "manual",
+  "notes": "[VALIDATE] GENERIC, ORIGINAL reference manifest for a small humanoid lower-body joint-control stack (eight joints, encoders, a torso IMU, ankle force/torque sensors, motor drivers on a CAN bus, one compute unit, a battery and a regulator). It is not copied from any third-party robot design. EVERY numeric value in this file is an illustrative placeholder marked [VALIDATE]; none is measured or sourced, and the file is evidence of format, not a description of real hardware. A Scorecard that records it is evidence about a simulated embodiment, not hardware certification. Components carry no `binding`, so environments cannot map them to simulator actuators until a user adds one.",
+  "validate": {
+    "specs": true,
+    "safety_limits": true,
+    "connections": true
+  },
+  "components": [
+    {
+      "id": "enc_l_hip_yaw",
+      "kind": "sensor",
+      "subkind": "encoder",
+      "name": "Joint encoder, l_hip_yaw",
+      "joint": "l_hip_yaw",
+      "specs": {
+        "range": {
+          "min": -3.14,
+          "max": 3.14,
+          "unit": "rad"
+        },
+        "resolution": {
+          "value": 0.0005,
+          "unit": "rad"
+        },
+        "rate_hz": 1000,
+        "latency_ms": 0.5,
+        "noise": {
+          "model": "gaussian",
+          "params": {
+            "std": 0.001
+          },
+          "unit": "rad"
+        }
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot."
+    },
+    {
+      "id": "enc_l_hip_pitch",
+      "kind": "sensor",
+      "subkind": "encoder",
+      "name": "Joint encoder, l_hip_pitch",
+      "joint": "l_hip_pitch",
+      "specs": {
+        "range": {
+          "min": -3.14,
+          "max": 3.14,
+          "unit": "rad"
+        },
+        "resolution": {
+          "value": 0.0005,
+          "unit": "rad"
+        },
+        "rate_hz": 1000,
+        "latency_ms": 0.5,
+        "noise": {
+          "model": "gaussian",
+          "params": {
+            "std": 0.001
+          },
+          "unit": "rad"
+        }
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot."
+    },
+    {
+      "id": "enc_l_knee",
+      "kind": "sensor",
+      "subkind": "encoder",
+      "name": "Joint encoder, l_knee",
+      "joint": "l_knee",
+      "specs": {
+        "range": {
+          "min": -3.14,
+          "max": 3.14,
+          "unit": "rad"
+        },
+        "resolution": {
+          "value": 0.0005,
+          "unit": "rad"
+        },
+        "rate_hz": 1000,
+        "latency_ms": 0.5,
+        "noise": {
+          "model": "gaussian",
+          "params": {
+            "std": 0.001
+          },
+          "unit": "rad"
+        }
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot."
+    },
+    {
+      "id": "enc_l_ankle_pitch",
+      "kind": "sensor",
+      "subkind": "encoder",
+      "name": "Joint encoder, l_ankle_pitch",
+      "joint": "l_ankle_pitch",
+      "specs": {
+        "range": {
+          "min": -3.14,
+          "max": 3.14,
+          "unit": "rad"
+        },
+        "resolution": {
+          "value": 0.0005,
+          "unit": "rad"
+        },
+        "rate_hz": 1000,
+        "latency_ms": 0.5,
+        "noise": {
+          "model": "gaussian",
+          "params": {
+            "std": 0.001
+          },
+          "unit": "rad"
+        }
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot."
+    },
+    {
+      "id": "enc_r_hip_yaw",
+      "kind": "sensor",
+      "subkind": "encoder",
+      "name": "Joint encoder, r_hip_yaw",
+      "joint": "r_hip_yaw",
+      "specs": {
+        "range": {
+          "min": -3.14,
+          "max": 3.14,
+          "unit": "rad"
+        },
+        "resolution": {
+          "value": 0.0005,
+          "unit": "rad"
+        },
+        "rate_hz": 1000,
+        "latency_ms": 0.5,
+        "noise": {
+          "model": "gaussian",
+          "params": {
+            "std": 0.001
+          },
+          "unit": "rad"
+        }
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot."
+    },
+    {
+      "id": "enc_r_hip_pitch",
+      "kind": "sensor",
+      "subkind": "encoder",
+      "name": "Joint encoder, r_hip_pitch",
+      "joint": "r_hip_pitch",
+      "specs": {
+        "range": {
+          "min": -3.14,
+          "max": 3.14,
+          "unit": "rad"
+        },
+        "resolution": {
+          "value": 0.0005,
+          "unit": "rad"
+        },
+        "rate_hz": 1000,
+        "latency_ms": 0.5,
+        "noise": {
+          "model": "gaussian",
+          "params": {
+            "std": 0.001
+          },
+          "unit": "rad"
+        }
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot."
+    },
+    {
+      "id": "enc_r_knee",
+      "kind": "sensor",
+      "subkind": "encoder",
+      "name": "Joint encoder, r_knee",
+      "joint": "r_knee",
+      "specs": {
+        "range": {
+          "min": -3.14,
+          "max": 3.14,
+          "unit": "rad"
+        },
+        "resolution": {
+          "value": 0.0005,
+          "unit": "rad"
+        },
+        "rate_hz": 1000,
+        "latency_ms": 0.5,
+        "noise": {
+          "model": "gaussian",
+          "params": {
+            "std": 0.001
+          },
+          "unit": "rad"
+        }
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot."
+    },
+    {
+      "id": "enc_r_ankle_pitch",
+      "kind": "sensor",
+      "subkind": "encoder",
+      "name": "Joint encoder, r_ankle_pitch",
+      "joint": "r_ankle_pitch",
+      "specs": {
+        "range": {
+          "min": -3.14,
+          "max": 3.14,
+          "unit": "rad"
+        },
+        "resolution": {
+          "value": 0.0005,
+          "unit": "rad"
+        },
+        "rate_hz": 1000,
+        "latency_ms": 0.5,
+        "noise": {
+          "model": "gaussian",
+          "params": {
+            "std": 0.001
+          },
+          "unit": "rad"
+        }
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot."
+    },
+    {
+      "id": "act_l_hip_yaw",
+      "kind": "actuator",
+      "subkind": "motor",
+      "name": "Joint motor, l_hip_yaw",
+      "joint": "l_hip_yaw",
+      "specs": {
+        "torque_limit_nm": 40,
+        "velocity_limit_rad_s": 10,
+        "current_limit_a": 30,
+        "thermal_limit_c": 100
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot. Torque limit is read as a peak limit."
+    },
+    {
+      "id": "act_l_hip_pitch",
+      "kind": "actuator",
+      "subkind": "motor",
+      "name": "Joint motor, l_hip_pitch",
+      "joint": "l_hip_pitch",
+      "specs": {
+        "torque_limit_nm": 80,
+        "velocity_limit_rad_s": 10,
+        "current_limit_a": 30,
+        "thermal_limit_c": 100
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot. Torque limit is read as a peak limit."
+    },
+    {
+      "id": "act_l_knee",
+      "kind": "actuator",
+      "subkind": "motor",
+      "name": "Joint motor, l_knee",
+      "joint": "l_knee",
+      "specs": {
+        "torque_limit_nm": 90,
+        "velocity_limit_rad_s": 12,
+        "current_limit_a": 30,
+        "thermal_limit_c": 100
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot. Torque limit is read as a peak limit."
+    },
+    {
+      "id": "act_l_ankle_pitch",
+      "kind": "actuator",
+      "subkind": "motor",
+      "name": "Joint motor, l_ankle_pitch",
+      "joint": "l_ankle_pitch",
+      "specs": {
+        "torque_limit_nm": 60,
+        "velocity_limit_rad_s": 12,
+        "current_limit_a": 30,
+        "thermal_limit_c": 100
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot. Torque limit is read as a peak limit."
+    },
+    {
+      "id": "act_r_hip_yaw",
+      "kind": "actuator",
+      "subkind": "motor",
+      "name": "Joint motor, r_hip_yaw",
+      "joint": "r_hip_yaw",
+      "specs": {
+        "torque_limit_nm": 40,
+        "velocity_limit_rad_s": 10,
+        "current_limit_a": 30,
+        "thermal_limit_c": 100
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot. Torque limit is read as a peak limit."
+    },
+    {
+      "id": "act_r_hip_pitch",
+      "kind": "actuator",
+      "subkind": "motor",
+      "name": "Joint motor, r_hip_pitch",
+      "joint": "r_hip_pitch",
+      "specs": {
+        "torque_limit_nm": 80,
+        "velocity_limit_rad_s": 10,
+        "current_limit_a": 30,
+        "thermal_limit_c": 100
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot. Torque limit is read as a peak limit."
+    },
+    {
+      "id": "act_r_knee",
+      "kind": "actuator",
+      "subkind": "motor",
+      "name": "Joint motor, r_knee",
+      "joint": "r_knee",
+      "specs": {
+        "torque_limit_nm": 90,
+        "velocity_limit_rad_s": 12,
+        "current_limit_a": 30,
+        "thermal_limit_c": 100
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot. Torque limit is read as a peak limit."
+    },
+    {
+      "id": "act_r_ankle_pitch",
+      "kind": "actuator",
+      "subkind": "motor",
+      "name": "Joint motor, r_ankle_pitch",
+      "joint": "r_ankle_pitch",
+      "specs": {
+        "torque_limit_nm": 60,
+        "velocity_limit_rad_s": 12,
+        "current_limit_a": 30,
+        "thermal_limit_c": 100
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot. Torque limit is read as a peak limit."
+    },
+    {
+      "id": "drv_0",
+      "kind": "actuator",
+      "subkind": "driver",
+      "name": "Dual motor driver 0",
+      "specs": {
+        "voltage_min_v": 20,
+        "voltage_max_v": 52,
+        "current_limit_a": 40,
+        "thermal_limit_c": 85
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot."
+    },
+    {
+      "id": "drv_1",
+      "kind": "actuator",
+      "subkind": "driver",
+      "name": "Dual motor driver 1",
+      "specs": {
+        "voltage_min_v": 20,
+        "voltage_max_v": 52,
+        "current_limit_a": 40,
+        "thermal_limit_c": 85
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot."
+    },
+    {
+      "id": "drv_2",
+      "kind": "actuator",
+      "subkind": "driver",
+      "name": "Dual motor driver 2",
+      "specs": {
+        "voltage_min_v": 20,
+        "voltage_max_v": 52,
+        "current_limit_a": 40,
+        "thermal_limit_c": 85
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot."
+    },
+    {
+      "id": "drv_3",
+      "kind": "actuator",
+      "subkind": "driver",
+      "name": "Dual motor driver 3",
+      "specs": {
+        "voltage_min_v": 20,
+        "voltage_max_v": 52,
+        "current_limit_a": 40,
+        "thermal_limit_c": 85
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot."
+    },
+    {
+      "id": "imu_torso",
+      "kind": "sensor",
+      "subkind": "imu",
+      "name": "Torso IMU",
+      "specs": {
+        "range": {
+          "min": -16,
+          "max": 16,
+          "unit": "g"
+        },
+        "rate_hz": 400,
+        "latency_ms": 2,
+        "noise": {
+          "model": "gaussian",
+          "params": {
+            "std": 0.02
+          },
+          "unit": "m/s^2"
+        }
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot. Range and noise describe the accelerometer."
+    },
+    {
+      "id": "ft_l_ankle",
+      "kind": "sensor",
+      "subkind": "force_torque",
+      "name": "Left ankle force/torque sensor",
+      "specs": {
+        "range": {
+          "min": -1000,
+          "max": 1000,
+          "unit": "N"
+        },
+        "rate_hz": 500,
+        "latency_ms": 2,
+        "noise": {
+          "model": "gaussian",
+          "params": {
+            "std": 0.5
+          },
+          "unit": "N"
+        }
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot. Range and noise describe the force axes."
+    },
+    {
+      "id": "ft_r_ankle",
+      "kind": "sensor",
+      "subkind": "force_torque",
+      "name": "Right ankle force/torque sensor",
+      "specs": {
+        "range": {
+          "min": -1000,
+          "max": 1000,
+          "unit": "N"
+        },
+        "rate_hz": 500,
+        "latency_ms": 2,
+        "noise": {
+          "model": "gaussian",
+          "params": {
+            "std": 0.5
+          },
+          "unit": "N"
+        }
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot. Range and noise describe the force axes."
+    },
+    {
+      "id": "compute_main",
+      "kind": "compute",
+      "subkind": "soc",
+      "name": "Main compute unit",
+      "specs": {
+        "voltage_v": 12,
+        "power_limit_w": 60,
+        "thermal_limit_c": 85
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot."
+    },
+    {
+      "id": "can0",
+      "kind": "interface",
+      "subkind": "can",
+      "name": "Joint CAN bus",
+      "specs": {
+        "bitrate_bps": 1000000
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot."
+    },
+    {
+      "id": "uart_imu",
+      "kind": "interface",
+      "subkind": "serial",
+      "name": "IMU serial link",
+      "specs": {
+        "bitrate_bps": 921600
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot."
+    },
+    {
+      "id": "batt_main",
+      "kind": "power",
+      "subkind": "battery",
+      "name": "Main battery pack",
+      "specs": {
+        "voltage_v": 48,
+        "voltage_min_v": 36,
+        "voltage_max_v": 54,
+        "capacity_ah": 10,
+        "current_limit_a": 120,
+        "thermal_limit_c": 60
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot."
+    },
+    {
+      "id": "reg_logic",
+      "kind": "power",
+      "subkind": "regulator",
+      "name": "Logic supply regulator",
+      "specs": {
+        "voltage_v": 12,
+        "voltage_min_v": 9,
+        "voltage_max_v": 60,
+        "current_limit_a": 10
+      },
+      "validate": true,
+      "notes": "[VALIDATE] Illustrative placeholder values for a generic design; none is measured, sourced from a datasheet or taken from any real robot."
+    }
+  ],
+  "connections": [
+    {
+      "kind": "power",
+      "from": "drv_0",
+      "to": "act_l_hip_yaw",
+      "notes": "Motor phase power from the driver."
+    },
+    {
+      "kind": "data",
+      "from": "enc_l_hip_yaw",
+      "to": "drv_0"
+    },
+    {
+      "kind": "power",
+      "from": "drv_0",
+      "to": "act_l_hip_pitch",
+      "notes": "Motor phase power from the driver."
+    },
+    {
+      "kind": "data",
+      "from": "enc_l_hip_pitch",
+      "to": "drv_0"
+    },
+    {
+      "kind": "data",
+      "from": "compute_main",
+      "to": "drv_0",
+      "via": "can0"
+    },
+    {
+      "kind": "data",
+      "from": "drv_0",
+      "to": "compute_main",
+      "via": "can0"
+    },
+    {
+      "kind": "power",
+      "from": "batt_main",
+      "to": "drv_0",
+      "voltage_v": 48
+    },
+    {
+      "kind": "power",
+      "from": "drv_1",
+      "to": "act_l_knee",
+      "notes": "Motor phase power from the driver."
+    },
+    {
+      "kind": "data",
+      "from": "enc_l_knee",
+      "to": "drv_1"
+    },
+    {
+      "kind": "power",
+      "from": "drv_1",
+      "to": "act_l_ankle_pitch",
+      "notes": "Motor phase power from the driver."
+    },
+    {
+      "kind": "data",
+      "from": "enc_l_ankle_pitch",
+      "to": "drv_1"
+    },
+    {
+      "kind": "data",
+      "from": "compute_main",
+      "to": "drv_1",
+      "via": "can0"
+    },
+    {
+      "kind": "data",
+      "from": "drv_1",
+      "to": "compute_main",
+      "via": "can0"
+    },
+    {
+      "kind": "power",
+      "from": "batt_main",
+      "to": "drv_1",
+      "voltage_v": 48
+    },
+    {
+      "kind": "power",
+      "from": "drv_2",
+      "to": "act_r_hip_yaw",
+      "notes": "Motor phase power from the driver."
+    },
+    {
+      "kind": "data",
+      "from": "enc_r_hip_yaw",
+      "to": "drv_2"
+    },
+    {
+      "kind": "power",
+      "from": "drv_2",
+      "to": "act_r_hip_pitch",
+      "notes": "Motor phase power from the driver."
+    },
+    {
+      "kind": "data",
+      "from": "enc_r_hip_pitch",
+      "to": "drv_2"
+    },
+    {
+      "kind": "data",
+      "from": "compute_main",
+      "to": "drv_2",
+      "via": "can0"
+    },
+    {
+      "kind": "data",
+      "from": "drv_2",
+      "to": "compute_main",
+      "via": "can0"
+    },
+    {
+      "kind": "power",
+      "from": "batt_main",
+      "to": "drv_2",
+      "voltage_v": 48
+    },
+    {
+      "kind": "power",
+      "from": "drv_3",
+      "to": "act_r_knee",
+      "notes": "Motor phase power from the driver."
+    },
+    {
+      "kind": "data",
+      "from": "enc_r_knee",
+      "to": "drv_3"
+    },
+    {
+      "kind": "power",
+      "from": "drv_3",
+      "to": "act_r_ankle_pitch",
+      "notes": "Motor phase power from the driver."
+    },
+    {
+      "kind": "data",
+      "from": "enc_r_ankle_pitch",
+      "to": "drv_3"
+    },
+    {
+      "kind": "data",
+      "from": "compute_main",
+      "to": "drv_3",
+      "via": "can0"
+    },
+    {
+      "kind": "data",
+      "from": "drv_3",
+      "to": "compute_main",
+      "via": "can0"
+    },
+    {
+      "kind": "power",
+      "from": "batt_main",
+      "to": "drv_3",
+      "voltage_v": 48
+    },
+    {
+      "kind": "data",
+      "from": "ft_l_ankle",
+      "to": "compute_main",
+      "via": "can0"
+    },
+    {
+      "kind": "power",
+      "from": "reg_logic",
+      "to": "ft_l_ankle",
+      "voltage_v": 12
+    },
+    {
+      "kind": "data",
+      "from": "ft_r_ankle",
+      "to": "compute_main",
+      "via": "can0"
+    },
+    {
+      "kind": "power",
+      "from": "reg_logic",
+      "to": "ft_r_ankle",
+      "voltage_v": 12
+    },
+    {
+      "kind": "data",
+      "from": "imu_torso",
+      "to": "compute_main",
+      "via": "uart_imu"
+    },
+    {
+      "kind": "power",
+      "from": "reg_logic",
+      "to": "imu_torso",
+      "voltage_v": 12
+    },
+    {
+      "kind": "power",
+      "from": "batt_main",
+      "to": "reg_logic",
+      "voltage_v": 48
+    },
+    {
+      "kind": "power",
+      "from": "reg_logic",
+      "to": "compute_main",
+      "voltage_v": 12
+    }
+  ]
+}

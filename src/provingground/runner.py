@@ -30,6 +30,7 @@ from typing import Any
 from provingground import __version__
 from provingground.adapters.base import AgentAdapter, AgentError
 from provingground.core import Environment, Judge, Metric, Scenario, Suite
+from provingground.embodiment import Embodiment
 from provingground.jcs import canonicalize
 from provingground.judges import CombinedJudge, LLMJudge
 from provingground.metrics import DEFAULT_METRICS, Cost, PriceTable
@@ -158,6 +159,7 @@ class Runner:
         container_image: str | None = None,
         trace: bool = False,
         scorecard_version: str | None = None,
+        embodiment: Embodiment | Mapping[str, Any] | None = None,
     ) -> None:
         refuse_holdout(suite)
         self.suite = suite
@@ -176,6 +178,15 @@ class Runner:
         self.backend = backend
         self.container_image = container_image
         self.env_versions: dict[str, str] = {}
+        # Embodiment manifest (ADR-0016): handed to every environment as the ``embodiment``
+        # param; environments that understand it report what they applied.
+        self.embodiment: Embodiment | None = (
+            embodiment
+            if embodiment is None or isinstance(embodiment, Embodiment)
+            else Embodiment.from_document(embodiment)
+        )
+        self._embodiment_seen: dict[str, Embodiment] = {}
+        self._embodiment_applied: dict[str, list[str]] = {}
         # SAI trace (docs/sai/traces.md): recorded when ``trace`` is set; read it after run().
         self.trace: TraceRecorder | None = (
             TraceRecorder(agent_id=agent.name, suite=suite.name, agent_version=agent.model or None)
@@ -224,8 +235,16 @@ class Runner:
         return judge, missing
 
     def _make_env(self, scenario: Scenario) -> Environment:
-        env = self.registry.make_env(scenario.environment, scenario.params)
+        params = scenario.params
+        if self.embodiment is not None:
+            params = {**params, "embodiment": self.embodiment.document}
+        env = self.registry.make_env(scenario.environment, params)
         self.env_versions[env.name] = str(env.version)
+        applied = getattr(env, "embodiment_effects", None)
+        used = getattr(env, "embodiment", None)
+        if isinstance(used, Embodiment):
+            self._embodiment_seen[used.sha256] = used
+            self._embodiment_applied[env.name] = list(applied or [])
         return env
 
     def _episode(
@@ -427,6 +446,20 @@ class Runner:
                 raise RuntimeError("judge failure not recorded in results")  # pragma: no cover
         return summarize([o.result for o in outcomes], self.suite.thresholds)
 
+    def _embodiment_block(self) -> dict[str, Any] | None:
+        """``manifest.embodiment``: the supplied manifest, or the one the suite's scenarios used."""
+        chosen = self.embodiment
+        if chosen is None and self._embodiment_seen:
+            if len(self._embodiment_seen) > 1:
+                raise ValueError("scenarios use different embodiment manifests")
+            chosen = next(iter(self._embodiment_seen.values()))
+        if chosen is None:
+            return None
+        applied = [
+            {"environment": n, "effects": e} for n, e in sorted(self._embodiment_applied.items())
+        ]
+        return chosen.scorecard_block(applied)
+
     # -- entry point -----------------------------------------------------------------------
     def run(self) -> dict[str, Any]:
         outcomes = [self._scenario(i, s) for i, s in enumerate(self.suite.scenarios)]
@@ -445,6 +478,9 @@ class Runner:
         }
         if self.container_image:
             manifest["container_image"] = self.container_image
+        block = self._embodiment_block()
+        if block is not None:
+            manifest["embodiment"] = block
         if self.trace is not None:
             manifest["trace"] = self.trace.summary()
         sc: dict[str, Any] = {

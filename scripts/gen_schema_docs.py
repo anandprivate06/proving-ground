@@ -16,6 +16,10 @@ TARGETS = {
     "suite.v0.schema.json": ("reference/suite.md", "Suite schema reference"),
     "scorecard.v1.schema.json": ("reference/scorecard-v1.md", "Scorecard v1 schema reference"),
     "suite.v1.schema.json": ("reference/suite-v1.md", "Suite v1 schema reference"),
+    "embodiment.v0.schema.json": (
+        "reference/embodiment.md",
+        "Embodiment manifest schema reference",
+    ),
     "vc/scorecard-credential.v1.schema.json": (
         "reference/scorecard-credential-v1.md",
         "Scorecard credential v1 schema reference",
