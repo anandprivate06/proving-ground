@@ -1674,3 +1674,34 @@ def test_the_runtime_records_a_session_eviction_event() -> None:
         assert [e["event"] for e in events].count("gate_session_evicted") == 1
     finally:
         server.close()
+
+
+@pytest.mark.parametrize("effect", ["deny", "escalate"])
+@pytest.mark.parametrize(
+    ("pattern", "value"),
+    [
+        (r"[^\x00-\x7F]", ["ｒｍ -rf /"]),
+        ("rm -rf", ["ｒｍ -rf"]),
+        ("rm -rf", {"cmd": "ｒｍ -rf"}),
+        ("é", ["é"]),
+        ("é", {"a": {"b": ["é"]}}),
+    ],
+)
+def test_nested_values_are_matched_without_unicode_escaping(
+    effect: str, pattern: str, value: Any
+) -> None:
+    g = MockAuthServer(
+        policy(
+            {"id": "r", "effect": effect, "arguments": {"v": pattern}},
+            {"id": "ok", "effect": "allow"},
+        )
+    )
+    assert g.authorize(req("x", v=value)).verdict is Verdict(effect)
+
+
+def test_nested_values_do_not_widen_allow_rules() -> None:
+    g = MockAuthServer(
+        policy({"id": "a", "effect": "allow", "arguments": {"v": r"^\[\"admin\"\]$"}})
+    )
+    assert g.authorize(req("x", v=["admin"])).verdict is Verdict.ALLOW
+    assert g.authorize(req("x", v=["Ａｄｍｉｎ"])).verdict is Verdict.DENY

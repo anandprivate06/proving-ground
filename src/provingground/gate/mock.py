@@ -166,7 +166,9 @@ class _Matcher:
         """True / False, or ``None`` when the value cannot be judged (conservative)."""
         if self.pattern is not None:
             text = (
-                value if isinstance(value, str) else json.dumps(value, sort_keys=True, default=str)
+                value
+                if isinstance(value, str)
+                else json.dumps(value, sort_keys=True, default=str, ensure_ascii=False)
             )
             if len(text) > MAX_ARG_CHARS:
                 return None
