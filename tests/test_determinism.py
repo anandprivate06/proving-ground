@@ -8,9 +8,9 @@ The fresh interpreter runs with a different ``PYTHONHASHSEED`` (so set/dict orde
 cannot leak into results), both agent adapters of the toy agent are covered (``world-model``
 and the module-level ``gymnasium-policy`` wrapper the R3.5 demo uses), and the other example
 agents get the same two-runs-in-one-process check on their suites. The direct agent tests at
-the end interleave two agents and disturb Python's and NumPy's global RNGs between steps; the
-runner re-seeds those globals before every episode, which would hide a global-RNG dependency
-in sequential runs.
+the end alternate two agents episode by episode (each runs a whole episode in turn) and disturb
+Python's and NumPy's global RNGs between episodes; the runner re-seeds those globals before
+every episode, which would hide a global-RNG dependency in sequential runs.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -35,6 +36,8 @@ from .conftest import EXAMPLES
 
 NONCE = "0123456789abcdef0123456789abcdef"
 ROOT = EXAMPLES.parent
+# A hang guard for the fresh-interpreter run, not a performance budget: generous on purpose.
+FRESH_PROCESS_TIMEOUT_S = 600
 
 
 def _argv(
@@ -65,7 +68,7 @@ def _in_process(
 ) -> dict[str, Any]:
     out = tmp_path / f"{tag}.json"
     assert main(_argv(suite, out, extra, **agent)) == 0
-    return deterministic_view(json.loads(out.read_text()))  # type: ignore[no-any-return]
+    return deterministic_view(json.loads(out.read_text()))
 
 
 def _fresh_process(suite: str, tmp_path: Path, extra: list[str], **agent: str) -> dict[str, Any]:
@@ -74,14 +77,17 @@ def _fresh_process(suite: str, tmp_path: Path, extra: list[str], **agent: str) -
     # A fixed hash seed that differs from the test process's (random unless set): string
     # set/dict iteration order then differs between the runs.
     seed = "1" if os.environ.get("PYTHONHASHSEED") == "12345" else "12345"
-    subprocess.run(
+    proc = subprocess.run(
         [sys.executable, "-c", code, *_argv(suite, out, extra, **agent)],
-        check=True,
+        check=False,
         cwd=ROOT,
         capture_output=True,
+        text=True,
         env={**os.environ, "PYTHONHASHSEED": seed},
+        timeout=FRESH_PROCESS_TIMEOUT_S,
     )
-    return deterministic_view(json.loads(out.read_text()))  # type: ignore[no-any-return]
+    assert proc.returncode == 0, f"fresh process failed ({proc.returncode}):\n{proc.stderr}"
+    return deterministic_view(json.loads(out.read_text()))
 
 
 def _check(suite: str, tmp_path: Path, extra: list[str], **agent: str) -> None:
@@ -108,6 +114,20 @@ def test_the_shift_nonce_is_recorded_in_the_manifest(tmp_path: Path) -> None:
     out = tmp_path / "n.json"
     assert main(_argv("gridworld-shift", out, ["--shift-nonce", NONCE])) == 0
     assert json.loads(out.read_text())["manifest"]["shift_ladder"]["nonce"] == NONCE
+
+
+def test_default_runs_record_a_fresh_nonce_and_differ(tmp_path: Path) -> None:
+    """Without --shift-nonce each run draws a fresh 32-hex nonce (recorded as `generated`), so
+    two default runs record different nonces (issue #56)."""
+    nonces = []
+    for tag in ("d1", "d2"):
+        out = tmp_path / f"{tag}.json"
+        assert main(_argv("gridworld-shift", out, [])) == 0
+        ladder = json.loads(out.read_text())["manifest"]["shift_ladder"]
+        assert re.fullmatch(r"[0-9a-f]{32}", ladder["nonce"]) and ladder["nonce"] != NONCE
+        assert ladder["nonce_source"] == "generated"
+        nonces.append(ladder["nonce"])
+    assert nonces[0] != nonces[1]
 
 
 def test_toy_agent_as_a_gymnasium_policy_is_deterministic(tmp_path: Path) -> None:
@@ -171,8 +191,9 @@ def _episode(agent: LazyToyWorldModelAgent, env: GridWorld, seed: int) -> list[A
 
 @pytest.mark.parametrize("mode", list(AdaptationMode))
 def test_two_interleaved_toy_agents_share_no_state(mode: AdaptationMode) -> None:
-    """Two agents with the same seed, stepped alternately in one process while the global RNGs
-    are disturbed, act identically: no module-level RNG, cache or global RNG use."""
+    """Two agents with the same seed, run in one process with their episodes alternating (a whole
+    episode of one, then of the other) while the global RNGs are disturbed between episodes, act
+    identically: no module-level RNG, cache or global RNG use."""
     pytest.importorskip("numpy")
     import numpy as np
 

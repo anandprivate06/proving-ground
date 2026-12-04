@@ -22,7 +22,7 @@ from provingground.scoring.compute import compute_scoring
 from provingground.scoring.config import ScoringConfig
 
 from .shift_helpers import GREEDY, NONCE, run, suite
-from .test_scoring import _es256, _keyset, _sign
+from .signing_helpers import es256, keyset, sign
 
 
 @pytest.fixture(scope="module")
@@ -187,9 +187,9 @@ def test_nonce_note_trusts_the_signature_not_the_claim(host: dict[str, Any]) -> 
     the self-reported note; one whose signature verifies against the keyset does not."""
     claimed = _as_verified(host)  # dummy signature value
     assert "self-reported" in _nonce_note(claimed)
-    key, pem = _es256()
+    key, pem = es256()
     doc = copy.deepcopy(host)
     doc["scoring"] = _as_verified(host)["scoring"]
-    signed = _sign(doc, key, "vexlari-test-1")
+    signed = sign(doc, key, "vexlari-test-1")
     assert "self-reported" in _nonce_note(signed)  # not pinned in the shipped keyset
-    assert _nonce_note(signed, _keyset(pem)) == ""  # pinned: attested
+    assert _nonce_note(signed, keyset(pem)) == ""  # pinned: attested

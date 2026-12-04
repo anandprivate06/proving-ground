@@ -44,6 +44,10 @@ Kept for history; the table above replaces it.
 | R7 | Trust layer: W3C Verifiable Credentials 2.0 with `did:web`, an append-only transparency log, daily Bitcoin anchoring of hashes via OpenTimestamps (decided 2026-12-03; part 1, verification and formats, in [trust layer](trust/index.md); issuing by the hosted service) |
 | R8 | Ecosystem: third-party suites and adapters, contribution and review process |
 
+Note (issue #58): stage numbers in this superseded table are the **old** numbering. Its R4
+row (`DomainSuite`, domain outlines, holdout suites) was released in v0.3.0; it is not the
+current R4 (GatedRuntime, HardwareBridge and pilot playbook) in the table above.
+
 ## Notes
 - R5 to R8 are ordered by intent; their sequence may change.
 - Tiers 1 and above exist only through the hosted service; open-source runs are

@@ -120,7 +120,8 @@ def test_only_the_hosted_service_may_issue_holdout_scorecards(
     from provingground.scoring import ScoringIntegrityError, check_scoring, compute_scoring
     from provingground.suite import load_suite
 
-    from .test_scoring import _es256, _keyset, _perfect, _sign
+    from .signing_helpers import es256, keyset, sign
+    from .test_scoring import _perfect
 
     loaded = load_suite("gridworld-demo")
     v0 = Runner(loaded.suite, _greedy(), suite_hash=loaded.sha256, episodes=1).run()
@@ -135,14 +136,14 @@ def test_only_the_hosted_service_may_issue_holdout_scorecards(
     with pytest.raises(ScoringIntegrityError, match="holdout results are issued only"):
         check_scoring(sc)
     # v1, VEXLARI-verified against the pinned keyset: accepted
-    key, pem = _es256()
+    key, pem = es256()
     ok = _perfect()
     ok["suite"]["visibility"] = "holdout"
     ok["scoring"] = compute_scoring(ok, assessment="vexlari-verified", signature_expected=True)
-    ok = _sign(ok, key, "vexlari-test-1")
+    ok = sign(ok, key, "vexlari-test-1")
     validate(ok)
-    check_scoring(ok, keyset=_keyset(pem))
-    monkeypatch.setattr(trust, "pinned_keys", lambda: _keyset(pem))
+    check_scoring(ok, keyset=keyset(pem))
+    monkeypatch.setattr(trust, "pinned_keys", lambda: keyset(pem))
     assert assessment_label(ok) == assessment.VERIFIED
 
 
