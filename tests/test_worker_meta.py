@@ -615,6 +615,7 @@ def _sai_view(runner: Runner) -> list[tuple[Any, Any, Any]]:
     ]
 
 
+@pytest.mark.skipif(importlib.util.find_spec("mujoco") is None, reason="needs the mujoco extra")
 def test_isolated_world_model_run_keeps_sai_fields_like_in_process() -> None:
     """Regression: the host proxy dropped world_model / escalation_flag, so isolated runs traced
     sai_version 0.1 and left the adaptation prediction/escalation fields null."""
