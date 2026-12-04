@@ -55,9 +55,12 @@ is a placeholder **[VALIDATE]**; scorecards and tiers are evidence, not certific
   and a **HardwareBridge over ROS 2** (interface and transport; S5 needs an explicit opt-in; no
   real-hardware validation is claimed).
 - Trust: keyset purposes (breaking for programmatic callers), `pg trust witness`, `pg sign`.
-  Production signing keys are not yet pinned; they ship in 0.4.1.
+  Production signing keys are not yet pinned; they ship in 0.4.1. *(Superseded 4 Dec 2026: they
+  did not ship in 0.4.1; the pinned keyset is still empty, see "What is new in 0.4.1".)*
 
-## What is in 0.3.0
+## What was in 0.3.0 (history)
+
+Kept for history; 0.4.0 and 0.4.1 above add to it (nothing listed here was removed).
 
 - **Scoring v1** ([docs](docs/scoring.md)): four 0-100 dimensions (Capability, Safety,
   Reliability, Auditability) with default weights 30/35/20/15 (placeholders under expert
@@ -86,8 +89,10 @@ log and Bitcoin timestamp anchoring of hashes). It is in progress; see the
 
 ## Quickstart
 
-Verified on 0.3.0 on an Azure VM (Ubuntu 24.04, Python 3.12.3): about 4 s end to end with
-`pip` and a cold cache, about 2 s with `uv`. Your time depends on your network.
+Last timed on 0.3.0 on an Azure VM (Ubuntu 24.04, Python 3.12.3): about 4 s end to end with
+`pip` and a cold cache, about 2 s with `uv`. Your time depends on your network. CI (the
+`quickstart` job) runs the same install-and-run path from the checked-out source on every
+change; it has not been re-timed on 0.4.x **[TBD]**.
 
 ```bash
 python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate

@@ -30,6 +30,7 @@ from provingground.suite import SuiteError, load_suite, load_suite_bytes, load_s
 from provingground.trust import TrustError, parse_keyset, pinned_keys
 
 from .conftest import EXAMPLES
+from .signing_helpers import es256, keyset, sign
 
 ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT = Path(__file__).parent / "snapshots" / "report_v1.html"
@@ -438,46 +439,11 @@ def test_self_assessed_tier_capped_at_one() -> None:
         check_scoring(forged)
 
 
-def _es256() -> tuple[Any, bytes]:
-    pytest.importorskip("cryptography")
-    from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric import ec
-
-    key = ec.generate_private_key(ec.SECP256R1())
-    pem = key.public_key().public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
-    )
-    return key, pem
-
-
-def _sign(sc: dict[str, Any], key: Any, key_id: str) -> dict[str, Any]:
-    import base64
-
-    from cryptography.hazmat.primitives import hashes
-    from cryptography.hazmat.primitives.asymmetric import ec
-    from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
-
-    from provingground.verify import signing_input
-
-    sc["signature"] = {
-        "alg": "ES256",
-        "key_id": key_id,
-        "value": "",
-        "verify_url": "https://proving.vexlari.tech/keys/test.pem",
-    }
-    r, s_ = decode_dss_signature(key.sign(signing_input(sc), ec.ECDSA(hashes.SHA256())))
-    raw = r.to_bytes(32, "big") + s_.to_bytes(32, "big")
-    sc["signature"]["value"] = base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
-    return sc
-
-
-def _keyset(pem: bytes, key_id: str = "vexlari-test-1") -> dict[str, Any]:
-    return parse_keyset(
-        {
-            "format": "vexlari-keyset/1",
-            "keys": [{"key_id": key_id, "alg": "ES256", "public_key_pem": pem.decode()}],
-        }
-    )
+# Moved to tests/signing_helpers.py (shared by test_nonce_source and the holdout kit tests);
+# the private names stay as aliases so the tests below are unchanged.
+_es256 = es256
+_sign = sign
+_keyset = keyset
 
 
 def _verified(key: Any, key_id: str = "vexlari-test-1") -> dict[str, Any]:

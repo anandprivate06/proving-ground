@@ -40,4 +40,9 @@ Kept for history. The table above replaces it.
 | R7 | Trust layer (VC 2.0, transparency log, OpenTimestamps) [VALIDATE] | Not started |
 | R8 | Ecosystem | Not started |
 
+Note (issue #58): stage numbers in this superseded table are the **old** numbering. Its R4
+row (DomainSuite, domain outlines, holdouts) was released in v0.3.0, although it still reads
+"Planned" here (the table was not updated before it was superseded); it is not the current R4
+(GatedRuntime, HardwareBridge and pilot playbook) in the table above.
+
 Scorecards and tiers are evidence, not legal certification.
