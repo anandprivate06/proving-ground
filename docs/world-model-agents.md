@@ -95,6 +95,9 @@ the same sandbox as any docker run (no network, read-only root, dropped capabili
 limits). The runner, environment, metrics, judge and Scorecard stay on the host. The image must
 contain your agent's dependencies: the sandbox has no network at run time, so install them at
 build time (the Dockerfile takes `--build-arg EXTRAS='[gym]'`, and the toy agent needs numpy).
+`EXTRAS` is an operator-only build argument: the Dockerfile refuses anything that does not match
+`^\[[a-z0-9_,-]+\]$`, and it must never come from untrusted input. CI builds the image and runs
+one real container in world-model mode (with `--network none`) on pull requests.
 The worker in the image must speak **protocol 2**; an older image fails the handshake with an
 error that says so, and `gymnasium-policy` agents keep working on any image.
 
@@ -104,10 +107,20 @@ What crosses the boundary, per step, is the action plus a `meta` object: `confid
 schema (unknown keys, out-of-range or non-numeric values, vectors over 4096 elements, payloads
 over 16 KB, any other type) and then rebuilds the same validated value types. Any deviation is a
 protocol violation: the worker is killed and the episode is an `agent_error`. The agent also
-returns the predictions it scored itself, and the host collects them in `prediction_log` (the
-docker backend leaves them in `DockerBackend.last_prediction_log` after a run). **Those records
-are agent-reported**: the host does not know the agent's state space and cannot recompute the
-error, so a hostile agent can invent them. Treat them as self-assessed. The wire format and the
+returns the prediction it scored for the previous step, and the host collects it in
+`prediction_log` (the docker backend leaves them in `DockerBackend.last_prediction_log` after a
+run). **Those records are agent-reported.** The host cannot check that the vectors are true (it
+does not know the agent's state space), so a hostile agent can invent them. What the host does:
+at most one record per reply, accepted only while a prediction is pending (no duplicates);
+`episode` and `step` stamped by the host; `error` recomputed by the host from the vectors (a
+mismatch is a protocol violation); only finite, non-empty, equal-length vectors (version-2
+replies are parsed with `finite_only`, so `NaN` anywhere is a violation; version-1 replies are
+parsed exactly as before, so a plain `gymnasium-policy` agent may still return `NaN`); per-run
+caps of 100 000 records and 16 MiB estimated ([VALIDATE]), after which records are dropped and an
+event is recorded in `events` (`dropped_records` counts them); and vectors kept only for the
+first 1000 records, later records keeping scalars. Every exported record carries
+`"source": "agent-reported"` and `vectors_kept`; keep them apart from host-computed data, and
+treat them as self-assessed. The wire format and the
 compatibility rules are documented in `provingground.worker`.
 
 What the adapter does, per episode:

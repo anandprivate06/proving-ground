@@ -31,15 +31,25 @@ Additional requests: ``{"id", "op": "hello", "protocol": 2, "mode": <mode>}`` (a
 world-model mode only, ``{"id", "op": "end_episode", "obs": <json>}`` (the final observation of
 an episode). In world-model mode ``act`` replies add ``"meta"`` (confidence, escalate and the
 ADR-0014 world-model fields, see :data:`META_SCHEMA`) and ``"scored"`` (at most
-:data:`MAX_SCORED` prediction records from the agent's own scoring of earlier predictions, see
+:data:`MAX_SCORED` prediction record from the agent's own scoring of the previous prediction, see
 :data:`SCORED_SCHEMA`); ``end_episode`` replies carry ``"scored"``. All of it is validated by the
 host against strict schemas with size caps; anything else is a protocol violation and the
-worker is killed. The prediction records are **agent-reported**: the host cannot recompute them
-(it does not know the agent's state space), so treat them as self-assessed.
+worker is killed.
+
+Prediction records are **agent-reported**. The host does not know the agent's state space, so it
+cannot check that the vectors are true, but it limits what they can do: at most one record per
+reply, accepted only when a prediction is pending (no duplicates), ``episode`` and ``step``
+stamped by the host, ``error`` recomputed by the host from the vectors (a mismatch is a
+violation), only finite non-empty equal-length vectors (version-2 replies are parsed with
+``finite_only``; version-1 replies are parsed as before, so a version-1 agent may still return
+``NaN``), at most :data:`MAX_LOG_RECORDS` records and :data:`MAX_LOG_BYTES` estimated bytes per
+run (later records are dropped and an event recorded), and vectors kept only for the first
+:data:`MAX_VECTOR_RECORDS` records. Exported records carry ``"source": "agent-reported"``.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 import os
@@ -59,6 +69,7 @@ from provingground.adapters.world_model import (
     ActionWithMeta,
     PredictionRecord,
     WorldModelAdapter,
+    rms_error,
 )
 from provingground.core import Action, Observation
 
@@ -71,7 +82,15 @@ MAX_VECTOR = 4096
 """Longest predicted/observed state vector accepted in metadata. **[VALIDATE]**."""
 MAX_PAYLOAD_BYTES = 16_384
 """Largest serialised ``predicted_outcome.payload`` accepted. **[VALIDATE]**."""
-MAX_SCORED = 4
+MAX_SCORED = 1
+"""At most one scored record per ``act`` or ``end_episode`` reply."""
+MAX_LOG_RECORDS = 100_000
+"""Per-run cap on prediction records kept host-side for an isolated agent. **[VALIDATE]**."""
+MAX_LOG_BYTES = 16 * 1024 * 1024
+"""Per-run cap on the estimated size of those records (vectors included). **[VALIDATE]**."""
+MAX_VECTOR_RECORDS = 1000
+"""Only the first records of a run keep their vectors; later ones keep scalars only
+(a bounded sample). **[VALIDATE]**."""
 
 REQUEST_SCHEMA: dict[str, Any] = {
     "oneOf": [
@@ -122,6 +141,7 @@ REQUEST_SCHEMA = {"oneOf": [*REQUEST_SCHEMA["oneOf"], *_REQUEST_V2]}  # additive
 
 _UNIT = {"type": "number", "minimum": 0, "maximum": 1}
 _VECTOR = {"type": "array", "maxItems": MAX_VECTOR, "items": {"type": "number"}}
+_VECTOR_NONEMPTY = {**_VECTOR, "minItems": 1}
 META_SCHEMA: dict[str, Any] = {
     "description": "Metadata returned with an action by a world-model worker (protocol 2).",
     "type": "object",
@@ -161,12 +181,11 @@ META_SCHEMA: dict[str, Any] = {
     },
 }
 SCORED_SCHEMA: dict[str, Any] = {
-    "description": "One scored one-step prediction (PredictionRecord) from a world-model worker.",
+    "description": "One scored one-step prediction from a world-model worker. The host stamps "
+    "episode and step itself and recomputes `error`; the record is agent-reported.",
     "type": "object",
     "additionalProperties": False,
     "required": [
-        "episode",
-        "step",
         "predicted",
         "observed",
         "error",
@@ -174,10 +193,8 @@ SCORED_SCHEMA: dict[str, Any] = {
         "horizon_steps",
     ],
     "properties": {
-        "episode": {"type": "integer", "minimum": 0, "maximum": 2**53},
-        "step": {"type": "integer", "minimum": 0, "maximum": 2**53},
-        "predicted": _VECTOR,
-        "observed": _VECTOR,
+        "predicted": _VECTOR_NONEMPTY,
+        "observed": _VECTOR_NONEMPTY,
         "error": {"type": "number", "minimum": 0},
         "uncertainty": _UNIT,
         "horizon_steps": {"type": "integer", "minimum": 1, "maximum": 1000000},
@@ -270,7 +287,10 @@ def serve(
         assert wm is not None
         fresh = wm.export_prediction_log()[sent_scored:]
         sent_scored += len(fresh)
-        return fresh[-MAX_SCORED:]
+        # The host stamps episode and step itself.
+        return [{k: v for k, v in r.items() if k not in ("episode", "step")} for r in fresh][
+            -MAX_SCORED:
+        ]
 
     validator = jsonschema.Draft202012Validator(REQUEST_SCHEMA)
     while True:
@@ -364,6 +384,8 @@ class ProcessAgent(AgentAdapter):
     """
 
     adapter = "gymnasium-policy"
+    _finite_only = False
+    """Version-1 replies are parsed as before (``NaN`` accepted); world-model replies are not."""
 
     def __init__(
         self,
@@ -477,7 +499,7 @@ class ProcessAgent(AgentAdapter):
         try:
             # Bounded depth: a deeply nested reply must be a protocol violation, never a
             # RecursionError that aborts the run.
-            resp = loads_bounded(line)
+            resp = loads_bounded(line, finite_only=self._finite_only)
             self._validator.validate(resp)
         except (ValueError, RecursionError, jsonschema.ValidationError):
             raise self._violation("agent worker sent a malformed reply") from None
@@ -529,6 +551,7 @@ class ProcessWorldModelAgent(ProcessAgent):
     """
 
     adapter = "plugin"
+    _finite_only = True  # NaN / Infinity anywhere in a version-2 reply is a protocol violation
 
     def __init__(
         self,
@@ -544,6 +567,15 @@ class ProcessWorldModelAgent(ProcessAgent):
         self.escalation_encoder = escalation_encoder
         self.prediction_log: list[PredictionRecord] = []
         self.last_meta: ActionWithMeta | None = None
+        self.events: list[dict[str, Any]] = []
+        self.dropped_records = 0
+        self._episode = -1
+        self._acts = 0
+        self._pending = False
+        self._log_bytes = 0
+        self._err_sum = 0.0
+        self._err_n = 0
+        self._err_by_episode: dict[int, tuple[float, int]] = {}
         try:
             resp = self._call(
                 {"op": "hello", "protocol": PROTOCOL_VERSION, "mode": MODE_WORLD_MODEL}
@@ -571,19 +603,68 @@ class ProcessWorldModelAgent(ProcessAgent):
         except (ValueError, TypeError, KeyError, jsonschema.ValidationError):
             raise self._violation("agent worker sent invalid world-model metadata") from None
 
-    def _take_scored(self, raw: Any) -> None:
+    def _take_scored(self, raw: Any, step: int) -> None:
+        """Take the (at most one) record the worker scored for the previous prediction.
+
+        The host stamps ``episode`` and ``step``, rejects a record when no prediction is
+        pending (so a duplicate is impossible), recomputes the error from the vectors and
+        rejects a mismatch, and applies the per-run caps. Vectors are kept only for the first
+        :data:`MAX_VECTOR_RECORDS` records; later ones keep scalars (a bounded sample).
+        """
+        if not raw:
+            return
+        if not self._pending:
+            raise self._violation("agent worker sent a prediction record with none pending")
+        self._pending = False
         try:
-            records = [PredictionRecord.from_dict(r) for r in (raw or ())]
-            for r in records:
-                if len(r.predicted) != len(r.observed):
-                    raise ValueError("vector lengths differ")
-                if not math.isfinite(r.error) or (
-                    r.horizon_ms is not None and not math.isfinite(r.horizon_ms)
-                ):
-                    raise ValueError("non-finite number")
-        except (ValueError, TypeError, KeyError):
+            doc = raw[0]
+            predicted = tuple(float(v) for v in doc["predicted"])
+            observed = tuple(float(v) for v in doc["observed"])
+            if len(predicted) != len(observed) or not predicted:
+                raise ValueError("vector lengths differ or are empty")
+            if not all(math.isfinite(v) for v in (*predicted, *observed)):
+                raise ValueError("non-finite vector")
+            error = rms_error(predicted, observed)  # computed by the host, not trusted
+            claimed = float(doc["error"])
+            if not math.isfinite(claimed) or abs(claimed - error) > 1e-9 * max(1.0, error):
+                raise ValueError("claimed error does not match the vectors")
+            uncertainty = float(doc["uncertainty"])
+            horizon_ms = doc.get("horizon_ms")
+            record = PredictionRecord(
+                episode=max(self._episode, 0),
+                step=step,
+                predicted=predicted,
+                observed=observed,
+                error=error,
+                uncertainty=uncertainty,
+                horizon_steps=int(doc["horizon_steps"]),
+                horizon_ms=None if horizon_ms is None else float(horizon_ms),
+                adaptation_mode=doc.get("adaptation_mode"),
+                adaptation_updates=doc.get("adaptation_updates"),
+            )
+        except (ValueError, TypeError, KeyError, IndexError):
             raise self._violation("agent worker sent an invalid prediction record") from None
-        self.prediction_log.extend(records)
+        total, n = self._err_by_episode.get(self._episode, (0.0, 0))
+        self._err_by_episode[self._episode] = (total + error, n + 1)
+        self._err_sum += error
+        self._err_n += 1
+        keep_vectors = len(self.prediction_log) < MAX_VECTOR_RECORDS
+        if not keep_vectors:
+            record = dataclasses.replace(record, predicted=(), observed=())
+        size = 200 + (16 * len(predicted) if keep_vectors else 0)
+        if len(self.prediction_log) >= MAX_LOG_RECORDS or self._log_bytes + size > MAX_LOG_BYTES:
+            if not self.dropped_records:
+                self.events.append(
+                    {
+                        "event": "prediction_log_cap",
+                        "records": len(self.prediction_log),
+                        "estimated_bytes": self._log_bytes,
+                    }
+                )
+            self.dropped_records += 1
+            return
+        self._log_bytes += size
+        self.prediction_log.append(record)
 
     # -- Agent protocol -------------------------------------------------------------------
     def act(self, observation: Observation) -> Action:
@@ -591,7 +672,9 @@ class ProcessWorldModelAgent(ProcessAgent):
         if "action" not in resp:
             raise AgentError("agent worker reply has no action")
         meta = self._parse_meta(resp["action"], resp.get("meta"))
-        self._take_scored(resp.get("scored"))
+        self._take_scored(resp.get("scored"), self._acts - 1)
+        self._acts += 1
+        self._pending = True
         self.last_meta = meta
         usage: dict[str, float] = {}
         if meta.confidence is not None:
@@ -610,14 +693,39 @@ class ProcessWorldModelAgent(ProcessAgent):
     def end_episode(self, final_obs: Observation) -> None:
         """Send the final observation of an episode (the runner calls this)."""
         resp = self._call({"op": "end_episode", "obs": final_obs})
-        self._take_scored(resp.get("scored"))
+        self._take_scored(resp.get("scored"), self._acts - 1)
+        self._pending = False
+
+    def reset(self, seed: int) -> None:
+        super().reset(seed)
+        self._episode += 1
+        self._acts = 0
+        self._pending = False
 
     def export_prediction_log(self) -> list[dict[str, Any]]:
-        return [r.to_dict() for r in self.prediction_log]
+        """The kept records as dicts, each marked ``"source": "agent-reported"``.
+
+        Keep these apart from anything the host computed itself: the vectors come from the
+        agent (the host recomputed ``error`` from them, which only checks consistency, not
+        truth). ``vectors_kept`` is false for records past the bounded sample. Records dropped
+        by the per-run caps are counted in :attr:`dropped_records` and :attr:`events`.
+        """
+        return [
+            {
+                **r.to_dict(),
+                "source": "agent-reported",
+                "vectors_kept": bool(r.predicted),
+            }
+            for r in self.prediction_log
+        ]
 
     def mean_prediction_error(self, episode: int | None = None) -> float | None:
-        errs = [r.error for r in self.prediction_log if episode is None or r.episode == episode]
-        return sum(errs) / len(errs) if errs else None
+        """Mean one-step error over all scored records, including any dropped by the caps
+        (agent-reported vectors, host-recomputed error)."""
+        if episode is None:
+            return self._err_sum / self._err_n if self._err_n else None
+        total, n = self._err_by_episode.get(episode, (0.0, 0))
+        return total / n if n else None
 
 
 if __name__ == "__main__":  # pragma: no cover

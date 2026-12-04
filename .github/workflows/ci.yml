@@ -48,6 +48,26 @@ jobs:
           uv run pg validate /tmp/manip.json
           uv run pg validate /tmp/pp.json
           uv run pg validate /tmp/loco.json
+  docker-sandbox:
+    # Pull requests only (it builds an image): one real container in world-model mode, with
+    # --network none (the DockerBackend default), a read-only root and dropped capabilities.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@v7
+        with: { python-version: "3.12" }
+      - run: uv sync --python 3.12
+      - run: docker build --build-arg EXTRAS='[gym]' -f docker/Dockerfile -t provingground:gym .
+      - name: invalid EXTRAS is refused
+        run: "! docker build --build-arg EXTRAS='[gym];id' -f docker/Dockerfile -t provingground:bad ."
+      - run: |
+          uv run pg run gridworld-demo --backend docker --docker-image provingground:gym \
+            --adapter world-model --agent examples/toy_world_model_agent.py --episodes 2 \
+            --out /tmp/wm-docker.json
+          uv run pg validate /tmp/wm-docker.json
   docs:
     runs-on: ubuntu-latest
     steps:

@@ -44,11 +44,15 @@ def _fake_worker(tmp_path: Path, act_reply: str, extra: str = "") -> Path:
     script.write_text(
         "import json, sys\n"
         f"{extra}\n"
+        "G = {'n': 0}\n"
         "for line in sys.stdin:\n"
         "    req = json.loads(line)\n"
+        "    if req['op'] == 'reset':\n"
+        "        G['n'] = 0\n"
         "    if req['op'] == 'hello':\n"
         "        out = {'id': req['id'], 'ok': True, 'protocol': 2, 'mode': 'world-model'}\n"
         "    elif req['op'] == 'act':\n"
+        "        n = G['n']; G['n'] += 1\n"
         f"        out = {{'id': req['id'], 'ok': True, 'action': 1, **({act_reply})}}\n"
         "    else:\n"
         "        out = {'id': req['id'], 'ok': True}\n"
@@ -74,7 +78,10 @@ def test_world_model_agent_runs_isolated_and_matches_in_process() -> None:
         isolated.close()
     local = WorldModelFileAdapter(str(TOY))
     sc_local = Runner(loaded.suite, local, suite_hash=loaded.sha256, episodes=3).run()
-    assert remote_log and remote_log == local.export_prediction_log()
+    strip = ("source", "vectors_kept")  # host-added markers; the numbers must be identical
+    stripped = [{k: v for k, v in r.items() if k not in strip} for r in remote_log]
+    assert remote_log and stripped == local.export_prediction_log()
+    assert all(r["source"] == "agent-reported" and r["vectors_kept"] for r in remote_log)
     assert deterministic_view(sc) == deterministic_view(sc_local)
     assert isolated.mean_prediction_error() == local.mean_prediction_error()
     assert isolated.mean_prediction_error(episode=999) is None
@@ -82,28 +89,137 @@ def test_world_model_agent_runs_isolated_and_matches_in_process() -> None:
     assert max(r["step"] for r in remote_log) > 0
 
 
+REC = (
+    "{'predicted': [1.0], 'observed': [2.0], 'error': 1.0, 'uncertainty': 0.1,"
+    " 'horizon_steps': 1, 'horizon_ms': None, 'adaptation_mode': 'frozen',"
+    " 'adaptation_updates': 0}"
+)
+
+
 def test_meta_usage_and_escalation_encoder(tmp_path: Path) -> None:
     meta = (
         "{'meta': {'escalate': True, 'confidence': 0.25, 'world_model': {'model_uncertainty': 0.5,"
         " 'adaptation_state': {'mode': 'online', 'updates': 3}, 'predicted_outcome':"
         " {'uncertainty': 0.1, 'state': [1.0, 2.0], 'payload': {'k': 1}, 'horizon_steps': 2,"
-        " 'horizon_ms': 40.0}}}, 'scored': [{'episode': 0, 'step': 0, 'predicted': [1.0],"
-        " 'observed': [2.0], 'error': 1.0, 'uncertainty': 0.1, 'horizon_steps': 1,"
-        " 'horizon_ms': None, 'adaptation_mode': 'frozen', 'adaptation_updates': 0}]}"
+        " 'horizon_ms': 40.0}}}, 'scored': [" + REC + "] if n else []}"
     )
     a = _host(_fake_worker(tmp_path, meta), escalation_encoder=lambda act, esc: [act, esc])
     try:
-        assert a.act({}) == [1, True]
+        a.reset(0)
+        assert a.act({}) == [1, True]  # first act: nothing pending, nothing scored
         assert a.usage() == {"confidence": 0.25, "model_uncertainty": 0.5}
+        a.act({})  # scores the first prediction
         assert a.last_meta is not None and a.last_meta.escalate is True
         assert a.last_meta.world_model is not None
         assert a.last_meta.world_model.adaptation_state is not None
         assert a.last_meta.world_model.adaptation_state.updates == 3
-        assert a.prediction_log[0].error == 1.0 and a.prediction_log[0].adaptation_mode == "frozen"
-        a.end_episode({})  # fake worker answers ok without "scored": nothing added
+        rec = a.prediction_log[0]
+        assert (rec.episode, rec.step, rec.error, rec.adaptation_mode) == (0, 0, 1.0, "frozen")
+        a.end_episode({})  # the fake answers ok without "scored": nothing added
         assert len(a.prediction_log) == 1
+        assert a.export_prediction_log()[0]["source"] == "agent-reported"
     finally:
         a.close()
+
+
+def _acts(a: ProcessWorldModelAgent, n: int) -> None:
+    for _ in range(n):
+        a.act({})
+
+
+def _meta(extra: str = "") -> str:
+    return "{'meta': {'escalate': False}" + (", 'scored': " + extra if extra else "") + "}"
+
+
+def test_host_stamps_episode_and_step_and_recomputes_error(tmp_path: Path) -> None:
+    a = _host(_fake_worker(tmp_path, _meta("[" + REC + "] if n else []")))
+    try:
+        a.reset(0)
+        _acts(a, 3)
+        a.reset(1)  # a new episode: nothing is pending any more
+        _acts(a, 2)
+        assert [(r.episode, r.step) for r in a.prediction_log] == [(0, 0), (0, 1), (1, 0)]
+        assert a.mean_prediction_error() == 1.0 and a.mean_prediction_error(episode=1) == 1.0
+    finally:
+        a.close()
+
+
+@pytest.mark.parametrize(
+    "scored",
+    [
+        "[" + REC + "]",  # a record on the very first act: nothing is pending
+        "[" + REC + ", " + REC + "] if n else []",  # two records for one prediction
+        "[{**" + REC + ", 'error': 0.0}] if n else []",  # claimed error does not match
+        "[{**" + REC + ", 'error': float('nan')}] if n else []",
+        "[{**" + REC + ", 'predicted': [float('nan')]}] if n else []",
+        "[{**" + REC + ", 'observed': [float('inf')]}] if n else []",
+        "[{**" + REC + ", 'predicted': []}] if n else []",
+        "[{**" + REC + ", 'episode': 0, 'step': 0}] if n else []",  # the host stamps these
+    ],
+)
+def test_invalid_scored_records_are_violations(tmp_path: Path, scored: str) -> None:
+    a = _host(_fake_worker(tmp_path, _meta(scored)))
+    try:
+        a.reset(0)
+        with pytest.raises(AgentError):
+            _acts(a, 3)
+        assert a.proc.poll() is not None and a.prediction_log == []
+    finally:
+        a.close()
+
+
+def test_non_finite_numbers_anywhere_in_a_v2_reply_are_violations(tmp_path: Path) -> None:
+    for reply in (
+        "{'meta': {'escalate': False, 'world_model': {'predicted_outcome': {'uncertainty': 0.1,"
+        " 'payload': {'x': float('nan')}}}}}",
+        "{'meta': {'escalate': False, 'world_model': {'predicted_outcome': {'uncertainty': 0.1,"
+        " 'payload': {'x': 1e999}}}}}",
+    ):
+        a = _host(_fake_worker(tmp_path, reply))
+        try:
+            with pytest.raises(AgentError):
+                a.act({})
+        finally:
+            a.close()
+
+
+def test_version_1_replies_are_still_parsed_as_before(tmp_path: Path) -> None:
+    nan_agent = tmp_path / "nan_agent.py"
+    nan_agent.write_text("def act(obs):\n    return float('nan')\n")
+    p = ProcessAgent([sys.executable, "-m", "provingground.worker", str(nan_agent)], str(nan_agent))
+    try:
+        got = p.act({})
+        assert got != got  # NaN was accepted, as in version 1 (byte-compatible)
+    finally:
+        p.close()
+
+
+def test_prediction_log_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from provingground import worker
+
+    monkeypatch.setattr(worker, "MAX_LOG_RECORDS", 3)
+    monkeypatch.setattr(worker, "MAX_VECTOR_RECORDS", 1)
+    a = _host(_fake_worker(tmp_path, _meta("[" + REC + "] if n else []")))
+    try:
+        a.reset(0)
+        _acts(a, 8)  # 7 scored records
+        assert len(a.prediction_log) == 3 and a.dropped_records == 4
+        assert [e["event"] for e in a.events] == ["prediction_log_cap"]  # reported once
+        kept = a.export_prediction_log()
+        assert [r["vectors_kept"] for r in kept] == [True, False, False]
+        assert kept[1]["predicted"] == [] and kept[1]["error"] == 1.0  # scalars survive
+        assert a.mean_prediction_error() == 1.0  # includes the dropped records
+    finally:
+        a.close()
+    monkeypatch.setattr(worker, "MAX_LOG_RECORDS", 100_000)
+    monkeypatch.setattr(worker, "MAX_LOG_BYTES", 300)  # the byte cap alone also stops growth
+    b = _host(_fake_worker(tmp_path, _meta("[" + REC + "] if n else []")))
+    try:
+        b.reset(0)
+        _acts(b, 6)
+        assert len(b.prediction_log) == 1 and b.dropped_records == 4
+    finally:
+        b.close()
 
 
 # -- strict validation: any deviation is a protocol violation ---------------------------------
@@ -130,7 +246,7 @@ GOOD = "'escalate': False"
         " 'updates': 0}}}}",
         "{'meta': {" + GOOD + ", 'world_model': {'adaptation_state': {'mode': 'online',"
         " 'updates': -1}}}}",
-        "{'meta': {" + GOOD + "}, 'scored': [{'episode': 0}]}",
+        "{'meta': {" + GOOD + "}, 'scored': [{'predicted': [1.0]}]}",
         "{'meta': {" + GOOD + "}, 'scored': [{'episode': 0, 'step': 0, 'predicted': [1.0],"
         " 'observed': [1.0, 2.0], 'error': 0.0, 'uncertainty': 0.1, 'horizon_steps': 1}]}",
         "{'meta': {" + GOOD + "}, 'scored': [{'episode': 0, 'step': 0, 'predicted': [1.0],"
