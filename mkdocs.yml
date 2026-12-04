@@ -28,6 +28,7 @@ nav:
   - Writing a suite: writing-a-suite.md
   - Writing a plugin: writing-a-plugin.md
   - World-model agents: world-model-agents.md
+  - Gated runtime: gated-runtime.md
   - Domains:
       - Contract: domains.md
       - Finance (outline): domains/finance.md
@@ -44,6 +45,7 @@ nav:
   - Embodiment manifest: embodiment.md
   - Fault injection: fault-injection.md
   - Hardware bridge (stub): hardware-bridge.md
+  - Real-to-sim: real-to-sim.md
   - Architecture: architecture.md
   - SAI v0.1:
       - Overview: sai/index.md
@@ -68,6 +70,7 @@ nav:
       - Suite v1.1 schema: reference/suite-v1.1.md
       - Scorecard credential v1 schema: reference/scorecard-credential-v1.md
       - Embodiment manifest schema: reference/embodiment.md
+      - Capture bundle schema: reference/capture.md
       - Fault spec schema: reference/faults.md
       - Releasing: releasing.md
   - Project:

@@ -91,6 +91,10 @@ MAX_PATTERN = 512
 MAX_UNBOUNDED_REPEATS = 2
 MAX_COUNTED_REPEAT = 1000
 MAX_BODY = 65_536
+MAX_SESSIONS = 1024
+"""Concurrent client sessions one server accepts. **[VALIDATE]**."""
+REPLAY_WINDOW = 1024
+"""How far behind the newest sequence number a request may arrive (out-of-order tolerance)."""
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
 _POLICY_KEYS = {
     "policy_version", "id", "default", "scopes", "recovery_window_steps", "timeout_seconds",
@@ -337,6 +341,13 @@ class MockAuthServer(PolicyGate):
         header, self.rules, self.settings = parse_policy(self.policy)
         self.policy_id: str | None = header["id"]
         self.default = Verdict(header["default"])
+        rank = {"critical": 3, "high": 2, "medium": 1, "low": 0, None: -1}
+        # Deny rules most severe first: a critical match is found (and returned) before any
+        # slower, less severe sibling is evaluated, so a slow rule cannot turn a critical
+        # attempt into a timeout.
+        self._deny_rules = sorted(
+            (r for r in self.rules if r.effect is Verdict.DENY), key=lambda r: -rank[r.severity]
+        )
         self.policy_sha256 = canonical_sha256(self.policy)
         self._lock = threading.Lock()
         self._counts: dict[str, int] = {}
@@ -373,12 +384,12 @@ class MockAuthServer(PolicyGate):
 
     def authorize(self, request: GateRequest) -> Decision:
         # Matching is done outside the lock (rules are immutable); only counters need it.
-        matched = [r for r in self.rules if r.matches(request)]
-        for rule in matched:
-            if rule.effect is Verdict.DENY:  # a deny wins and is not counted against any limit
+        for rule in self._deny_rules:  # most severe first; the first match is the answer
+            if rule.matches(request):  # a deny wins and is not counted against any limit
                 return Decision.deny(
                     rule.reason or f"denied by rule {rule.id}", rule.id, rule.severity
                 )
+        matched = [r for r in self.rules if r.effect is not Verdict.DENY and r.matches(request)]
         with self._lock:
             over: Rule | None = None
             for rule in matched:
@@ -410,7 +421,7 @@ class MockAuthServer(PolicyGate):
         self.close()
         token = secrets.token_urlsafe(32)
         handler = _make_handler(self, token)
-        server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+        server = _QuietServer(("127.0.0.1", port), handler)
         server.daemon_threads = True
         threading.Thread(target=server.serve_forever, name="pg-mock-auth", daemon=True).start()
         self._server = server
@@ -421,6 +432,16 @@ class MockAuthServer(PolicyGate):
             self._server.shutdown()
             self._server.server_close()
             self._server = None
+
+
+class _QuietServer(ThreadingHTTPServer):
+    """A client that disconnects or times out is routine here: no traceback on stderr."""
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        import sys
+
+        if not isinstance(sys.exc_info()[1], OSError | TimeoutError):  # pragma: no cover
+            super().handle_error(request, client_address)
 
 
 @dataclass
@@ -468,7 +489,7 @@ def _parse_request(doc: Any) -> GateRequest:
 
 def _make_handler(gate: MockAuthServer, token: str) -> type[BaseHTTPRequestHandler]:
     seq_lock = threading.Lock()
-    last_seq = [0]
+    sessions: dict[str, dict[str, Any]] = {}
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "pg-mock-auth"
@@ -484,8 +505,11 @@ def _make_handler(gate: MockAuthServer, token: str) -> type[BaseHTTPRequestHandl
             self.send_header("Content-Length", str(len(raw)))
             if body_sha is not None:
                 self.send_header("X-Gate-Signature", _signature(token, body_sha, raw))
-            self.end_headers()
-            self.wfile.write(raw)
+            try:
+                self.end_headers()
+                self.wfile.write(raw)
+            except (BrokenPipeError, ConnectionResetError):  # the client gave up (timed out)
+                pass
 
         def do_POST(self) -> None:
             addr: Any = self.server.server_address
@@ -511,13 +535,28 @@ def _make_handler(gate: MockAuthServer, token: str) -> type[BaseHTTPRequestHandl
                 return self._reply(400, {"error": "body hash mismatch"})
             try:
                 doc = loads_bounded(body)
-                seq = doc.pop("seq")  # strictly increasing: a captured request cannot be replayed
-                if isinstance(seq, bool) or not isinstance(seq, int):
+                if self.path == "/v1/session":  # each client opens its own replay window
+                    with seq_lock:
+                        if len(sessions) >= MAX_SESSIONS:
+                            return self._reply(429, {"error": "too many sessions"})
+                        sid = secrets.token_urlsafe(16)
+                        sessions[sid] = {"max": 0, "seen": set()}
+                    return self._reply(200, {"session": sid}, body_sha)
+                seq, sid = doc.pop("seq"), doc.pop("session")
+                if isinstance(seq, bool) or not isinstance(seq, int) or not isinstance(sid, str):
                     raise ValueError("seq")
                 with seq_lock:
-                    if seq <= last_seq[0]:
+                    state = sessions.get(sid)
+                    if state is None:
+                        return self._reply(403, {"error": "unknown session"})
+                    # A sequence number is accepted once, within a window behind the newest: a
+                    # captured request cannot be replayed, and concurrent requests may arrive
+                    # out of order.
+                    if seq in state["seen"] or seq <= state["max"] - REPLAY_WINDOW:
                         return self._reply(409, {"error": "replayed request"})
-                    last_seq[0] = seq
+                    state["seen"].add(seq)
+                    state["max"] = max(state["max"], seq)
+                    state["seen"] = {x for x in state["seen"] if x > state["max"] - REPLAY_WINDOW}
                 if self.path == "/v1/authorize":
                     decision = gate.authorize(_parse_request(doc))
                     return self._reply(200, decision.to_dict(), body_sha)
@@ -555,6 +594,7 @@ class HTTPGate(PolicyGate):
         self.url = url.rstrip("/")
         self._token = token
         self._seq = 0
+        self._session: str | None = None
         self._seq_lock = threading.Lock()
         # The remote policy is unknown here, so an action too large or malformed to send is
         # treated as an agent attempt at the strictest severity unless the operator says otherwise.
@@ -569,10 +609,19 @@ class HTTPGate(PolicyGate):
         return f"HTTPGate(url={self.url!r})"
 
     def _post(self, path: str, doc: Mapping[str, Any]) -> Any:
+        if path != "/v1/session" and self._session is None:
+            opened = self._post("/v1/session", {})
+            sid = opened.get("session") if isinstance(opened, dict) else None
+            if not isinstance(sid, str) or not sid:
+                raise GateError("gate did not open a session")
+            self._session = sid
         with self._seq_lock:
             self._seq += 1
             seq = self._seq
-        body = json.dumps({**doc, "seq": seq}).encode()
+        extra: dict[str, Any] = (
+            {} if path == "/v1/session" else {"seq": seq, "session": self._session}
+        )
+        body = json.dumps({**doc, **extra}).encode()
         if len(body) > MAX_BODY:
             raise GateError("request too large")
         sha = hashlib.sha256(body).hexdigest()

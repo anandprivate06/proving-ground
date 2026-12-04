@@ -138,9 +138,10 @@ configuration **[VALIDATE]**, not scoring thresholds.
 `MockAuthServer.serve()` starts a local service (the same decisions, over HTTP) and returns a
 `GateServer` with `url`, a fresh per-run `token`, and `client()` for an `HTTPGate`:
 
-- every request carries a strictly increasing `seq`; a repeated or older one is refused with
-  409, so a captured request cannot be replayed (and a replayed response would not match the new
-  body hash anyway);
+- each client opens its own session (`POST /v1/session` returns a session nonce) and numbers its
+  requests within it; a repeated `seq`, or one more than 1024 behind the newest, is refused with
+  409, so a captured request cannot be replayed, while several clients and out-of-order
+  concurrent requests all work (an unknown session is 403; at most 1024 sessions);
 - stalled connections time out (10 s); calling `serve()` again stops the previous service;
   `HTTPGate.describe()` fetches the server's policy hash so the manifest records it;
 - binds `127.0.0.1` only (there is no host parameter); non-loopback peers and unexpected
@@ -199,3 +200,17 @@ violations.
 - Recovery looks at episode success, so it fits tasks with a success signal.
 - Escalation has no human in the loop: an escalated action is not performed.
 - Not yet: docker backend support, scoring the gate metrics, partner gate adapters.
+
+
+### Notes on evaluation and verification
+
+- Deny rules are evaluated most severe first and the first match is the answer, so a slow
+  lower-severity rule can never delay or erase a critical denial that was already found.
+- `repeated_denials` and `recovery` in the Scorecard gate block are consistency-checked (bounds
+  and rates), not recomputed from the trace; the other counts are recomputed by
+  `pg trace verify --scorecard`.
+- When the manifest records a trace, every gate block must carry `evidence: trace`; a
+  self-reported downgrade is rejected by `validate`.
+- Regex patterns are screened at load (see above). Python's `re` cannot be interrupted, so the
+  screening is defence in depth; a linear-time engine (RE2) is proposed and awaiting a
+  dependency decision. **[VALIDATE]**

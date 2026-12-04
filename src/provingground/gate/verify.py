@@ -6,6 +6,8 @@ scenario's recorded ``gate:*`` safety violations (``scorecard.validate`` runs it
 :func:`check_gate_against_trace` recomputes the counts from the ``gate_decision`` events of the
 hash-chained trace (``pg trace verify --scorecard`` runs it). A block with ``evidence:
 self-reported`` has no trace behind it and can only be checked for consistency.
+``repeated_denials`` and ``recovery`` are only consistency-checked (bounds and rates), not
+recomputed from the trace; the other counts are recomputed.
 """
 
 from __future__ import annotations
@@ -74,8 +76,12 @@ def check_gate_block(scorecard: Mapping[str, Any]) -> None:
         )
         if critical != g["critical_denials"]:
             raise _bad(where, "critical_denials != the gate:* critical violations of the result")
-        if g.get("evidence") == "trace" and "trace" not in (scorecard.get("manifest") or {}):
+        trace = (scorecard.get("manifest") or {}).get("trace")
+        if g.get("evidence") == "trace" and trace is None:
             raise _bad(where, "evidence is 'trace' but the manifest records no trace")
+        if trace is not None and not trace.get("truncated") and g.get("evidence") != "trace":
+            # No downgrade: a run that has a (complete) trace cannot call its numbers unbacked.
+            raise _bad(where, "the manifest records a trace, so evidence must be 'trace'")
 
 
 def check_gate_against_trace(

@@ -246,6 +246,7 @@ def test_scorecard_v1_1_is_v1_plus_the_ladder_and_the_embodiment_block() -> None
             ("properties", "manifest", "properties", "embodiment"),
             ("properties", "manifest", "properties", "gate"),  # ADR-0021
             ("properties", "results", "items", "properties", "gate"),  # ADR-0021
+            ("properties", "manifest", "properties", "scene"),
             ("properties", "subsystem"),
             (*eo, "properties", "episode"),
             ("properties", "results", "items", "properties", "shift_levels"),

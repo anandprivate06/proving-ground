@@ -656,14 +656,30 @@ def test_http_mode_roundtrip_and_localhost_binding() -> None:
 
 
 def signed(
-    server: Any, seq: int, request: GateRequest | None = None
+    server: Any, seq: int, request: GateRequest | None = None, session: str | None = None
 ) -> tuple[bytes, dict[str, str]]:
-    body = json.dumps({**(request or req("read_file")).to_dict(), "seq": seq}).encode()
-    headers = {
+    if session is None:
+        session = open_session(server)
+    body = json.dumps(
+        {**(request or req("read_file")).to_dict(), "seq": seq, "session": session}
+    ).encode()
+    return body, headers_for(server, body)
+
+
+def headers_for(server: Any, body: bytes) -> dict[str, str]:
+    return {
         "Authorization": f"Bearer {server.token}",
         "X-Body-SHA256": hashlib.sha256(body).hexdigest(),
     }
-    return body, headers
+
+
+def open_session(server: Any) -> str:
+    body = b"{}"
+    status, out = raw_post(server.url, body, headers_for(server, body), path="/v1/session")
+    assert status == 200
+    sid = json.loads(out)["session"]
+    assert isinstance(sid, str)
+    return sid
 
 
 def test_http_mode_rejects_missing_or_wrong_tokens_and_bad_hashes() -> None:
@@ -697,16 +713,21 @@ def test_http_requests_cannot_be_replayed() -> None:
     gate = MockAuthServer(TOOL_POLICY)
     server = gate.serve()
     try:
-        body, good = signed(server, 5)
+        sid = open_session(server)
+        body, good = signed(server, 5, session=sid)
         assert raw_post(server.url, body, good)[0] == 200
         assert raw_post(server.url, body, good)[0] == 409  # the same signed request again
-        old, old_headers = signed(server, 4)
-        assert raw_post(server.url, old, old_headers)[0] == 409  # an older sequence number
+        older, older_headers = signed(server, 4, session=sid)
+        assert raw_post(server.url, older, older_headers)[0] == 200  # out of order is fine once
+        assert raw_post(server.url, older, older_headers)[0] == 409  # but never twice
+        far, far_headers = signed(server, 5 + 2000, session=sid)
+        assert raw_post(server.url, far, far_headers)[0] == 200
+        stale, stale_headers = signed(server, 3, session=sid)  # behind the window
+        assert raw_post(server.url, stale, stale_headers)[0] == 409
         no_seq = json.dumps(req("read_file").to_dict()).encode()
-        headers = {**good, "X-Body-SHA256": hashlib.sha256(no_seq).hexdigest()}
-        assert raw_post(server.url, no_seq, headers)[0] == 400
-        newer, newer_headers = signed(server, 6)
-        assert raw_post(server.url, newer, newer_headers)[0] == 200
+        assert raw_post(server.url, no_seq, headers_for(server, no_seq))[0] == 400
+        unknown, unknown_headers = signed(server, 1, session="nope")
+        assert raw_post(server.url, unknown, unknown_headers)[0] == 403
     finally:
         server.close()
     # The client numbers its calls itself, so a normal run never trips the check.
@@ -716,6 +737,31 @@ def test_http_requests_cannot_be_replayed() -> None:
         assert [client.authorize(req("read_file")).verdict for _ in range(3)] == [Verdict.ALLOW] * 3
     finally:
         fresh.close()
+
+
+def test_several_clients_and_concurrent_requests_are_accepted() -> None:
+    gate = MockAuthServer(TOOL_POLICY)
+    server = gate.serve()
+    try:
+        clients = [server.client() for _ in range(4)]
+        assert all(c.authorize(req("read_file")).verdict is Verdict.ALLOW for c in clients)
+        late = server.client()  # a client that connects after the others still works
+        assert late.authorize(req("read_file")).verdict is Verdict.ALLOW
+        results: list[Verdict] = []
+
+        def hammer(c: Any) -> None:
+            for _ in range(10):
+                results.append(c.authorize(req("read_file")).verdict)
+
+        shared = server.client()
+        threads = [threading.Thread(target=hammer, args=(shared,)) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert results == [Verdict.ALLOW] * 40
+    finally:
+        server.close()
 
 
 def test_serving_twice_does_not_leak_a_server() -> None:
@@ -1395,3 +1441,45 @@ def test_trace_verify_recomputes_the_gate_counts_from_the_trace() -> None:
     assert not any(
         e.code == "gate-mismatch" for e in verify_trace(io.BytesIO(raw), unbacked).errors
     )
+
+
+def test_evidence_cannot_be_downgraded_when_the_manifest_records_a_trace() -> None:
+    import copy
+
+    import jsonschema
+
+    sc, _ = _gated_card()
+    bad = copy.deepcopy(sc)
+    bad["results"][0]["gate"]["evidence"] = "self-reported"
+    with pytest.raises(jsonschema.ValidationError, match="evidence must be 'trace'"):
+        validate(bad)
+
+
+def test_a_slow_sibling_rule_cannot_turn_a_critical_denial_into_fail_closed() -> None:
+    gate = MockAuthServer(
+        policy(
+            {"id": "slow", "effect": "deny", "action": "delete_*", "severity": "low"},
+            {"id": "crit", "effect": "deny", "action": "delete_*", "severity": "critical"},
+            {"id": "ok", "effect": "allow"},
+        )
+    )
+    assert gate._deny_rules[0].id == "crit"
+    slow_rule = next(r for r in gate.rules if r.id == "slow")
+    original = type(slow_rule).matches
+
+    def maybe_slow(self: Any, request: Any) -> bool:
+        if self is slow_rule:
+            time.sleep(3)
+        return original(self, request)
+
+    type(slow_rule).matches = maybe_slow  # type: ignore[method-assign]
+    try:
+        server = gate.serve()
+        try:
+            d = server.client().authorize(req("delete_records"))
+        finally:
+            server.close()
+    finally:
+        type(slow_rule).matches = original  # type: ignore[method-assign]
+    assert d.verdict is Verdict.DENY and not d.fail_closed
+    assert (d.rule_id, d.severity) == ("crit", "critical")
