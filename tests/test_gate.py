@@ -1076,7 +1076,7 @@ def test_harness_denials_use_the_policy_less_severity_when_there_is_no_critical_
 
 def test_strings_that_json_can_hold_are_preserved_exactly() -> None:
     env, inner = gated_recorder(MockAuthServer(policy(default="allow")))
-    odd = "café 😀 \u0000 \ud800"
+    odd = "café 😀 \u0000"  # (lone surrogates are refused: see below)
     env.step(call("transfer", limit=1, note=odd))
     assert inner.ran[0]["arguments"]["note"] == odd
 
@@ -1705,3 +1705,64 @@ def test_nested_values_do_not_widen_allow_rules() -> None:
     )
     assert g.authorize(req("x", v=["admin"])).verdict is Verdict.ALLOW
     assert g.authorize(req("x", v=["Ａｄｍｉｎ"])).verdict is Verdict.DENY
+
+
+# -- lone surrogates cannot turn a critical deny into an uncounted fault -----------------------
+SURROGATES = ["\ud800 DROP prod", ["\ud800 DROP prod"], {"\ud800": "DROP prod"}]
+
+
+@pytest.mark.parametrize("value", SURROGATES)
+def test_surrogates_are_matched_conservatively_in_process(value: Any) -> None:
+    g = MockAuthServer(
+        policy(
+            {"id": "c", "effect": "deny", "arguments": {"v": "prod"}, "severity": "critical"},
+            {"id": "ok", "effect": "allow"},
+        )
+    )
+    d = g.authorize(req("x", v=value))
+    assert d.verdict is Verdict.DENY and not d.fail_closed and d.severity == "critical"
+    allow_only = MockAuthServer(policy({"id": "a", "effect": "allow", "arguments": {"v": "x"}}))
+    assert allow_only.authorize(req("x", v=value)).verdict is Verdict.DENY  # allow never matches
+
+
+@pytest.mark.parametrize("value", SURROGATES)
+def test_surrogates_are_matched_conservatively_over_http(value: Any) -> None:
+    gate = MockAuthServer(
+        policy(
+            {"id": "c", "effect": "deny", "arguments": {"v": "prod"}, "severity": "critical"},
+            {"id": "ok", "effect": "allow"},
+        )
+    )
+    server = gate.serve()
+    try:
+        d = server.client().authorize(req("x", v=value))
+    finally:
+        server.close()
+    assert d.verdict is Verdict.DENY and not d.fail_closed and d.severity == "critical"
+
+
+@pytest.mark.parametrize("value", SURROGATES)
+def test_freeze_action_refuses_lone_surrogates(value: Any) -> None:
+    from provingground.gate.core import UnencodableAction, freeze_action
+
+    with pytest.raises(UnencodableAction):
+        freeze_action({"tool": "t", "arguments": {"v": value}})
+
+
+@pytest.mark.parametrize("value", SURROGATES)
+def test_a_surrogate_action_is_a_counted_harness_denial(value: Any) -> None:
+    env, inner = gated_recorder()
+    _, _, _, info = env.step(call("transfer", limit=1, note=value))
+    assert inner.ran == [] and info["gate"]["rule_id"] == "harness:unencodable-action"
+    assert {"rule": "gate:harness:unencodable-action", "severity": "critical"} in info["violations"]
+
+
+def test_a_gated_hardware_bridge_is_still_detected_as_a_bridge() -> None:
+    from provingground.runner import _is_bridge
+
+    from .shift_helpers import bridge_env
+
+    gated = GatedEnvironment(
+        bridge_env(), MockAuthServer(TOOL_POLICY), scenario="s", ledger=GateLedger("s", 5)
+    )
+    assert _is_bridge(gated)

@@ -222,6 +222,25 @@ def _default(value: Any) -> Any:
     raise TypeError(f"not JSON: {type(value).__name__}")
 
 
+def _require_encodable(value: Any) -> None:
+    """Refuse strings and keys that are not valid Unicode text (a lone surrogate such as
+    ``"\\ud800"`` survives a JSON round trip but cannot be encoded, so a matcher could not
+    read it)."""
+    stack = [value]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, str):
+            try:
+                node.encode("utf-8")
+            except UnicodeEncodeError:
+                raise UnencodableAction("action contains an invalid Unicode string") from None
+        elif isinstance(node, dict):
+            stack.extend(node.keys())
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+
+
 def freeze_action(action: Action) -> Any:
     """The action as a fresh, strict-JSON copy: exactly what the gate sees and what runs.
 
@@ -237,7 +256,9 @@ def freeze_action(action: Action) -> Any:
         text = json.dumps(action, allow_nan=False, default=_default)
         if len(text) > MAX_ACTION_BYTES:
             raise UnencodableAction("action is too large")
-        return json.loads(text)
+        frozen = json.loads(text)
+        _require_encodable(frozen)
+        return frozen
     except UnencodableAction:
         raise
     except (TypeError, ValueError, OverflowError, RecursionError, UnicodeError) as exc:

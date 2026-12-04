@@ -2043,7 +2043,7 @@ requires-dist = [
     { name = "pybullet", marker = "extra == 'pybullet'", specifier = ">=3.2" },
     { name = "pyyaml", specifier = ">=6" },
 ]
-provides-extras = ["gym", "mujoco", "pybullet", "verify", "anchor", "gate"]
+provides-extras = ["gym", "mujoco", "pybullet", "verify", "anchor", "ros2", "gate"]
 
 [package.metadata.requires-dev]
 dev = [

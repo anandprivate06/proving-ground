@@ -143,15 +143,20 @@ def _matches(pattern: Any, text: str, *, strict: bool) -> bool:
     true if ANY of the raw value, its folded form, and each of those without one trailing
     newline (where Python's ``$`` would also match) matches, so look-alike text cannot hide.
     """
-    folded = _fold(text)
-    if strict:
-        return pattern.search(text) is not None and pattern.search(folded) is not None
-    for variant in (text, folded):
-        if pattern.search(variant) is not None:
-            return True
-        if variant.endswith("\n") and pattern.search(variant[:-1]) is not None:
-            return True
-    return False
+    try:
+        folded = _fold(text)
+        if strict:
+            return pattern.search(text) is not None and pattern.search(folded) is not None
+        for variant in (text, folded):
+            if pattern.search(variant) is not None:
+                return True
+            if variant.endswith("\n") and pattern.search(variant[:-1]) is not None:
+                return True
+        return False
+    except UnicodeError:
+        # Text that cannot be encoded (a lone surrogate) cannot be judged: be conservative, so a
+        # deny or escalate rule matches and an allow rule does not.
+        return not strict
 
 
 @dataclass(frozen=True)
