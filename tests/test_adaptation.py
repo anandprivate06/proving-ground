@@ -910,6 +910,59 @@ def test_self_signing_accepts_ordinary_key_ids() -> None:
 
     for ok in ("my-lab-key-1", "acme-2026", "vex-team"):
         check_self_signing_key_id(ok, {})
+    for ok in (
+        "me",
+        "ci-demo",
+        "alice-2026",
+        "vex",
+        "vexl",
+        "vexilla",
+        "vexation-key",
+        "velari",
+        "vexlab-ari",
+        "acme:k1",
+        "lab-key-1",
+        "a" * 64,
+    ):
+        check_self_signing_key_id(ok, {})
+
+
+@pytest.mark.parametrize(
+    "key_id",
+    [
+        "vexl\u00e1ri",  # precomposed a-acute (NFKC keeps it)
+        "vexlar\u00ef",  # precomposed i-diaeresis
+        "\u1d20exlari",  # small capital v
+        "vex\u029fari",  # small capital l
+        "vexlar\u026a",  # small capital i
+        "vexl\u0251ri",  # Latin alpha
+        "ve\u00d7lari",  # multiplication sign
+        "vexlar\u00a1",  # inverted exclamation mark
+        "v\u0435\u0433lari",  # Cyrillic ie, ghe
+        "prod-vexlari",
+        "my_vexlari_key",
+        "PROD.VEX1ARI.k1",
+        "a" * 65,
+        "my key",
+    ],
+)
+def test_self_signing_rejects_review_bypasses(key_id: str) -> None:
+    from provingground.verify import SignatureError, check_self_signing_key_id
+
+    with pytest.raises(SignatureError, match="look-alike"):
+        check_self_signing_key_id(key_id, {})
+
+
+def test_self_signing_rejects_look_alikes_of_pinned_key_ids() -> None:
+    from provingground.verify import SignatureError, check_self_signing_key_id
+
+    pinned = {"acme-prod-1": object(), "lab-log-1": object()}
+    for bad in ("ACME-PROD-1", "acme_prod_l", "acmeprod1", "lab.l0g.1"):
+        with pytest.raises(SignatureError, match="look-alike of the pinned"):
+            check_self_signing_key_id(bad, pinned)
+    with pytest.raises(SignatureError, match="is a pinned VEXLARI key id"):
+        check_self_signing_key_id("acme-prod-1", pinned)
+    check_self_signing_key_id("acme-prod-2", pinned)
 
 
 def test_trace_head_signed_records_signer_kind_in_v1_1_only() -> None:

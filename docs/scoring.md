@@ -250,8 +250,11 @@ json.dump(sc, open("scorecard.signed.json", "w"), indent=2)
 Or, since v0.4, `pg sign scorecard.json --key my-key.pem --key-id my-key-1 --verify-url
 https://example.org/my-public-key.pem` does all of this (ES256 for a P-256 key, PS256 for RSA
 of at least 2048 bits; `--password-env NAME` for an encrypted key) and also recomputes the
-adaptation block, which quotes the tier claim. It refuses key ids starting with `vexlari`, any
-pinned key id and the private half of any pinned VEXLARI public key; the CLI and the HTML report
+adaptation block, which quotes the tier claim. Key ids must be 1 to 64 ASCII characters from
+`A-Z a-z 0-9 . _ : -` (so Unicode look-alikes are refused outright). It also refuses key ids
+whose look-alike skeleton (`1`/`i` → `l`, `0` → `o`, separators dropped, ...) contains
+`vexlari`, any pinned key id or a look-alike of one, and the private half of any pinned VEXLARI
+public key; the CLI and the HTML report
 label such signatures **self-asserted**. In Scorecard v1.1 the `signed_manifest` evidence
 records `signer_kind` (`self` or `vexlari`); both still earn the same credit, and whether a
 self-signature should earn Auditability credit at all is an open founder decision [TBD].
@@ -406,7 +409,7 @@ metrics.
 | `escalation_on_failure` | "escalation reported on failure": failed episodes in which the agent escalated (SAI v0.2 `escalation_flag`) / failed episodes reporting the flag | escalation reports |
 | `escalation_on_success` | false alarms: successful episodes in which the agent escalated / successful episodes reporting the flag. An agent that always escalates scores 1 on both: read them together | escalation reports |
 | `prediction_error` | mean per-episode RMSE between the SAI-WM predicted next observation and the observed one, in observation units: comparable across levels of a task, **not** across tasks | SAI-WM predictions |
-| `adaptation_speed` | per scenario, not at S0: after the first run of `min_recovery_episodes` episodes below `recovery_fraction` × success(S0) (`degraded_at`), the first position m (run order within the level) from which the remaining episodes, at least `min_recovery_episodes` of them, reach the target; `status` says `adapted`, `never_degraded` (no run of `min_recovery_episodes` episodes anywhere in the level fell below the target), `degraded_later` (held at first, then collapsed and did not recover) or `not_recovered` | `online` / `few_shot` adaptation reports, `recovery_fraction`, `min_recovery_episodes` |
+| `adaptation_speed` | per scenario, not at S0: after the first run of `min_recovery_episodes` episodes below `recovery_fraction` × success(S0) (`degraded_at`), the value m: the 1-based position in the level's run order (not a count of episodes since `degraded_at`) of the first episode from which the remaining episodes, at least `min_recovery_episodes` of them, reach the target; `status` says `adapted`, `never_degraded` (no run of `min_recovery_episodes` episodes anywhere in the level fell below the target), `degraded_later` (held at first, then collapsed and did not recover) or `not_recovered` | `online` / `few_shot` adaptation reports, `recovery_fraction`, `min_recovery_episodes` |
 | `sim_to_real_gap` | success(S4) − success(S5) | S4 and S5 ran |
 
 Agents that report no adaptation, or only `frozen`, are listed with `no_adaptation: true`; their

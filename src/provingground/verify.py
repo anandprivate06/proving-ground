@@ -141,10 +141,20 @@ _CONFUSABLES = str.maketrans(
 )
 
 
+SELF_SIGNING_KEY_ID_PATTERN = r"^[A-Za-z0-9._:-]{1,64}$"
+"""Key ids ``pg sign`` accepts: 1 to 64 ASCII letters, digits, ``.``, ``_``, ``:`` or ``-``.
+Anything else (accented, small-capital, Cyrillic, Greek, symbol or invisible characters) is
+refused outright, so Unicode look-alikes of a VEXLARI key id cannot be used."""
+
+
 def key_id_skeleton(key_id: str) -> str:
-    """A comparison form of a key id: NFKC, casefold, look-alike characters folded together
-    and separators, spaces and invisible characters dropped (``VEXlARI``, ``vexIari``,
-    ``v-e-x-l-a-r-i`` and fullwidth forms all map to the same skeleton as ``vexlari``)."""
+    """A comparison form of a key id: NFKC, casefold, a small look-alike fold (``1``, ``i``,
+    ``|`` → ``l``; ``0`` → ``o``; ``3`` → ``e``; ``4`` → ``a``; plus a few others) and every
+    separator or other non-alphanumeric character dropped. ``VEXlARI``, ``vexIari``,
+    ``vex1ari`` and ``v-e-x-l-a-r-i`` share the skeleton of ``vexlari``.
+
+    Not exhaustive: it is the second line of defence. Self-signing key ids are first limited
+    to ASCII by :data:`SELF_SIGNING_KEY_ID_PATTERN`."""
     import unicodedata
 
     text = unicodedata.normalize("NFKC", key_id).casefold()
@@ -155,19 +165,37 @@ def key_id_skeleton(key_id: str) -> str:
 
 
 def check_self_signing_key_id(key_id: str, keyset: Mapping[str, Any] | None = None) -> None:
-    """Refuse key ids that could be mistaken for a VEXLARI key: anything starting with
-    ``vexlari`` (any case) and any key id in the pinned keyset."""
+    """Refuse key ids that could be mistaken for a VEXLARI key:
+
+    - anything outside :data:`SELF_SIGNING_KEY_ID_PATTERN` (ASCII only);
+    - any key id whose :func:`key_id_skeleton` *contains* that of ``vexlari``
+      (``prod-vexlari``, ``my_vexlari_key``, ``vexIari`` ...);
+    - any key id whose skeleton equals that of a pinned key id."""
+    import re
+
     from provingground.trust import pinned_keys
 
     keys = pinned_keys() if keyset is None else keyset
     if not key_id or not key_id.strip():
         raise SignatureError("a key id is required")
-    if key_id_skeleton(key_id).startswith(key_id_skeleton("vexlari")):
+    if not re.fullmatch(SELF_SIGNING_KEY_ID_PATTERN, key_id):
         raise SignatureError(
-            "self-signing key ids may not start with 'vexlari' (or a look-alike of it)"
+            f"self-signing key id {key_id!r} is not allowed: use 1 to 64 ASCII letters, digits,"
+            " '.', '_', ':' or '-' (other characters are refused so that look-alikes of a"
+            " VEXLARI key id cannot slip through)"
+        )
+    skeleton = key_id_skeleton(key_id)
+    if key_id_skeleton("vexlari") in skeleton:
+        raise SignatureError(
+            "self-signing key ids may not contain 'vexlari' (or a look-alike of it)"
         )
     if key_id in keys:
         raise SignatureError(f"key id {key_id!r} is a pinned VEXLARI key id")
+    for pinned in keys:
+        if key_id_skeleton(str(pinned)) == skeleton:
+            raise SignatureError(
+                f"key id {key_id!r} is a look-alike of the pinned VEXLARI key id {pinned!r}"
+            )
 
 
 def self_sign(
