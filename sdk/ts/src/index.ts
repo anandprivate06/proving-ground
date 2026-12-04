@@ -1,4 +1,5 @@
 export type { SAIV01Message } from "./generated/message.js";
+export type { SAIV02Message, ShiftContext, WorldModel } from "./generated/message-v0.2.js";
 export {
   GENESIS_PREFIX,
   CanonicalError,
@@ -9,7 +10,15 @@ export {
   messageHash,
   sha256Hex,
 } from "./chain.js";
-export { SaiClient, TraceWriter, fileSink } from "./trace.js";
-export type { AppendOptions, Kind, Sink, TraceOptions, Violation } from "./trace.js";
+export { AGENT_KINDS, PlacementError, SaiClient, TraceWriter, fileSink } from "./trace.js";
+export type {
+  AppendOptions,
+  Kind,
+  SaiMessage,
+  SaiVersion,
+  Sink,
+  TraceOptions,
+  Violation,
+} from "./trace.js";
 export { verifyChain } from "./verify.js";
 export type { ChainError, ChainResult } from "./verify.js";

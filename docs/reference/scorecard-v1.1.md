@@ -6,7 +6,7 @@
 - `$id`: `https://proving.vexlari.tech/schema/scorecard/v1.1.json`
 - Source: [`schema/scorecard.v1.1.schema.json`](https://github.com/anandprivate06/proving-ground/blob/main/schema/scorecard.v1.1.schema.json)
 
-Scorecard v1.1: Scorecard v1 plus the domain-shift ladder (suite v1.1): `manifest.shift_ladder`, `results[].shift_levels` and per-episode critical/high violation counts in `episode_outcomes`. Additive: every v1 field keeps its meaning; runs without a ladder keep producing Scorecard v1 (1.0.0), which keeps validating against the v1 schema.
+Scorecard v1.1: Scorecard v1 plus the domain-shift ladder (suite v1.1): `manifest.shift_ladder`, `results[].shift_levels` and per-episode critical/high violation counts in `episode_outcomes`; and `manifest.trace.sai_wm` when the run's SAI trace holds v0.2 messages. Additive: every v1 field keeps its meaning; other runs keep producing Scorecard v1 (1.0.0), which keeps validating against the v1 schema.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -40,6 +40,7 @@ Scorecard v1.1: Scorecard v1 plus the domain-shift ladder (suite v1.1): `manifes
 | `manifest.trace.count` | integer (minimum `0`) | yes | Number of messages. |
 | `manifest.trace.sha256` | string (pattern `^[0-9a-f]{64}$`) (`sha256`) | yes | sha256 of the trace file bytes. |
 | `manifest.trace.sai_level` | one of `"none"`, `"basic"`, `"standard"`, `"full"` | yes | Highest SAI v0.1 conformance level achieved. |
+| `manifest.trace.sai_wm` | boolean | no | Whether the trace meets SAI-WM (SAI v0.2 world-model extension). Present when the trace holds a SAI v0.2 message (such runs write Scorecard v1.1). |
 | `manifest.trace.truncated` | const `true` | no | Present when recording stopped at the v0.1 size caps. |
 | `suite` | object | yes |  |
 | `suite.name` | string | yes |  |

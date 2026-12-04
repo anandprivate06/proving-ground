@@ -14,6 +14,13 @@ Full      Standard plus, per trace: steps are contiguous from 0, ``action`` and 
           later ``tool_result`` via ``payload.call_id``, and ``parent_trace_id`` is constant
           within a trace and parent links between traces in the file are acyclic (a parent
           outside the file is allowed).
+SAI-WM    (SAI v0.2 world-model extension) Standard plus, on every ``action`` and ``tool_call``
+          message: a v0.2 envelope with ``world_model.predicted_outcome`` and
+          ``world_model.model_uncertainty``; a ``predicted_outcome.payload`` whose ``schema_ref``
+          names a registered domain schema must validate against it. SAI-WM is a separate
+          branch above Standard (it does not need Full) and is reported next to the level.
+
+Messages are checked against the envelope schema of their ``sai_version`` (v0.1 or v0.2).
 """
 
 from __future__ import annotations
@@ -25,9 +32,19 @@ from datetime import datetime
 from typing import Any, BinaryIO
 
 from provingground._json import loads_bounded
-from provingground.sai.schemas import validate_message, validate_payload
+from provingground.sai.schemas import (
+    AGENT_KINDS,
+    SAI_VERSION_V02,
+    domain_schema_by_id,
+    validate_envelope,
+    validate_payload,
+)
 
 LEVELS = ("basic", "standard", "full")
+WM_LEVEL = "wm"
+"""SAI-WM (world-model extension, v0.2): Standard plus the world-model rules."""
+ALL_LEVELS = (*LEVELS, WM_LEVEL)
+"""Every level a check can be asked for; ``wm`` is a branch above ``standard``."""
 # v0.1 input limits (conservative; may change). Exceeding a limit is a Basic error.
 MAX_LINE_BYTES = 1_048_576  # 1 MiB per message
 MAX_FILE_BYTES = 67_108_864  # 64 MiB per file
@@ -58,13 +75,27 @@ class ConformanceReport:
     errors: list[ConformanceError] = field(default_factory=list)
     messages: int = 0
     traces: int = 0
+    wm_errors: list[ConformanceError] = field(default_factory=list)
+    """SAI-WM rule violations, kept apart from ``errors`` so v0.1 reports are unchanged."""
+    versions: tuple[str, ...] = ()
+    """The ``sai_version`` values of the valid envelopes in the stream, sorted."""
 
     def errors_up_to(self, level: str) -> list[ConformanceError]:
+        """Errors relevant to ``level``: those of that level and the levels it builds on."""
+        if level == WM_LEVEL:
+            return [*self.errors_up_to("standard"), *self.wm_errors]
         cap = LEVELS.index(level)
-        return [e for e in self.errors if LEVELS.index(e.level) <= cap]
+        return [e for e in self.errors if e.level in LEVELS and LEVELS.index(e.level) <= cap]
+
+    @property
+    def sai_wm(self) -> bool:
+        """True if the stream meets SAI-WM (Standard plus the world-model rules)."""
+        return self.passes("standard") and not self.wm_errors
 
     def passes(self, level: str | None = None) -> bool:
-        """True if ``level`` is met (``None``: at least Basic)."""
+        """True if ``level`` is met (``None``: at least Basic; ``"wm"``: SAI-WM)."""
+        if level == WM_LEVEL:
+            return self.sai_wm
         if self.level is None:
             return False
         return LEVELS.index(self.level) >= LEVELS.index(level or "basic")
@@ -72,9 +103,11 @@ class ConformanceReport:
     def to_dict(self) -> dict[str, Any]:
         return {
             "level": self.level,
+            "sai_wm": self.sai_wm,
             "messages": self.messages,
             "traces": self.traces,
             "errors": [e.to_dict() for e in self.errors],
+            "wm_errors": [e.to_dict() for e in self.wm_errors],
         }
 
 
@@ -90,7 +123,7 @@ def _basic(items: list[tuple[int, Any]], errors: list[ConformanceError]) -> list
     good: list[tuple[int, Any]] = []
     kinds: set[str] = set()
     for line, msg in items:
-        problems = validate_message(msg)
+        problems = validate_envelope(msg)
         trace = msg.get("trace_id") if isinstance(msg, dict) else None
         if not problems and _parse_ts(msg["timestamp"]) is None:
             problems = ["timestamp: not a valid RFC 3339 date-time"]
@@ -194,6 +227,43 @@ def _full(
                 err(line, "parent-cycle", "parent linkage forms a cycle", tid)
 
 
+def _world_model(
+    traces: dict[str, list[tuple[int, dict[str, Any]]]], errors: list[ConformanceError]
+) -> None:
+    def err(line: int, code: str, text: str, tid: str) -> None:
+        errors.append(ConformanceError(WM_LEVEL, line, code, text, tid))
+
+    for tid, msgs in traces.items():
+        for line, msg in msgs:
+            if msg["kind"] not in AGENT_KINDS:
+                continue
+            if msg["sai_version"] != SAI_VERSION_V02:
+                err(line, "wm-version", f"{msg['kind']} is not a SAI v0.2 message", tid)
+                continue
+            wm = msg.get("world_model")
+            if not isinstance(wm, dict):
+                err(line, "wm-missing", f"{msg['kind']} without world_model", tid)
+                continue
+            if "model_uncertainty" not in wm:
+                err(line, "wm-uncertainty", "world_model without model_uncertainty", tid)
+            outcome = wm.get("predicted_outcome")
+            if not isinstance(outcome, dict):
+                err(line, "wm-prediction", "world_model without predicted_outcome", tid)
+                continue
+            known = domain_schema_by_id(outcome["schema_ref"])
+            if known is not None:
+                domain, validator = known
+                for e in sorted(validator.iter_errors(outcome["payload"]), key=lambda e: e.message):
+                    where = "/".join(str(p) for p in e.absolute_path)
+                    err(
+                        line,
+                        "wm-prediction-payload",
+                        f"predicted_outcome.payload{'/' + where if where else ''} "
+                        f"does not match domain {domain!r}: {e.message}",
+                        tid,
+                    )
+
+
 def _parent(msg: dict[str, Any]) -> str | None:
     value = msg["parent_trace_id"]
     return value.lower() if isinstance(value, str) else None
@@ -219,8 +289,15 @@ def _check(items: list[tuple[int, Any]], pre: list[ConformanceError]) -> Conform
     # only when it and every lower level are error-free.
     _standard(traces, errors)
     _full(traces, errors)
+    wm_errors: list[ConformanceError] = []
+    _world_model(traces, wm_errors)
     return ConformanceReport(
-        level=_achieved(errors), errors=errors, messages=len(items), traces=len(traces)
+        level=_achieved(errors),
+        errors=errors,
+        messages=len(items),
+        traces=len(traces),
+        wm_errors=wm_errors,
+        versions=tuple(sorted({m["sai_version"] for _, m in good})),
     )
 
 

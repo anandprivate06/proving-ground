@@ -1,4 +1,10 @@
-"""Load the SAI schemas (packaged in the wheel, or read from the repo) and validate messages."""
+"""Load the SAI schemas (packaged in the wheel, or read from the repo) and validate messages.
+
+Two envelope versions are supported: v0.1 (``schemas/sai/v0.1``) and v0.2
+(``schemas/sai/v0.2``: v0.1 plus the optional world-model extension and the harness-written
+``shift_context``, docs/sai/world-model-extension.md). :func:`validate_message` checks the v0.1
+envelope exactly as before; :func:`validate_envelope` picks the schema from ``sai_version``.
+"""
 
 from __future__ import annotations
 
@@ -15,8 +21,19 @@ import jsonschema
 import referencing
 
 SAI_VERSION = "0.1"
+"""The original SAI version (v0.1). Kept for compatibility; see :data:`SAI_VERSIONS`."""
+SAI_VERSION_V02 = "0.2"
+SAI_VERSIONS = (SAI_VERSION, SAI_VERSION_V02)
+"""Supported ``sai_version`` values, oldest first."""
 MESSAGE_SCHEMA = "v0.1/message.schema.json"
+MESSAGE_SCHEMAS = {SAI_VERSION: MESSAGE_SCHEMA, SAI_VERSION_V02: "v0.2/message.schema.json"}
 DEFAULT_DOMAIN = "generic"
+AGENT_EXTENSION_FIELDS = ("world_model", "escalation_flag")
+"""v0.2 envelope fields an agent may supply (on ``action`` and ``tool_call`` messages)."""
+HARNESS_ONLY_FIELDS = ("shift_context",)
+"""v0.2 envelope fields only the harness writes; an agent-supplied value is rejected."""
+AGENT_KINDS = frozenset(("action", "tool_call"))
+"""Message kinds the agent authors (the rest are written by the harness)."""
 
 
 def _read(relative: str) -> dict[str, Any]:
@@ -28,8 +45,11 @@ def _read(relative: str) -> dict[str, Any]:
 
 
 @cache
-def load_message_schema() -> dict[str, Any]:
-    return _read(MESSAGE_SCHEMA)
+def load_message_schema(version: str = SAI_VERSION) -> dict[str, Any]:
+    """The envelope schema of ``version`` (default v0.1)."""
+    if version not in MESSAGE_SCHEMAS:
+        raise KeyError(f"unknown SAI version {version!r} (supported: {', '.join(SAI_VERSIONS)})")
+    return _read(MESSAGE_SCHEMAS[version])
 
 
 @cache
@@ -146,8 +166,14 @@ def make_validator(schema: dict[str, Any]) -> jsonschema.Draft202012Validator:
 
 
 @cache
-def _message_validator() -> jsonschema.Draft202012Validator:
-    return make_validator(load_message_schema())
+def _message_validator(version: str = SAI_VERSION) -> jsonschema.Draft202012Validator:
+    return make_validator(load_message_schema(version))
+
+
+@cache
+def _world_model_validator() -> jsonschema.Draft202012Validator:
+    schema = load_message_schema(SAI_VERSION_V02)
+    return make_validator({**schema["$defs"]["world_model"], "$defs": schema["$defs"]})
 
 
 @cache
@@ -254,11 +280,125 @@ def _plain_metrics(value: object) -> bool:
 
 
 def validate_message(message: object) -> list[str]:
-    """Envelope errors for one message (empty list if valid). Does not check the domain payload."""
+    """SAI v0.1 envelope errors for one message (empty list if valid). Does not check the domain
+    payload. Unchanged since v0.1: a ``"0.2"`` message is rejected here; use
+    :func:`validate_envelope` to accept every supported version."""
     if _is_plain_envelope(message):
         return []
     errors = sorted(_message_validator().iter_errors(message), key=lambda e: list(e.absolute_path))
     return [_fmt(e) for e in errors]
+
+
+def _is_plain_v02(msg: object) -> bool:
+    """Hot-path shortcut for v0.2 recorder output without ``world_model`` (see
+    :func:`_is_plain_envelope`); anything else goes through the full schema."""
+    if type(msg) is not dict or msg.get("sai_version") != SAI_VERSION_V02 or "world_model" in msg:
+        return False
+    sc = msg.get("shift_context")
+    if sc is not None:
+        if msg.get("kind") in AGENT_KINDS or not _plain_shift_context(sc):
+            return False
+    flag = msg.get("escalation_flag")
+    if flag is not None and (type(flag) is not bool or msg.get("kind") not in AGENT_KINDS):
+        return False
+    base = {k: v for k, v in msg.items() if k not in ("shift_context", "escalation_flag")}
+    base["sai_version"] = SAI_VERSION
+    return _is_plain_envelope(base)
+
+
+_LEVELS = frozenset(("S0", "S1", "S2", "S3", "S4", "S5"))
+
+
+def _plain_shift_context(value: object) -> bool:
+    if type(value) is not dict or not {"level", "perturbation_ids"} <= set(value) <= {
+        "level",
+        "perturbation_ids",
+        "sampled_params",
+    }:
+        return False
+    sampled = value.get("sampled_params", {})
+    if type(sampled) is not dict or len(sampled) > 64:
+        return False
+    ids = value["perturbation_ids"]
+    return (
+        value["level"] in _LEVELS
+        and type(ids) is list
+        and len(ids) <= 32
+        and all(type(i) is str and i for i in ids)
+    )
+
+
+def validate_envelope(message: object) -> list[str]:
+    """Envelope errors for one message of any supported SAI version, chosen by its
+    ``sai_version`` (anything other than ``"0.2"`` is checked as v0.1, whose ``const`` then
+    rejects unknown versions). Does not check the domain payload."""
+    if isinstance(message, dict) and message.get("sai_version") == SAI_VERSION_V02:
+        if _is_plain_v02(message):
+            return []
+        validator = _message_validator(SAI_VERSION_V02)
+        errors = sorted(validator.iter_errors(message), key=lambda e: list(e.absolute_path))
+        return [_fmt_v02(e, message) for e in errors]
+    return validate_message(message)
+
+
+def _fmt_v02(err: jsonschema.ValidationError, message: Mapping[str, Any]) -> str:
+    """Readable text for the v0.2 placement rules (the raw ``not`` error dumps the message)."""
+    if err.validator == "not" and not err.absolute_path:
+        if message.get("kind") in AGENT_KINDS:
+            return "shift_context: harness-only, not allowed on action or tool_call messages"
+        return (
+            "world_model / escalation_flag: agent fields, allowed only on action or "
+            "tool_call messages"
+        )
+    return _fmt(err)
+
+
+def validate_world_model(value: object) -> list[str]:
+    """Errors in an agent-supplied ``world_model`` block (empty list if valid)."""
+    errors = sorted(_world_model_validator().iter_errors(value), key=lambda e: e.message)
+    return [_fmt(e) for e in errors]
+
+
+def sanitize_agent_extension(
+    fields: Mapping[str, Any],
+) -> tuple[dict[str, Any], list[tuple[str, str]]]:
+    """Split agent-supplied v0.2 fields into the ones the harness records and the rejected ones.
+
+    Returns ``(accepted, rejected)``: ``accepted`` holds a valid ``world_model`` and a boolean
+    ``escalation_flag``; ``rejected`` lists ``(field, reason)`` for everything else. A
+    ``shift_context`` from the agent is always rejected: only the harness writes it.
+    """
+    accepted: dict[str, Any] = {}
+    rejected: list[tuple[str, str]] = []
+    for key in sorted(fields, key=str):
+        value = fields[key]
+        if key in HARNESS_ONLY_FIELDS:
+            rejected.append((str(key), "harness-only field: the agent may not set it"))
+        elif key == "escalation_flag":
+            if type(value) is bool:
+                accepted[key] = value
+            else:
+                rejected.append((key, "escalation_flag must be a boolean"))
+        elif key == "world_model":
+            problems = validate_world_model(value)
+            if problems:
+                rejected.append((key, "invalid world_model: " + "; ".join(problems)[:500]))
+            else:
+                accepted[key] = value
+        else:
+            rejected.append((str(key)[:100], "not a SAI v0.2 agent field"))
+    return accepted, rejected
+
+
+def domain_schema_by_id(schema_id: str) -> tuple[str, jsonschema.Draft202012Validator] | None:
+    """The (domain, validator) whose payload schema has ``$id`` ``schema_id``, if registered."""
+    for domain, extra in _EXTRA.items():
+        if extra.schema.get("$id") == schema_id:
+            return domain, extra.validator
+    for domain in domain_registry():
+        if load_domain_schema(domain).get("$id") == schema_id:
+            return domain, _domain_validator(domain)
+    return None
 
 
 def validate_payload(message: Mapping[str, Any]) -> list[str]:

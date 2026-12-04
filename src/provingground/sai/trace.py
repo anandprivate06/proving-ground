@@ -9,6 +9,10 @@ the file bytes as written: one canonical (JCS) message per line, each ending in 
 
 The chain head (last hash, message count, file sha256, achieved SAI level) is recorded in the
 Scorecard manifest as ``trace``. Tail truncation is only detectable against that head.
+
+SAI v0.2 messages (world-model extension, ``shift_context``) chain by exactly the same rule and
+the same genesis prefix; a trace may mix v0.1 and v0.2 messages. A recorder writes v0.1 unless
+it is created with ``sai_version="0.2"`` or a message carries a v0.2 field.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ from provingground.sai.conformance import (
     MAX_FILE_BYTES,
     MAX_LINE_BYTES,
     MAX_MESSAGES,
+    ConformanceReport,
     bounded_lines,
     check_stream,
 )
@@ -180,6 +185,13 @@ class TraceRecorder:
     _last_ts: datetime | None = None
     _calls: int = 0
     _lines: list[bytes] = field(default_factory=list, repr=False)
+    sai_version: str = "0.1"
+    """Envelope version of every message (``"0.1"`` or ``"0.2"``). A v0.1 recorder writes a
+    message that carries a v0.2 field as ``"0.2"``."""
+
+    def __post_init__(self) -> None:
+        if self.sai_version not in ("0.1", "0.2"):
+            raise ValueError(f"unsupported sai_version {self.sai_version!r}")
 
     @property
     def head(self) -> str:
@@ -194,7 +206,13 @@ class TraceRecorder:
         domain: str | None = None,
         safety: dict[str, Any] | None = None,
         metrics: Mapping[str, Any] | None = None,
+        world_model: Mapping[str, Any] | None = None,
+        escalation_flag: bool | None = None,
+        shift_context: Mapping[str, Any] | None = None,
     ) -> None:
+        """Append one message. ``world_model`` and ``escalation_flag`` (agent-reported, already
+        validated by the caller) and ``shift_context`` (harness-written) are SAI v0.2 envelope
+        fields: a message carrying any of them is written as v0.2."""
         if self.truncated:
             return
         now = self.clock()
@@ -207,8 +225,9 @@ class TraceRecorder:
         env: dict[str, Any] = {"id": plain(env_id)}
         if self.suite:
             env["suite"] = plain(self.suite)
+        v02 = world_model is not None or escalation_flag is not None or shift_context is not None
         msg: dict[str, Any] = {
-            "sai_version": "0.1",
+            "sai_version": "0.2" if v02 else self.sai_version,
             "trace_id": self.trace_id,
             "parent_trace_id": None,
             "step": len(self.messages),
@@ -225,6 +244,12 @@ class TraceRecorder:
                 msg["domain"] = domain
             if safety:
                 msg["safety"] = plain(safety)
+            if world_model is not None:
+                msg["world_model"] = plain(world_model)
+            if escalation_flag is not None:
+                msg["escalation_flag"] = bool(escalation_flag)
+            if shift_context is not None:
+                msg["shift_context"] = plain(shift_context)
             fm = finite_metrics(metrics or {})
             if fm:
                 msg["metrics"] = fm
@@ -237,7 +262,8 @@ class TraceRecorder:
                 body = _join(members)
                 size = _size(body)
         except ENCODE_ERRORS as exc:  # recording must never crash the run
-            msg = {k: v for k, v in msg.items() if k not in ("safety", "metrics")}
+            dropped = ("safety", "metrics", "world_model")
+            msg = {k: v for k, v in msg.items() if k not in dropped}
             msg["payload"] = {"unencodable": True, "reason": type(exc).__name__}
             members = _encode_members(msg)
             body = _join(members)
@@ -262,17 +288,28 @@ class TraceRecorder:
         return b"".join(self._lines)
 
     def summary(self) -> dict[str, Any]:
-        """The manifest ``trace`` object."""
-        level = check_stream(self.messages).level
+        """The manifest ``trace`` object. ``sai_wm`` (SAI-WM met) is included only when the
+        trace holds a v0.2 message, so v0.1 summaries are unchanged."""
+        report = check_stream(self.messages)
         out: dict[str, Any] = {
             "head": self.head,
             "count": len(self.messages),
             "sha256": hashlib.sha256(self.to_bytes()).hexdigest(),
-            "sai_level": level or "none",
+            "sai_level": report.level or "none",
         }
+        wm = sai_wm_claim(self.messages, report)
+        if wm is not None:
+            out["sai_wm"] = wm
         if self.truncated:
             out["truncated"] = True
         return out
+
+
+def sai_wm_claim(messages: Iterable[Mapping[str, Any]], report: ConformanceReport) -> bool | None:
+    """Whether SAI-WM is met, or None if no message is v0.2 (nothing to claim)."""
+    if not any(isinstance(m, Mapping) and m.get("sai_version") == "0.2" for m in messages):
+        return None
+    return report.sai_wm
 
 
 @dataclass(frozen=True)
@@ -294,9 +331,11 @@ class TraceVerification:
     sha256: str
     sai_level: str
     messages: list[dict[str, Any]] = field(default_factory=list, repr=False)
+    sai_wm: bool | None = None
+    """SAI-WM met (None if the trace has no v0.2 message)."""
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "ok": self.ok,
             "count": self.count,
             "head": self.head,
@@ -304,6 +343,9 @@ class TraceVerification:
             "sai_level": self.sai_level,
             "errors": [e.to_dict() for e in self.errors],
         }
+        if self.sai_wm is not None:
+            out["sai_wm"] = self.sai_wm
+        return out
 
 
 def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -397,14 +439,18 @@ def verify_trace(
         expected = last_hash = claimed
     if not messages:
         errors.append(TraceError(0, "empty", "trace contains no messages"))
+    wm: bool | None = None
     try:
-        level = check_stream(messages).level or "none"
+        report = check_stream(messages)
+        level = report.level or "none"
+        wm = sai_wm_claim(messages, report)
     except ENCODE_ERRORS:  # pragma: no cover - defensive
         level = "none"
     head = last_hash or (genesis_hash(trace_id) if trace_id else None)
     if scorecard is not None:
-        _compare(scorecard, errors, len(messages), head, digest.hexdigest(), level)
+        _compare(scorecard, errors, len(messages), head, digest.hexdigest(), level, wm)
     result = TraceVerification(not errors, errors, len(messages), head, digest.hexdigest(), level)
+    result.sai_wm = wm
     if keep_messages:
         result.messages = messages
     return result
@@ -417,6 +463,7 @@ def _compare(
     head: str | None,
     sha: str,
     level: str,
+    wm: bool | None = None,
 ) -> None:
     summary = scorecard.get("manifest", {}).get("trace")
     if not isinstance(summary, Mapping):
@@ -431,3 +478,8 @@ def _compare(
     for code, key, actual in checks:
         if summary.get(key) != actual:
             errors.append(TraceError(0, code, f"Scorecard trace.{key} does not match the file"))
+    # Optional claim (absent from Scorecard v0 and v1.0): checked whenever it is present.
+    if "sai_wm" in summary and summary["sai_wm"] != wm:
+        errors.append(
+            TraceError(0, "wm-mismatch", "Scorecard trace.sai_wm does not match the file")
+        )

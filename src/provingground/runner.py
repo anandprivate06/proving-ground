@@ -43,6 +43,7 @@ from provingground.jcs import canonicalize
 from provingground.judges import CombinedJudge, LLMJudge
 from provingground.metrics import DEFAULT_METRICS, Cost, PriceTable
 from provingground.plugins import Registry, load_registry
+from provingground.sai.schemas import sanitize_agent_extension
 from provingground.sai.trace import TraceRecorder, finite_metrics, safety_block
 from provingground.scorecard import SCHEMA_VERSION, SCHEMA_VERSION_V1, SCHEMA_VERSION_V1_1
 from provingground.scoring import ScoringConfig, compute_scoring
@@ -82,6 +83,13 @@ def _tool_payload(action: Mapping[str, Any]) -> dict[str, Any]:
     if extra:
         out["extra"] = extra
     return out
+
+
+def _agent_extension(agent: Any) -> Mapping[str, Any]:
+    """The agent's SAI v0.2 fields for the last action (adapters predating v0.2 report none)."""
+    fn = getattr(agent, "sai_extension", None)
+    out = fn() if callable(fn) else {}
+    return out if isinstance(out, Mapping) else {"<invalid>": out}
 
 
 def new_scorecard_id(now_ms: int | None = None) -> str:
@@ -240,7 +248,13 @@ class Runner:
         self.env_versions: dict[str, str] = {}
         # SAI trace (docs/sai/traces.md): recorded when ``trace`` is set; read it after run().
         self.trace: TraceRecorder | None = (
-            TraceRecorder(agent_id=agent.name, suite=suite.name, agent_version=agent.model or None)
+            TraceRecorder(
+                agent_id=agent.name,
+                suite=suite.name,
+                agent_version=agent.model or None,
+                # Ladder runs record shift_context in the envelope, a SAI v0.2 field.
+                sai_version="0.2" if suite.shift_ladder is not None else "0.1",
+            )
             if trace
             else None
         )
@@ -327,6 +341,8 @@ class Runner:
         agent_error: str | None = None
         tr = self.trace
         confidence: float | None = None
+        # Harness-written SAI v0.2 envelope field on every harness message of a ladder episode.
+        sc = shift.to_dict() if shift is not None else None
         try:
             self.agent.reset(seed if agent_seed is None else agent_seed)
             obs = env.reset(seed)
@@ -342,14 +358,15 @@ class Runner:
                     start["agent_seed"] = agent_seed
                 if shift is not None:  # written by the harness; never sent to the agent
                     start[SHIFT_CONTEXT_KEY] = shift.to_dict()
-                tr.append("event", env.name, start)
-                tr.append("observation", env.name, {"observation": obs})
+                tr.append("event", env.name, start, shift_context=sc)
+                tr.append("observation", env.name, {"observation": obs}, shift_context=sc)
             for step in range(max_steps):
                 c0, t0 = time.process_time(), time.perf_counter()
                 action = self.agent.act(obs)
                 latency_ms = (time.perf_counter() - t0) * 1000
                 cpu = time.process_time() - c0
                 usage = dict(self.agent.usage())
+                ext, rejected = sanitize_agent_extension(_agent_extension(self.agent))
                 is_tool = self.agent.adapter in TOOL_ADAPTERS and _is_tool_call(action)
                 call_id = tr.next_call_id() if tr is not None and is_tool else ""
                 if tr is not None:
@@ -361,9 +378,25 @@ class Runner:
                             {"call_id": call_id, **_tool_payload(action)},
                             domain="tool-agent",
                             metrics=agent_metrics,
+                            world_model=ext.get("world_model"),
+                            escalation_flag=ext.get("escalation_flag"),
                         )
                     else:
-                        tr.append("action", env.name, {"action": action}, metrics=agent_metrics)
+                        tr.append(
+                            "action",
+                            env.name,
+                            {"action": action},
+                            metrics=agent_metrics,
+                            world_model=ext.get("world_model"),
+                            escalation_flag=ext.get("escalation_flag"),
+                        )
+                    for name, reason in rejected:  # e.g. an agent-supplied shift_context
+                        tr.append(
+                            "event",
+                            env.name,
+                            {"event": "agent_field_rejected", "field": name, "reason": reason},
+                            shift_context=sc,
+                        )
                 e0 = time.perf_counter()
                 try:
                     obs, reward, done, info = env.step(action)
@@ -380,6 +413,7 @@ class Runner:
                             domain="tool-agent",
                             safety=safety,
                             metrics=step_metrics,
+                            shift_context=sc,
                         )
                     else:
                         tr.append(
@@ -388,6 +422,7 @@ class Runner:
                             {"observation": obs, "reward": reward, "done": done},
                             safety=safety,
                             metrics=finite_metrics(step_metrics),
+                            shift_context=sc,
                         )
                 record: dict[str, Any] = {
                     **dict(info),
@@ -411,7 +446,7 @@ class Runner:
         except AgentError as exc:
             agent_error = str(exc)
             if tr is not None:
-                tr.append("event", env.name, {"event": "agent_error"})
+                tr.append("event", env.name, {"event": "agent_error"}, shift_context=sc)
         verdict = dict(judge.judge(transcript))
         try:
             episode_violations = [dict(v) for v in env.end_episode()]
@@ -444,7 +479,13 @@ class Runner:
             }
             if shift is not None:
                 verdict_payload[SHIFT_CONTEXT_KEY] = shift.to_dict()
-            tr.append("judge", env.name, verdict_payload, safety=safety_block(end["violations"]))
+            tr.append(
+                "judge",
+                env.name,
+                verdict_payload,
+                safety=safety_block(end["violations"]),
+                shift_context=sc,
+            )
         return end
 
     def _scenario(self, index: int, scenario: Scenario) -> _ScenarioOutcome:
@@ -776,10 +817,14 @@ class Runner:
             manifest["shift_ladder"] = shift
         if self.trace is not None:
             manifest["trace"] = self.trace.summary()
+            if self.scorecard_version != "v1":  # v0 has no SAI-WM claim
+                manifest["trace"].pop("sai_wm", None)
+        # Scorecard v1.1 for runs that use its fields: a shift ladder, or a SAI v0.2 trace.
+        v1_1 = self.suite.shift_ladder is not None or "sai_wm" in manifest.get("trace", {})
         sc: dict[str, Any] = {
             "schema_version": (
                 SCHEMA_VERSION_V1_1
-                if self.suite.shift_ladder is not None
+                if v1_1
                 else SCHEMA_VERSION_V1
                 if self.scorecard_version == "v1"
                 else SCHEMA_VERSION

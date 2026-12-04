@@ -48,6 +48,7 @@ nav:
       - Vendor conformance kit: sai/conformance-kit.md
       - Domains: sai/domains.md
       - Traces and hash chains: sai/traces.md
+      - "v0.2 world-model extension (SAI-WM)": sai/world-model-extension.md
   - Trust layer:
       - Overview: trust/index.md
       - Credentials: trust/credentials.md

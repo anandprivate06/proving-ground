@@ -37,18 +37,23 @@ Notes:
 - Per ADR-0009 the level is meant to be recorded in the trace and to affect the Auditability
   dimension. The level is recorded in the Scorecard manifest (`manifest.trace.sai_level`, see [Traces](traces.md)); its use in scoring is planned for PR 5.
 
+SAI v0.2 adds a fourth level, **SAI-WM** (Standard plus world-model rules), reported beside
+these; see [v0.2 world-model extension](world-model-extension.md#conformance-level-sai-wm).
+Each message is checked against the envelope schema of its own `sai_version` (v0.1 or v0.2).
+
 ## `pg sai check`
 
 ```
-pg sai check FILE.jsonl [--level basic|standard|full] [--json]
+pg sai check FILE.jsonl [--level basic|standard|full|wm] [--json]
 ```
 
 - Without `--level`: prints the highest level achieved and every error found, and exits 0 if
   at least Basic is met.
 - With `--level L`: exits 0 if level L is met, 1 otherwise; only errors at or below L are shown.
 - Exit codes: 0 pass, 1 not conformant (including invalid JSON lines), 2 input or I/O error (for example an unreadable file).
-- `--json` prints `{level, requested_level, passed, messages, traces, errors[]}`; each error has
-  `level`, `line`, `code`, `message`, `trace_id`.
+- `--json` prints `{level, sai_wm, requested_level, passed, messages, traces, errors[], wm_errors[]}`;
+  each error has `level`, `line`, `code`, `message`, `trace_id`. `sai_wm` and `wm_errors` are
+  new in v0.4 (SAI v0.2); `--level wm` checks SAI-WM.
 
 Python: `provingground.sai.check_jsonl(lines)` and `check_stream(messages)` return a
 `ConformanceReport(level, errors, messages, traces)`; `validate_message(msg)` checks the envelope only.

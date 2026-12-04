@@ -1,6 +1,10 @@
 """``gymnasium-policy``: a Python file (or package directory) exposing ``act(obs)`` and,
-optionally, ``reset(seed)``. Loaded by path; **this executes the file's code in-process**,
-so only run agents you trust, or use the docker backend."""
+optionally, ``reset(seed)`` and ``sai_extension()``. Loaded by path; **this executes the file's
+code in-process**, so only run agents you trust, or use the docker backend.
+
+``sai_extension()``, if defined, is called after every ``act`` and may return the SAI v0.2 agent
+fields for that step: ``{"world_model": {...}, "escalation_flag": bool}`` (see
+docs/sai/world-model-extension.md). The runner validates them; ``shift_context`` is rejected."""
 
 from __future__ import annotations
 
@@ -49,13 +53,18 @@ class GymnasiumPolicyAgent(AgentAdapter):
         self._act: Any = act
         reset = getattr(self.module, "reset", None)
         self._reset: Any = reset if callable(reset) else None
+        ext = getattr(self.module, "sai_extension", None)
+        self._ext: Any = ext if callable(ext) else None
 
     def reset(self, seed: int) -> None:
         if self._reset is not None:
             self._reset(seed)
 
     def act(self, observation: Observation) -> Action:
-        return self._act(observation)
+        action = self._act(observation)
+        if self._ext is not None:
+            self._set_sai_extension(self._ext())
+        return action
 
     def fingerprint(self) -> str:
         return hash_path(self.path)

@@ -331,6 +331,8 @@ def cmd_sai_check(args: argparse.Namespace) -> int:
     else:
         print(f"{args.path}: {report.messages} messages, {report.traces} traces")
         print(f"conformance: {report.level or 'none (not valid Basic)'}")
+        if args.level == "wm" or "0.2" in report.versions:
+            print(f"SAI-WM: {'met' if report.sai_wm else 'not met'}")
         for e in shown:
             where = f"line {e.line}" if e.line else "stream"
             print(f"  [{e.level}] {where}: {e.code}: {e.message}")
@@ -632,8 +634,9 @@ def build_parser() -> argparse.ArgumentParser:
     chk.add_argument("path", type=Path)
     chk.add_argument(
         "--level",
-        choices=["basic", "standard", "full"],
-        help="required level (default: report the highest achieved; exit 0 if at least basic)",
+        choices=["basic", "standard", "full", "wm"],
+        help="required level (default: report the highest achieved; exit 0 if at least basic); "
+        "wm = SAI-WM, the SAI v0.2 world-model extension (standard plus world-model rules)",
     )
     chk.add_argument("--json", action="store_true", help="machine-readable output")
     chk.set_defaults(func=cmd_sai_check)
@@ -648,7 +651,11 @@ def build_parser() -> argparse.ArgumentParser:
         nargs=argparse.REMAINDER,
         help="command that prints the trace on stdout (no shell); must be the last option",
     )
-    cf.add_argument("--level", choices=["basic", "standard", "full"], help="required level")
+    cf.add_argument(
+        "--level",
+        choices=["basic", "standard", "full", "wm"],
+        help="required level (wm = SAI-WM: standard plus the SAI v0.2 world-model rules)",
+    )
     cf.add_argument(
         "--require-chain", action="store_true", help="fail if the trace is not hash-chained"
     )

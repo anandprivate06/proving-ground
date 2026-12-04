@@ -238,6 +238,7 @@ def test_scorecard_v1_1_is_v1_plus_the_ladder() -> None:
         v11,
         [
             ("properties", "manifest", "properties", "shift_ladder"),
+            ("properties", "manifest", "properties", "trace", "properties", "sai_wm"),
             ("properties", "results", "items", "properties", "shift_levels"),
             ("$defs", "shift_level_id"),
             (*eo, "properties", "critical_violations"),
