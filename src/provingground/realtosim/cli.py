@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -12,9 +13,10 @@ from provingground.realtosim.pipeline import (
     build,
     run_manifest,
     scene_suite,
+    verify_scorecard_scene,
     write_json,
 )
-from provingground.realtosim.safe import BundleError
+from provingground.realtosim.safe import BundleError, read_file
 from provingground.realtosim.scene import SceneAsset
 
 
@@ -62,6 +64,8 @@ def _run(args: argparse.Namespace) -> int:
         episodes=args.episodes,
         max_steps=args.max_steps,
         perturbations=args.perturbation or (),
+        name=args.suite_name,
+        ladder=args.ladder,
     )
     reg = load_registry()
     agent = reg.adapters["gymnasium-policy"](args.agent, name=None)
@@ -72,7 +76,7 @@ def _run(args: argparse.Namespace) -> int:
             suite_hash=suite_hash,
             seed=args.seed,
             registry=reg,
-            scorecard_version="v0",
+            scorecard_version="v1",
         ).run()
     finally:
         agent.close()
@@ -84,6 +88,14 @@ def _run(args: argparse.Namespace) -> int:
         f"{sc['suite']['name']}: verdict={s['verdict']} success={s['overall_success_rate']:.3f} "
         f"critical={s['critical_violations']} scene={scene.scene_hash[:12]} -> {out}"
     )
+    return 0
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    doc = json.loads(
+        read_file(args.scorecard.resolve().parent, args.scorecard.name, max_bytes=64 * 1024 * 1024)
+    )
+    print(f"ok: scene hash {verify_scorecard_scene(doc, args.scene_dir)} matches the Scorecard")
     return 0
 
 
@@ -110,4 +122,22 @@ def add_realtosim_commands(sub: Any) -> None:
         metavar="NAME",
         help="also run a scenario with this scene perturbation (repeatable)",
     )
+    r.add_argument(
+        "--suite-name",
+        metavar="SLUG",
+        help="suite name written into the Scorecard (lower-case letters, digits, hyphens). "
+        "Default: real-to-sim-<first 12 hex of the scene hash>; the bundle name is never used",
+    )
+    r.add_argument(
+        "--ladder",
+        action="store_true",
+        help="attach the scene's lighting/friction perturbations (S1) and clutter placement "
+        "(S4) to a domain-shift ladder (suite v1.1); the level is hidden from the agent",
+    )
     r.set_defaults(func=cmd_run)
+    v = rs_sub.add_parser(
+        "verify", help="check that a Scorecard's scene hash matches a built scene directory"
+    )
+    v.add_argument("scorecard", type=Path)
+    v.add_argument("scene_dir", type=Path)
+    v.set_defaults(func=cmd_verify)

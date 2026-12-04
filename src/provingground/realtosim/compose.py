@@ -6,22 +6,27 @@ task surface of the customer scene. Composition is text-level on the MJCF (robot
 prefixed ``pgrobot_``; a scene that already uses the prefix is refused). A robot from an
 MJCF or URDF file is a later step (see docs/real-to-sim.md); the same text-level merge applies.
 
-TODO(shift-ladder, PR #39): map the ladder levels onto ``SceneAsset.perturbations``: S1
-(observation noise, latency) and S4 (embodiment and actuator changes) should select scene
-perturbations by name through ``Environment.apply_perturbation``. Nothing here depends on the
-ladder module yet.
+Shift ladder: scene perturbations are selected by name through
+``Environment.apply_perturbation``; ``pg realtosim run --ladder`` attaches them to levels S1
+(lighting, friction) and S4 (clutter placement), see pipeline.py. The mapping is a
+suite-author judgement [VALIDATE].
 """
 
 from __future__ import annotations
 
+import contextlib
 import importlib.metadata
+import os
+import tempfile
+import threading
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from defusedxml import ElementTree as DET
 
 from provingground.envs.gym import _require
-from provingground.realtosim.safe import BundleError, parse_xml
+from provingground.realtosim.safe import BundleError, file_references, parse_xml
 from provingground.realtosim.scene import SceneAsset
 
 PREFIX = "pgrobot_"
@@ -44,13 +49,52 @@ class TaskFrame:
     """Start position of the task object in world coordinates (as stated by the scene)."""
 
 
-def compile_model(mjcf: str, assets: dict[str, bytes] | None = None) -> Any:
-    """Compile MJCF in memory. Only ``assets`` are readable by MuJoCo, never the disk."""
+_CWD_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def empty_cwd() -> Iterator[None]:
+    """Run the body with the working directory set to a fresh empty directory."""
+    with _CWD_LOCK, tempfile.TemporaryDirectory(prefix="pg-r2s-") as empty:
+        previous = os.getcwd()
+        os.chdir(empty)
+        try:
+            yield
+        finally:
+            os.chdir(previous)
+
+
+def verify_references(mjcf: str, assets: Mapping[str, bytes]) -> None:
+    """Refuse an MJCF that could make MuJoCo open anything but the given in-memory assets.
+
+    Screens the XML with the same rules as the importers (no ``<include>``, ``<model>``,
+    ``<attach>``, no ``meshdir``-style attributes, relative names only) and requires every file
+    reference to be a key of ``assets``. MuJoCo falls back to the disk for a name that is
+    missing from the assets, so a missing key is an error here, before MuJoCo sees it.
+    """
+    root = parse_xml(mjcf.encode("utf-8"))
+    missing = sorted(set(file_references(root)) - set(assets))
+    if missing:
+        raise BundleError(f"file reference not provided as an asset: {missing[0]!r}")
+
+
+def compile_model(mjcf: str, assets: Mapping[str, bytes] | None = None) -> Any:
+    """Compile MJCF in memory; MuJoCo gets only ``assets`` and cannot read the disk by design.
+
+    Layers: (1) :func:`verify_references` screens the XML and checks that every file reference
+    is an in-memory asset; (2) the compile runs with the working directory set to a new empty
+    directory, so a reference that slipped past (1) and MuJoCo's own disk fallback find
+    nothing relative to the process's directory. Absolute paths cannot occur: they are refused
+    by (1). MuJoCo's own file access is not otherwise observable from Python, so this is
+    defence in depth, not proof (see docs/real-to-sim.md).
+    """
     mujoco = _require("mujoco", "mujoco")
-    try:
-        model = mujoco.MjModel.from_xml_string(mjcf, dict(assets or {}))
-    except (ValueError, RuntimeError) as exc:
-        raise BundleError(f"MuJoCo could not compile the scene: {str(exc)[:300]}") from exc
+    verify_references(mjcf, assets or {})
+    with empty_cwd():
+        try:
+            model = mujoco.MjModel.from_xml_string(mjcf, dict(assets or {}))
+        except (ValueError, RuntimeError) as exc:
+            raise BundleError(f"MuJoCo could not compile the scene: {str(exc)[:300]}") from exc
     if model.nbody > MAX_BODIES or model.ngeom > MAX_GEOMS:
         raise BundleError("scene is too large (bodies or geoms over the limit)")
     return model

@@ -49,6 +49,19 @@ Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.e
 | `manifest.trace.sha256` | string (pattern `^[0-9a-f]{64}$`) (`sha256`) | yes | sha256 of the trace file bytes. |
 | `manifest.trace.sai_level` | one of `"none"`, `"basic"`, `"standard"`, `"full"` | yes | Highest SAI v0.1 conformance level achieved. |
 | `manifest.trace.truncated` | const `true` | no | Present when recording stopped at the v0.1 size caps. |
+| `manifest.scene` | object | no | The real-to-sim scene the run executed in (docs/real-to-sim.md). Optional; covered by the signature with the rest of the manifest. Hashes and labels only: no scene name, device, media or free text. `scene_hash` is SHA-256 over the RFC 8785 (JCS) form of `{hash_version, description, mjcf_sha256, assets}` of the built scene (description = source, complete task, complete perturbations), so anyone holding the scene directory can recompute it (`pg realtosim verify`). A scene is imported input and unvalidated against the real place [VALIDATE]. |
+| `manifest.scene.scene_hash` | string (pattern `^[0-9a-f]{64}$`) (`sha256`) | yes |  |
+| `manifest.scene.hash_version` | string (pattern `^pg-scene-hash/[0-9]+$`) | yes |  |
+| `manifest.scene.mjcf_sha256` | string (pattern `^[0-9a-f]{64}$`) (`sha256`) | yes |  |
+| `manifest.scene.assets` | object | yes | SHA-256 of each scene asset (mesh) by relative path. |
+| `manifest.scene.source_kind` | one of `"structured"`, `"mjcf"`, `"urdf"`, `"usd"` | yes |  |
+| `manifest.scene.tool` | string | yes |  |
+| `manifest.scene.tool_version` | string | yes |  |
+| `manifest.scene.capture_manifest_sha256` | string (pattern `^[0-9a-f]{64}$`) (`sha256`) | no | SHA-256 of the JCS form of the capture manifest. |
+| `manifest.scene.inputs` | array | no | Capture inputs by hash. Raw media is never stored. |
+| `manifest.scene.inputs[].id` | string | yes |  |
+| `manifest.scene.inputs[].kind` | one of `"photo"`, `"video"`, `"depth"`, `"point_cloud"`, `"mesh"` | yes |  |
+| `manifest.scene.inputs[].sha256` | string (pattern `^[0-9a-f]{64}$`) (`sha256`) | yes |  |
 | `suite` | object | yes |  |
 | `suite.name` | string | yes |  |
 | `suite.version` | string | yes |  |

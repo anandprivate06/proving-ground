@@ -18,6 +18,7 @@ import hashlib
 import os
 import re
 import stat
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -29,11 +30,22 @@ MAX_XML_ELEMENTS = 50_000
 MAX_ASSET_BYTES = 64 * 1024 * 1024
 MAX_TOTAL_ASSET_BYTES = 256 * 1024 * 1024
 MAX_INPUT_BYTES = 4 * 1024 * 1024 * 1024
-MAX_ASSET_COUNT = 512
+MAX_TOTAL_INPUT_BYTES = 16 * 1024 * 1024 * 1024
+MAX_ASSET_COUNT = 256  # equals maxItems of ``inputs`` in schema/capture.v0.schema.json
 _RELPATH = re.compile(r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$")
 _DECL = re.compile(rb"<!(?!--|\[CDATA\[)")
 _ENCODING = re.compile(rb"^\s*<\?xml[^>]*encoding\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
 _CHUNK = 1024 * 1024
+_RESERVED = frozenset(
+    {
+        "con",
+        "prn",
+        "aux",
+        "nul",
+        *(f"com{i}" for i in range(1, 10)),
+        *(f"lpt{i}" for i in range(1, 10)),
+    }
+)
 
 
 class BundleError(ValueError):
@@ -41,7 +53,11 @@ class BundleError(ValueError):
 
 
 def check_relpath(path: object) -> str:
-    """Return ``path`` if it is a safe bundle-relative path, else raise :class:`BundleError`."""
+    """Return ``path`` if it is a safe bundle-relative path, else raise :class:`BundleError`.
+
+    Beyond the character allowlist, parts may not end in a dot (Windows silently drops it, so
+    ``a.obj.`` and ``a.obj`` would be the same file) and may not be Windows device names.
+    """
     if not isinstance(path, str) or not path or len(path) > 255:
         raise BundleError("path must be a non-empty string of at most 255 characters")
     if path.startswith("/") or "\\" in path or ":" in path or "\x00" in path:
@@ -50,7 +66,22 @@ def check_relpath(path: object) -> str:
         raise BundleError(f"path with '.', '..' or empty parts refused: {path[:80]!r}")
     if not _RELPATH.match(path):
         raise BundleError(f"path has characters outside [A-Za-z0-9._-/]: {path[:80]!r}")
+    for part in path.split("/"):
+        if part.endswith(".") or part.split(".")[0].lower() in _RESERVED:
+            raise BundleError(
+                f"non-portable path part refused (trailing dot or device name): {part!r}"
+            )
     return path
+
+
+def check_unique_paths(paths: Iterable[str]) -> None:
+    """Refuse paths that differ only by case: they are one file on case-insensitive systems."""
+    seen: dict[str, str] = {}
+    for p in paths:
+        folded = p.casefold()
+        if folded in seen and seen[folded] != p:
+            raise BundleError(f"paths differ only by case: {seen[folded]!r} and {p!r}")
+        seen[folded] = p
 
 
 def bundle_root(root: Path) -> Path:
@@ -61,33 +92,110 @@ def bundle_root(root: Path) -> Path:
     return p.resolve()
 
 
-def _open_regular(root: Path, rel: str) -> int:
-    """Open ``rel`` under ``root`` read-only; refuse symlinks on any component and non-files."""
-    check_relpath(rel)
-    cur = root
-    parts = rel.split("/")
-    for i, part in enumerate(parts):
-        cur = cur / part
+def _require_dir_fd() -> None:
+    if os.open not in os.supports_dir_fd:  # pragma: no cover - non-POSIX platforms
+        raise BundleError("this platform lacks dir_fd support; refusing to read bundles")
+
+
+def _open_dir_component(dir_fd: int, part: str, rel: str) -> int:
+    """Open sub-directory ``part`` of ``dir_fd`` without following links."""
+    try:
+        return os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+    except FileNotFoundError as exc:
+        raise BundleError(f"file not found in bundle: {rel}") from exc
+    except OSError as exc:
         try:
-            st = os.lstat(cur)
+            st = os.stat(part, dir_fd=dir_fd, follow_symlinks=False)
+        except OSError:
+            st = None
+        if st is not None and stat.S_ISLNK(st.st_mode):
+            raise BundleError(f"symlink refused: {rel}") from exc
+        raise BundleError(f"not a directory on path: {rel}") from exc
+
+
+def _open_regular(root: Path, rel: str) -> int:
+    """Open ``rel`` under ``root`` read-only through a ``dir_fd`` walk.
+
+    Every component is opened relative to its parent with ``O_NOFOLLOW`` (and ``O_DIRECTORY``
+    for directories), so a symlink swapped in after the check cannot redirect the walk outside
+    the bundle (no check-then-open race). The final file must be a regular file with a single
+    hard link (a hard link to a file outside the bundle is refused).
+    """
+    check_relpath(rel)
+    _require_dir_fd()
+    parts = rel.split("/")
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parts[:-1]:
+            nxt = _open_dir_component(fd, part, rel)
+            os.close(fd)
+            fd = nxt
+        try:
+            out = os.open(
+                parts[-1],
+                os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0),
+                dir_fd=fd,
+            )
         except FileNotFoundError as exc:
             raise BundleError(f"file not found in bundle: {rel}") from exc
-        if stat.S_ISLNK(st.st_mode):
-            raise BundleError(f"symlink refused: {rel}")
-        last = i == len(parts) - 1
-        if last and not stat.S_ISREG(st.st_mode):
-            raise BundleError(f"not a regular file: {rel}")
-        if not last and not stat.S_ISDIR(st.st_mode):
-            raise BundleError(f"not a directory on path: {rel}")
-    flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
-    try:
-        fd = os.open(cur, flags)
-    except OSError as exc:
-        raise BundleError(f"cannot open {rel}: {exc.strerror}") from exc
-    if not stat.S_ISREG(os.fstat(fd).st_mode):  # swapped between lstat and open
+        except OSError as exc:
+            try:
+                st = os.stat(parts[-1], dir_fd=fd, follow_symlinks=False)
+            except OSError:
+                st = None
+            if st is not None and stat.S_ISLNK(st.st_mode):
+                raise BundleError(f"symlink refused: {rel}") from exc
+            raise BundleError(f"cannot open {rel}: {exc.strerror}") from exc
+    finally:
         os.close(fd)
+    st = os.fstat(out)
+    if not stat.S_ISREG(st.st_mode):
+        os.close(out)
         raise BundleError(f"not a regular file: {rel}")
-    return fd
+    if st.st_nlink > 1:
+        os.close(out)
+        raise BundleError(f"hard-linked file refused: {rel}")
+    return out
+
+
+def write_file(root: Path, rel: str, data: bytes) -> None:
+    """Write ``data`` to ``rel`` under ``root`` without following symlinks.
+
+    ``root`` itself must not be a symlink (it is created if missing). Directories are created
+    and walked with ``dir_fd``/``O_NOFOLLOW``; an existing symlink, non-regular file or
+    hard-linked file at the target is refused instead of being written through.
+    """
+    check_relpath(rel)
+    _require_dir_fd()
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    if stat.S_ISLNK(os.lstat(root).st_mode):
+        raise BundleError(f"output directory is a symlink: {root}")
+    parts = rel.split("/")
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for part in parts[:-1]:
+            try:
+                os.mkdir(part, 0o755, dir_fd=fd)
+            except FileExistsError:
+                pass
+            nxt = _open_dir_component(fd, part, rel)
+            os.close(fd)
+            fd = nxt
+        try:
+            out = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644, dir_fd=fd)
+        except OSError as exc:
+            raise BundleError(
+                f"cannot write {rel} (symlink or not writable): {exc.strerror}"
+            ) from exc
+    finally:
+        os.close(fd)
+    with os.fdopen(out, "wb") as fh:
+        st = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+            raise BundleError(f"refusing to overwrite a non-regular or hard-linked file: {rel}")
+        fh.truncate(0)
+        fh.write(data)
 
 
 def read_file(root: Path, rel: str, *, max_bytes: int = MAX_ASSET_BYTES) -> bytes:
@@ -144,3 +252,30 @@ def parse_xml(raw: bytes, *, max_bytes: int = MAX_XML_BYTES) -> Element:
         if count > MAX_XML_ELEMENTS:
             raise BundleError(f"XML has more than {MAX_XML_ELEMENTS} elements")
     return root
+
+
+REFUSED_ELEMENTS = frozenset({"include", "model", "attach"})
+REFUSED_ATTRS = frozenset({"meshdir", "texturedir", "assetdir", "library"})
+
+
+def file_references(root: Element) -> list[str]:
+    """Validated relative paths of every file a scene (MJCF or URDF) refers to.
+
+    Any attribute named ``file...`` (MJCF) or ``filename`` (URDF) is a reference. Constructs
+    that make MuJoCo open further files with their own path rules are refused outright:
+    ``<include>``, ``<model>`` (an asset holding a nested model) and ``<attach>`` (which
+    instantiates one), and the ``meshdir``, ``texturedir``, ``assetdir`` and ``library``
+    attributes (which re-root or add lookup paths). A nested MJCF would otherwise be compiled
+    without these checks, and could name absolute paths.
+    """
+    refs: list[str] = []
+    for el in root.iter():
+        if el.tag in REFUSED_ELEMENTS:
+            raise BundleError(f"<{el.tag}> is not supported: flatten the scene into one file")
+        bad = REFUSED_ATTRS & set(el.attrib)
+        if bad:
+            raise BundleError(f"{sorted(bad)[0]} is not supported: use paths relative to the file")
+        for key, value in el.attrib.items():
+            if key.startswith("file"):
+                refs.append(check_relpath(value))
+    return refs

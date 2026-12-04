@@ -82,9 +82,11 @@ class MockReconstructor(Reconstructor):
             name=bundle.name,
             mjcf=mjcf,
             assets=assets,
-            description={"source": src, "task": scene.get("task")},
-            task=scene.get("task"),
-            perturbations=tuple(scene.get("perturbations", ())),
+            description={
+                "source": src,
+                "task": scene.get("task"),
+                "perturbations": list(scene.get("perturbations", ())),
+            },
             provenance=provenance,
             defaulted=tuple(defaulted),
         )

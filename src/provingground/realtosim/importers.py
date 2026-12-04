@@ -17,8 +17,11 @@
 
 Meshes and textures are named by relative paths inside the bundle only. Every ``file``
 (MJCF) or ``filename`` (URDF) reference is validated, read through the safe reader and passed
-to MuJoCo as an in-memory asset; ``<include>``, ``meshdir``, ``texturedir`` and ``assetdir``
-are refused because they would add path resolution outside this check. Converting a URDF
+to MuJoCo as an in-memory asset. ``<include>``, ``<model>``, ``<attach>`` and the ``meshdir``,
+``texturedir``, ``assetdir`` and ``library`` attributes are refused (they make MuJoCo open
+files under its own path rules, e.g. a nested model compiled without these checks), and
+:func:`~provingground.realtosim.compose.compile_model` re-checks that every reference is an
+in-memory asset and compiles in an empty working directory. Converting a URDF
 loses information (no contact parameters beyond MuJoCo defaults, links without inertia, fused
 fixed links); the scene lists what was defaulted.
 """
@@ -34,16 +37,18 @@ from typing import Any
 
 from provingground.envs.gym import _require
 from provingground.realtosim.bundle import CaptureBundle
+from provingground.realtosim.compose import empty_cwd, verify_references
 from provingground.realtosim.safe import (
+    MAX_ASSET_COUNT,
     BundleError,
-    Element,
     check_relpath,
+    check_unique_paths,
+    file_references,
     parse_xml,
     sha256_hex,
 )
 from provingground.realtosim.scene import SceneAsset
 
-REFUSED_ATTRS = {"meshdir", "texturedir", "assetdir"}
 URDF_DEFAULT_NOTE = (
     "URDF carries no contact parameters, so MuJoCo defaults apply (friction, solref, margins); "
     "links without inertia and fixed links are handled by MuJoCo's URDF defaults"
@@ -54,27 +59,13 @@ class UsdNotInstalledError(RuntimeError):
     """USD import was requested but the optional ``usd-core`` package is not installed."""
 
 
-def file_references(root: Element, fmt: str) -> list[str]:
-    """Validated relative paths of every file a scene file refers to; refuse unsafe constructs."""
-    refs: list[str] = []
-    for el in root.iter():
-        tag = el.tag
-        if tag == "include":
-            raise BundleError("<include> is not supported: flatten the scene into one file")
-        bad = REFUSED_ATTRS & set(el.attrib)
-        if bad:
-            raise BundleError(f"{sorted(bad)[0]} is not supported: use paths relative to the file")
-        for key, value in el.attrib.items():
-            is_ref = key.startswith("file") if fmt == "mjcf" else key == "filename"
-            if is_ref:
-                refs.append(check_relpath(value))
-    return refs
-
-
 def _collect_assets(bundle: CaptureBundle, scene_rel: str, refs: list[str]) -> dict[str, bytes]:
     """Read referenced files. Paths are relative to the scene file's directory."""
     base = posixpath.dirname(scene_rel)
     assets: dict[str, bytes] = {}
+    check_unique_paths(refs)
+    if len(set(refs)) > MAX_ASSET_COUNT:
+        raise BundleError("too many referenced files")
     for ref in dict.fromkeys(refs):
         # ``ref`` already passed check_relpath (no ".."), so the join stays inside the bundle.
         full = check_relpath(posixpath.join(base, ref) if base else ref)
@@ -119,9 +110,8 @@ class SceneImporter(ABC):
             description={
                 "source": {"kind": "file", "format": self.format, "sha256": sha256_hex(raw)},
                 "task": scene.get("task"),
+                "perturbations": list(scene.get("perturbations", ())),
             },
-            task=scene.get("task"),
-            perturbations=tuple(scene.get("perturbations", ())),
             provenance=provenance,
             defaulted=tuple(defaulted),
         )
@@ -139,7 +129,7 @@ class MjcfImporter(SceneImporter):
         root = parse_xml(raw)
         if root.tag != "mujoco":
             raise BundleError("MJCF root element must be <mujoco>")
-        assets = _collect_assets(bundle, rel, file_references(root, "mjcf"))
+        assets = _collect_assets(bundle, rel, file_references(root))
         return self._asset(bundle, raw, raw.decode("utf-8"), assets, [], _mujoco_version())
 
 
@@ -156,20 +146,15 @@ class UrdfImporter(SceneImporter):
         root = parse_xml(raw)
         if root.tag != "robot":
             raise BundleError("URDF root element must be <robot>")
-        refs = file_references(root, "urdf")
-        by_ref = _collect_assets(bundle, rel, refs)
-        # MuJoCo strips directories from URDF mesh names (strippath), so key by basename too.
-        assets: dict[str, bytes] = {}
-        for ref, data in by_ref.items():
-            key = posixpath.basename(ref)
-            if key in assets and assets[key] != data:
-                raise BundleError(f"two different URDF files share the name {key!r}")
-            assets[key] = data
+        refs = file_references(root)
+        assets = _collect_assets(bundle, rel, refs)  # keyed by the reference as written
         try:
-            spec = mujoco.MjSpec.from_string(raw.decode("utf-8"), assets=assets)
-            mjcf = str(spec.to_xml())
+            with empty_cwd():
+                spec = mujoco.MjSpec.from_string(raw.decode("utf-8"), assets=assets)
+                mjcf = str(spec.to_xml())
         except (ValueError, RuntimeError) as exc:
             raise BundleError(f"MuJoCo could not load the URDF: {str(exc)[:300]}") from exc
+        verify_references(mjcf, assets)  # the converted MJCF obeys the same rules
         return self._asset(bundle, raw, mjcf, assets, [URDF_DEFAULT_NOTE], _mujoco_version())
 
 
@@ -247,26 +232,15 @@ IMPORTERS: dict[str, type[SceneImporter]] = {
 def import_scene_file(path: Path | str, fmt: str | None = None, **capture: Any) -> SceneAsset:
     """Convenience: import a single MJCF/URDF/USD file as a one-file scene (no task).
 
-    The file's directory is the asset root; it must hold no other sensitive files, since only
-    files the scene references are read. ``capture`` is unused and reserved.
+    There is no capture manifest, so **no consent or PII review is recorded**: the provenance
+    says ``source: imported-file`` and ``operator_consent: null`` (not consented), and the
+    scene is treated as untrusted. The file's directory is the asset root; only files the scene
+    references are read. ``capture`` is unused and reserved.
     """
     del capture
     p = Path(path)
     fmt = fmt or {".xml": "mjcf", ".mjcf": "mjcf", ".urdf": "urdf"}.get(p.suffix.lower())
     if fmt not in IMPORTERS:
         raise BundleError("cannot tell the scene format; pass fmt='mjcf', 'urdf' or 'usd'")
-    bundle = CaptureBundle(
-        root=p.resolve().parent,
-        document={
-            "name": "single-file",
-            "provenance": {
-                "capture_date": "1970-01-01",
-                "device": {"kind": "other", "model": "n/a"},
-                "operator_consent": True,
-                "pii": {"notes": "n/a", "contains_identifiable_people": False},
-            },
-            "scene": {"source": {"kind": "file", "format": fmt, "path": p.name}},
-        },
-        inputs={},
-    )
+    bundle = CaptureBundle.single_file(p.resolve().parent, fmt, p.name)
     return IMPORTERS[fmt]().import_scene(bundle)

@@ -17,7 +17,7 @@ Describes a real-to-sim capture bundle (ADR-0017): the capture inputs with their
 | `provenance.capture_date` | string (pattern `^[0-9]{4}-[0-9]{2}-[0-9]{2}$`, format `date`) | yes | Date the environment was captured (ISO 8601 date). |
 | `provenance.device` | object | yes |  |
 | `provenance.device.kind` | one of `"phone"`, `"camera"`, `"depth_sensor"`, `"lidar"`, `"scanner"`, `"synthetic"`, `"other"` | yes |  |
-| `provenance.device.model` | string | yes | Device model, or the generator name for synthetic captures. |
+| `provenance.device.model` | string (pattern `^[A-Za-z0-9][A-Za-z0-9 ._+/()-]{0,63}$`) | yes | Short device model label or the generator name for synthetic captures (at most 64 characters from a restricted set; not free text, so no names, places or other personal data). It is recorded in the run manifest. |
 | `provenance.operator_consent` | boolean | yes | The capture operator and the site owner consented to this capture being processed. A build is refused unless true. |
 | `provenance.pii` | object | yes |  |
 | `provenance.pii.notes` | string | yes | What personal or sensitive content the raw media may hold and how it was handled. Describe categories, never identities. Stays in the bundle; not copied to the scene build. |
@@ -38,3 +38,8 @@ Describes a real-to-sim capture bundle (ADR-0017): the capture inputs with their
 | `scene.task.workspace` | number (`positive`) | yes |  |
 | `scene.task.tolerance` | number (`positive`) | yes |  |
 | `scene.perturbations` | array | no | Scene-level perturbations a shift ladder can enable by name (lighting, friction, clutter placement). Magnitudes come from here; the harness has no defaults. |
+| `scene.perturbations[].name` | string (pattern `^[a-z][a-z0-9_]{0,31}$`) (`id`) | yes |  |
+| `scene.perturbations[].kind` | one of `"lighting"`, `"friction"`, `"clutter_placement"` | yes |  |
+| `scene.perturbations[].scale` | number (`positive`) | no | lighting: light intensity factor; friction: sliding-friction factor. |
+| `scene.perturbations[].targets` | array | no | friction: object ids (default all); clutter_placement: movable object ids. |
+| `scene.perturbations[].radius` | number (`positive`) | no | clutter_placement: radius in metres around the nominal position. |

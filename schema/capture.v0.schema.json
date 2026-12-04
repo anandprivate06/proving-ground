@@ -22,7 +22,7 @@
           "required": ["kind", "model"],
           "properties": {
             "kind": { "enum": ["phone", "camera", "depth_sensor", "lidar", "scanner", "synthetic", "other"] },
-            "model": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Device model, or the generator name for synthetic captures." }
+            "model": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+/()-]{0,63}$", "description": "Short device model label or the generator name for synthetic captures (at most 64 characters from a restricted set; not free text, so no names, places or other personal data). It is recorded in the run manifest." }
           }
         },
         "operator_consent": { "type": "boolean", "description": "The capture operator and the site owner consented to this capture being processed. A build is refused unless true." },

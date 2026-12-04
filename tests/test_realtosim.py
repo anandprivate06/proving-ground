@@ -52,7 +52,7 @@ except ImportError:  # pragma: no cover - depends on the installed extras
 needs_mujoco = pytest.mark.skipif(not HAS_MUJOCO, reason="needs the mujoco extra")
 FIX = Path(__file__).parent / "fixtures" / "realtosim"
 SAMPLE = EXAMPLES / "real_to_sim" / "sample_kitchen"
-SAMPLE_SCENE_HASH = "db4e6f099cd65e50a43133ada038cb3a85b4f64e044684a58f550185d359d058"
+SAMPLE_SCENE_HASH = "ba62f95f673db081a3518b8bf7fed1be703f9ecb9978a7c5398698dcfbdb133f"
 AGENT = str(EXAMPLES / "pick_place_agent.py")
 
 
@@ -514,7 +514,7 @@ def test_urdf_import_compiles_with_mesh(tmp_path: Path) -> None:
     assert any("URDF carries no contact" in d for d in scene.defaulted)
     model = compile_model(scene.mjcf, dict(scene.assets))
     assert model.njnt == 1 and model.nmesh == 1
-    assert list(scene.assets) == ["part.obj"]  # directories are stripped (MuJoCo strippath)
+    assert list(scene.assets) == ["meshes/part.obj"]  # keyed as the URDF names it
 
 
 @needs_mujoco
@@ -545,7 +545,7 @@ def test_mjcf_with_mesh_never_reads_outside_assets(tmp_path: Path) -> None:
     )
     scene = reconstruct(CaptureBundle.load(root))
     assert compile_model(scene.mjcf, dict(scene.assets)).nmesh == 1
-    with pytest.raises(BundleError, match="could not compile"):
+    with pytest.raises(BundleError, match="not provided as an asset"):
         compile_model(scene.mjcf, {})  # not in the assets: MuJoCo must not fall back to disk
 
 
@@ -620,11 +620,11 @@ def test_task_errors(tmp_path: Path, mutate: Any, match: str) -> None:
     scene = reconstruct(CaptureBundle.load(SAMPLE))
     task = dict(scene.task or {})
     mutate(task)
-    bad = SceneAsset(**{**scene.__dict__, "task": task})
+    bad = with_task(scene, task)
     with pytest.raises(BundleError, match=match):
         task_frame(bad)
     with pytest.raises(BundleError, match="no task"):
-        task_frame(SceneAsset(**{**scene.__dict__, "task": None}))
+        task_frame(with_task(scene, None))
 
 
 @needs_mujoco
@@ -635,7 +635,7 @@ def test_task_object_and_surface_must_be_boxes() -> None:
     for key, value in (("object", "mug"), ("surface", "plate")):
         task = {**dict(scene.task or {}), key: value}
         with pytest.raises(BundleError, match="box"):
-            task_frame(SceneAsset(**{**scene.__dict__, "task": task}))
+            task_frame(with_task(scene, task))
     # A surface named by body (imported MJCF) resolves to its first geom.
     xml = (
         '<mujoco><worldbody><body name="desk"><geom type="box" size="1 1 0.4" pos="0 0 0.4"/>'
@@ -651,8 +651,8 @@ def test_task_object_and_surface_must_be_boxes() -> None:
         "tolerance": 0.03,
     }
     with pytest.raises(BundleError, match="free body"):
-        task_frame(SceneAsset("d", xml, {}, {}, {**task, "object": "desk"}, (), {}))
-    desk = SceneAsset("d", xml, {}, {}, task, (), {})
+        task_frame(SceneAsset("d", xml, {}, {"task": {**task, "object": "desk"}}, {}))
+    desk = SceneAsset("d", xml, {}, {"task": task}, {})
     assert task_frame(desk).origin == pytest.approx((0, 0, 0.8))
     bad = SceneAsset(
         "d",
@@ -660,13 +660,16 @@ def test_task_object_and_surface_must_be_boxes() -> None:
             'type="box" size="1 1 0.4"', 'type="sphere" size="1"'
         ),
         {},
-        {},
-        task,
-        (),
+        {"task": task},
         {},
     )
     with pytest.raises(BundleError, match="surface must be a box"):
         task_frame(bad)
+
+
+def with_task(scene: SceneAsset, task: dict[str, Any] | None) -> SceneAsset:
+    """The scene with a different (hashed) task."""
+    return SceneAsset(**{**scene.__dict__, "description": {**scene.description, "task": task}})
 
 
 def make_env(scene_dir: Path, **extra: Any) -> Any:
@@ -701,7 +704,7 @@ def test_env_param_errors(scene_dir: Path, tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="force_severity"):
         make_env(scene_dir, force_severity="bad")
     notask = reconstruct(CaptureBundle.load(SAMPLE))
-    notask = SceneAsset(**{**notask.__dict__, "task": None})
+    notask = with_task(notask, None)
     notask.save(tmp_path / "nt")
     with pytest.raises(BundleError, match="no task"):
         make_env(tmp_path / "nt")
@@ -833,8 +836,11 @@ def test_cli_build_and_run_end_to_end(tmp_path: Path, capsys: pytest.CaptureFixt
     man = json.loads((out / "run-manifest.json").read_text())
     assert man["scene"]["scene_hash"] == SAMPLE_SCENE_HASH
     assert man["scorecard_id"] == sc["scorecard_id"]
-    assert man["pending"].startswith("Scorecard 1.1.0")
-    assert "scene" not in sc["manifest"]  # the published schema has no field for it
+    assert man["authenticated"] is False
+    assert sc["schema_version"] == "1.1.0"
+    assert sc["manifest"]["scene"]["scene_hash"] == SAMPLE_SCENE_HASH  # bound into the Scorecard
+    assert sc["manifest"]["scene"] == {k: man["scene"][k] for k in sc["manifest"]["scene"]}
+    assert "sample-kitchen" not in json.dumps(sc)  # the bundle name is not published
     text = (out / "scorecard.json").read_text() + (out / "run-manifest.json").read_text()
     assert "hand-authored" in text and "PII" not in text  # hashes and flags, not free text
     assert main(["validate", str(out / "scorecard.json")]) == 0

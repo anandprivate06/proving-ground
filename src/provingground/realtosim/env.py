@@ -19,7 +19,7 @@ Perturbations are the scene's own ``perturbations`` by name: ``lighting`` (scale
 intensity; has no effect on state observations), ``friction`` (scales sliding friction of the
 target objects) and ``clutter_placement`` (moves target objects by a seeded offset within a
 radius, away from the task object). Magnitudes come from the scene; there are no defaults.
-The shift-ladder integration is a TODO (see compose.py).
+``pg realtosim run --ladder`` attaches them to shift levels (see pipeline.py).
 """
 
 from __future__ import annotations
@@ -119,11 +119,8 @@ class SceneEnv(Environment):
         self._active: list[str] = []
         self._base_friction = self.model.geom_friction.copy()
         self._base_light = self.model.light_diffuse.copy()
-        self.scene_provenance = {
-            "scene_hash": self.scene.scene_hash,
-            "scene_name": self.scene.name,
-            "assets": self.scene.asset_hashes,
-        }
+        # Read by the Runner into the Scorecard manifest (``manifest.scene``).
+        self.scene_provenance = self.scene.scorecard_block()
         self.last_peak_force = 0.0
         self.last_speed = 0.0
 

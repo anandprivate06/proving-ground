@@ -22,10 +22,12 @@ from provingground.realtosim.safe import (
     MAX_ASSET_BYTES,
     MAX_ASSET_COUNT,
     MAX_TOTAL_ASSET_BYTES,
+    MAX_TOTAL_INPUT_BYTES,
     MAX_XML_BYTES,
     BundleError,
     bundle_root,
     check_relpath,
+    check_unique_paths,
     hash_file,
     read_file,
     sha256_hex,
@@ -49,6 +51,10 @@ def validate_capture(doc: object) -> dict[str, Any]:
     ids = [i["id"] for i in doc.get("inputs", [])]
     if len(set(ids)) != len(ids):
         raise BundleError("capture manifest: duplicate input ids")
+    paths = [i["path"] for i in doc.get("inputs", [])]
+    if len(set(paths)) != len(paths):
+        raise BundleError("capture manifest: duplicate input paths")
+    check_unique_paths(paths)
     scene = doc["scene"]
     src = scene["source"]
     if src["kind"] == "structured":
@@ -138,16 +144,35 @@ class CaptureBundle:
         if len(doc.get("inputs", [])) > MAX_ASSET_COUNT:
             raise BundleError("too many inputs")
         inputs: dict[str, CaptureInput] = {}
+        total = 0
         for item in doc.get("inputs", []):
             check_relpath(item["path"])
             if verify_inputs:
                 digest, size = hash_file(root, item["path"])
+                total += size
+                if total > MAX_TOTAL_INPUT_BYTES:
+                    raise BundleError(f"inputs exceed {MAX_TOTAL_INPUT_BYTES} bytes in total")
                 if digest != item["sha256"]:
                     raise BundleError(f"input {item['id']!r} does not match its declared sha256")
             else:
                 digest, size = item["sha256"], 0
             inputs[item["id"]] = CaptureInput(item["id"], item["kind"], item["path"], digest, size)
         return cls(root, doc, inputs)
+
+    @classmethod
+    def single_file(cls, root: Path, fmt: str, filename: str) -> CaptureBundle:
+        """A synthetic bundle for one scene file. It records **no consent and no PII review**:
+        ``operator_consent`` is ``None`` and the provenance is labelled ``imported-file``.
+        Not produced by :meth:`load`; only :func:`import_scene_file` uses it."""
+        return cls(
+            root=root,
+            document={
+                "name": "single-file",
+                "provenance": {"source": "imported-file", "operator_consent": None},
+                "scene": {"source": {"kind": "file", "format": fmt, "path": filename}},
+            },
+            inputs={},
+        )
 
     @property
     def name(self) -> str:
@@ -173,7 +198,16 @@ class CaptureBundle:
     def provenance_summary(self) -> dict[str, Any]:
         """Provenance for the build and run manifest: hashes and flags, no free text, no media."""
         p = self.document["provenance"]
+        if p.get("source") == "imported-file":
+            return {
+                "source": "imported-file",
+                "capture_manifest_sha256": None,
+                "operator_consent": None,
+                "consent_status": "not recorded: single-file import, treat as untrusted",
+                "inputs": [],
+            }
         return {
+            "source": "capture-bundle",
             "capture_manifest_sha256": self.manifest_sha256,
             "capture_date": p["capture_date"],
             "device": dict(p["device"]),

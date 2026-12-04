@@ -241,6 +241,7 @@ def test_scorecard_v1_1_is_v1_plus_the_ladder_and_the_embodiment_block() -> None
         [
             ("properties", "manifest", "properties", "shift_ladder"),
             ("properties", "manifest", "properties", "embodiment"),
+            ("properties", "manifest", "properties", "scene"),
             (*eo, "properties", "episode"),
             ("properties", "results", "items", "properties", "shift_levels"),
             ("$defs", "shift_level_id"),
