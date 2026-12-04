@@ -80,3 +80,14 @@ nav:
       - "ADR-0009 SAI conformance levels": adr/0009-sai-v01-conformance-levels.md
       - "ADR-0010 Hash-chained traces": adr/0010-hash-chained-traces.md
       - "ADR-0011 Trust layer": adr/0011-trust-layer.md
+      - "ADR-0012 Shift ladder": adr/0012-domain-shift-ladder.md
+      - "ADR-0013 Adaptation metrics": adr/0013-adaptation-metric-family.md
+      - "ADR-0014 SAI v0.2 world-model extension": adr/0014-sai-v02-world-model-extension.md
+      - "ADR-0015 WorldModelAgent": adr/0015-world-model-agent-interface.md
+      - "ADR-0016 Embodiment manifest": adr/0016-embodiment-manifest-and-fault-injection.md
+      - "ADR-0017 Real-to-sim import": adr/0017-real-to-sim-scene-import.md
+      - "ADR-0018 Humanoid environments": adr/0018-humanoid-environments.md
+      - "ADR-0019 External world-model platforms": adr/0019-external-world-model-platforms.md
+      - "ADR-0020 HardwareBridge over ROS 2": adr/0020-hardware-bridge-over-ros2.md
+      - "ADR-0021 Gated runtime": adr/0021-gated-runtime.md
+      - "ADR-0022 Optional anchoring": adr/0022-trust-layer-optional-anchoring.md
