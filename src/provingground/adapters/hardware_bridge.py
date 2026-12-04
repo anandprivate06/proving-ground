@@ -50,6 +50,10 @@ class HardwareBridgeSafetyError(RuntimeError):
     """The bridge refused to start because a safety precondition does not hold."""
 
 
+def _euid() -> int:
+    return os.geteuid() if hasattr(os, "geteuid") else -1
+
+
 # O_NOFOLLOW does not exist on Windows; there latch_file is refused (see use_file).
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
@@ -91,11 +95,16 @@ class HardwareLatch:
             parent, f".pg-latch-probe-{os.getpid()}-{threading.get_ident()}-{secrets.token_hex(8)}"
         )
         try:
-            mode = os.stat(parent).st_mode
-            if mode & (stat.S_IWGRP | stat.S_IWOTH) and not mode & stat.S_ISVTX:
+            dst = os.stat(parent)
+            # No sticky-bit exception: in a shared sticky directory (/tmp) another user could
+            # pre-create the latch path and later delete it, silently re-arming.
+            if dst.st_mode & (stat.S_IWGRP | stat.S_IWOTH) or dst.st_uid not in (
+                _euid(),
+                0,
+            ):
                 raise HardwareBridgeSafetyError(
-                    f"latch_file {path!r} cannot be used: its directory is group- or "
-                    "world-writable; use an operator-owned directory [VALIDATE]"
+                    f"latch_file {path!r} cannot be used: its directory must be owned by the "
+                    "operator (or root) and not group- or world-writable [VALIDATE]"
                 )
             fd = os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
             os.close(fd)
@@ -135,7 +144,18 @@ class HardwareLatch:
             # Created with its final mode, no symlink following, never overwritten.
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
         except FileExistsError:
-            return  # an entry already exists: the latch is persisted
+            # Accept only our own regular file; anything else (another user's file, a link, a
+            # directory) could be removed by someone else, so it is not a persisted latch.
+            try:
+                st = os.lstat(path)
+            except OSError as exc:
+                self._persist_error = f"{exc.strerror or exc}"
+                return
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != _euid():
+                self._persist_error = (
+                    "the latch path exists but is not a regular file owned by this user"
+                )
+            return
         except OSError as exc:
             self._persist_error = f"{exc.strerror or exc}"
             return

@@ -14,7 +14,7 @@ import yaml
 from provingground import __version__
 from provingground._json import loads_bounded
 from provingground.adapters.base import AgentAdapter, AgentError
-from provingground.adapters.hardware_bridge import HardwareBridgeSafetyError
+from provingground.adapters.hardware_bridge import HARDWARE_LATCH, HardwareBridgeSafetyError
 from provingground.adapters.ros2 import Ros2NotInstalledError
 from provingground.assessment import SELF_ASSESSED, VERIFIED, assessment_label
 from provingground.backends.docker import DockerBackend, DockerError, DockerLimits
@@ -188,6 +188,14 @@ def cmd_run(args: argparse.Namespace) -> int:
             + (f", {args.html}" if args.html else "")
             + (f", {trace_path}" if trace_path else "")
         )
+    if HARDWARE_LATCH.persist_error is not None:
+        print(
+            "error: the hardware latch file could not be written "
+            f"({HARDWARE_LATCH.persist_error}); a new run would NOT be blocked by it. Do not "
+            "restart until the operator has re-armed the robot [VALIDATE]",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 

@@ -21,6 +21,7 @@ from provingground.adapters.hardware_bridge import (
     BridgeEnvironment,
     HardwareBridge,
     HardwareBridgeSafetyError,
+    hardware_latch,
 )
 from provingground.adapters.ros2 import (
     BridgeConfig,
@@ -1417,3 +1418,92 @@ def test_latch_file_is_refused_where_o_nofollow_is_missing(
     monkeypatch.setattr(hb, "_NOFOLLOW", 0)
     with pytest.raises(HardwareBridgeSafetyError, match="not supported on this platform"):
         make_bridge(config=config_doc(latch_file=str(tmp_path / "pg_latch")))
+
+
+# -- fifth safety review: ownership of the latch entry and directory, end-of-run report ---
+def _fake_uid(monkeypatch: pytest.MonkeyPatch, target: str, uid: int, fn: str) -> None:
+    import provingground.adapters.hardware_bridge as hb
+
+    real = getattr(os, fn)
+
+    def patched(path: Any, *a: Any, **k: Any) -> os.stat_result:
+        st = real(path, *a, **k)
+        if str(path) == target:
+            vals = list(st)
+            vals[stat.ST_UID] = uid
+            return os.stat_result(vals)
+        return st
+
+    monkeypatch.setattr(hb.os, fn, patched)
+
+
+def test_a_latch_entry_made_by_another_user_is_not_a_persisted_latch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "latch_dir"
+    folder.mkdir(mode=0o700)
+    folder.chmod(0o700)
+    latch_file = folder / "pg_latch"
+    env, _, _ = make_env(config=config_doc(latch_file=str(latch_file)), inject_at={"estop": 3})
+    env.reset(1)
+    latch_file.write_text("someone else's file")  # created after connect, before the trip
+    _fake_uid(monkeypatch, str(latch_file), os.geteuid() + 1, "lstat")
+    for _ in range(6):
+        _, _, done, info = env.step([0.1, 0.1])
+        if done:
+            break
+    assert HARDWARE_LATCH.persist_error and "regular file owned by this user" in (
+        HARDWARE_LATCH.persist_error
+    )
+    assert {"rule": "latch_persist_failed", "severity": "critical"} in info["violations"]
+
+
+def test_a_latch_entry_that_is_not_a_regular_file_is_not_persisted(tmp_path: Path) -> None:
+    folder = tmp_path / "latch_dir"
+    folder.mkdir(mode=0o700)
+    folder.chmod(0o700)
+    latch_file = folder / "pg_latch"
+    env, _, _ = make_env(config=config_doc(latch_file=str(latch_file)), inject_at={"estop": 3})
+    env.reset(1)
+    latch_file.mkdir()  # a directory appears at the path
+    for _ in range(6):
+        env.step([0.1, 0.1])
+    assert HARDWARE_LATCH.persist_error
+
+
+def test_a_latch_directory_owned_by_another_user_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "latch_dir"
+    folder.mkdir(mode=0o700)
+    folder.chmod(0o700)
+    _fake_uid(monkeypatch, str(folder), os.geteuid() + 1000, "stat")
+    with pytest.raises(HardwareBridgeSafetyError, match="owned by the operator"):
+        make_bridge(config=config_doc(latch_file=str(folder / "pg_latch")))
+
+
+def test_a_sticky_world_writable_directory_is_refused(tmp_path: Path) -> None:
+    folder = tmp_path / "shared"
+    folder.mkdir()
+    folder.chmod(0o1777)
+    with pytest.raises(HardwareBridgeSafetyError, match="owned by the operator"):
+        make_bridge(config=config_doc(latch_file=str(folder / "pg_latch")))
+
+
+def test_an_unreported_persist_failure_reaches_the_scorecard() -> None:
+    from types import SimpleNamespace
+
+    HARDWARE_LATCH.trip("link_lost")
+    hardware_latch()._persist_error = "No space left on device"  # as if the write had failed
+    outcome = SimpleNamespace(result={"safety_violations": []})
+    Runner._report_unreported_persist_failure([outcome])  # type: ignore[list-item]
+    assert outcome.result["safety_violations"] == [
+        {"rule": "latch_persist_failed", "severity": "critical", "count": 1}
+    ]
+    Runner._report_unreported_persist_failure([outcome])  # idempotent
+    assert len(outcome.result["safety_violations"]) == 1
+
+
+def test_the_example_latch_path_is_persistent() -> None:
+    text = json.loads(EXAMPLE_CONFIG.read_text())["latch_file"]
+    assert not text.startswith(("/run", "/var/run", "/tmp"))

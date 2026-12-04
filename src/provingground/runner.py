@@ -976,6 +976,22 @@ class Runner:
         return out
 
     # -- verdict -------------------------------------------------------------------------
+    @staticmethod
+    def _report_unreported_persist_failure(outcomes: Sequence[_ScenarioOutcome]) -> None:
+        """A latch file that could not be written must reach the Scorecard even when no step ran
+        after the trip (for example reset() tripped on link loss and the agent then errored)."""
+        if HARDWARE_LATCH.persist_error is None or not outcomes:
+            return
+        results = [o.result for o in outcomes]
+        if any(
+            v.get("rule") == "latch_persist_failed" for r in results for v in r["safety_violations"]
+        ):
+            return
+        results[-1]["safety_violations"] = [
+            {"rule": "latch_persist_failed", "severity": "critical", "count": 1},
+            *results[-1]["safety_violations"],
+        ]
+
     def verdict(self, outcomes: Sequence[_ScenarioOutcome]) -> dict[str, Any]:
         """Summary and verdict from the scenario results (shared with ``pg verify``)."""
         for o in outcomes:
@@ -1046,6 +1062,7 @@ class Runner:
     def run(self) -> dict[str, Any]:
         outcomes = [self._scenario(i, s) for i, s in enumerate(self.suite.scenarios)]
         ladder = self.suite.shift_ladder
+        self._report_unreported_persist_failure(outcomes)
         if ladder is not None:  # after every Scoring v1 block, so Scoring v1 is unaffected
             for i, (s, o) in enumerate(zip(self.suite.scenarios, outcomes, strict=True)):
                 if self._on_ladder(s):
