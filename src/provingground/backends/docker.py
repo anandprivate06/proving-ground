@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import threading
@@ -97,7 +98,8 @@ def make_readable_in_container(staged: Path) -> None:
     read-only and its name is unpredictable; it is made world-readable (and never writable).
     """
     for root, _dirs, files in os.walk(staged, followlinks=False):
-        os.chmod(root, 0o755)  # noqa: S103 - read-only mount, container user must enter it
+        # Add only read+search for others (the container user); nothing is made writable.
+        os.chmod(root, stat.S_IMODE(os.stat(root).st_mode) | stat.S_IROTH | stat.S_IXOTH)
         for name in files:
             p = Path(root, name)
             if not p.is_symlink():

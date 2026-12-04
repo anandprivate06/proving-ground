@@ -549,7 +549,8 @@ def test_staged_agent_is_readable_by_the_container_user(tmp_path: Path) -> None:
     f.chmod(0o600)
     dk.make_readable_in_container(staged)
     for d in (staged, pkg):
-        assert stat.S_IMODE(os.stat(d).st_mode) == 0o755
+        mode = stat.S_IMODE(os.stat(d).st_mode)
+        assert mode & 0o005 == 0o005 and not mode & 0o022  # others may enter, nobody else writes
     assert stat.S_IMODE(os.stat(f).st_mode) & 0o444 == 0o444
     assert not stat.S_IMODE(os.stat(f).st_mode) & 0o022  # nobody else can write it
 
