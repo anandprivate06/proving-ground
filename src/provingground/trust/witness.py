@@ -29,7 +29,7 @@ import tempfile
 import urllib.parse
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -88,6 +88,7 @@ class WitnessResult:
     tree_size: int | None = None
     path: Path | None = None
     detail: str = ""
+    warnings: tuple[str, ...] = ()
 
 
 def default_fetch(url: str, max_bytes: int) -> bytes:
@@ -159,8 +160,26 @@ def _atomic_write(path: Path, data: bytes) -> None:
         raise
 
 
+def _record_key(name: str) -> tuple[int, str]:
+    size, _, rest = name.partition("-")
+    return int(size), rest.removesuffix(".json")
+
+
+def list_records(state_dir: Path) -> list[str]:
+    """Record names in the state directory, oldest first (by tree size, then STH timestamp)."""
+    if not state_dir.is_dir():
+        return []
+    names = [p.name for p in state_dir.iterdir() if _RECORD_NAME.fullmatch(p.name)]
+    return sorted(names, key=_record_key)
+
+
 def load_last(state_dir: Path, keyset: Keyset) -> tuple[SignedTreeHead, dict[str, Any]] | None:
-    """The last witnessed STH (re-verified) and its record, or None for a first witness."""
+    """The last witnessed STH (re-verified) and its record, or None for a first witness.
+
+    ``latest`` is not trusted on its own: it must name the record of the verified STH inside
+    it and be the newest record in the directory, and the records must be monotonic in tree
+    size and STH timestamp. A forged or rolled-back pointer is a fork (:class:`WitnessFork`).
+    """
     pointer = state_dir / LATEST
     if not pointer.is_file():
         return None
@@ -180,6 +199,16 @@ def load_last(state_dir: Path, keyset: Keyset) -> tuple[SignedTreeHead, dict[str
         sth = verify_sth(record.get("sth") or {}, keyset=keyset)
     except LogError as exc:
         raise WitnessError(f"last witnessed STH {path} does not verify: {exc}") from None
+    if name != record_name(sth):
+        raise WitnessFork(f"{pointer} names {name} but that record holds {record_name(sth)}")
+    records = list_records(state_dir)
+    if records[-1] != name:
+        raise WitnessFork(
+            f"{pointer} names {name} but a newer record exists ({records[-1]}): rolled-back pointer"
+        )
+    stamps = [_record_key(r)[1] for r in records]
+    if stamps != sorted(stamps):
+        raise WitnessFork(f"records in {state_dir} are not monotonic in tree size and timestamp")
     return sth, record
 
 
@@ -198,6 +227,12 @@ def _check_extends(
                 f"FORK: two different roots at tree size {old.tree_size}: "
                 f"{old.root_hash.hex()} (witnessed) vs {new.root_hash.hex()} (served)"
             )
+    if new.timestamp < old.timestamp:
+        raise WitnessFork(
+            f"FORK: STH timestamp went backwards: {new.timestamp.isoformat()} is earlier than "
+            f"the witnessed {old.timestamp.isoformat()}"
+        )
+    if new.tree_size == old.tree_size:
         return
     url = f"{base}/{log_path}/proof/consistency?first={old.tree_size}&second={new.tree_size}"
     try:
@@ -248,6 +283,24 @@ def _witness_status_list(
     }
 
 
+def _stall_warnings(
+    state_dir: Path, sth: SignedTreeHead, stall_warn: timedelta | None
+) -> tuple[str, ...]:
+    """Warn when the tree has been at this size since an STH at least ``stall_warn`` ago."""
+    if stall_warn is None:
+        return ()
+    same = [n for n in list_records(state_dir) if _record_key(n)[0] == sth.tree_size]
+    if not same:
+        return ()
+    first = datetime.strptime(_record_key(same[0])[1], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+    if sth.timestamp - first >= stall_warn:
+        return (
+            f"the log has been at tree size {sth.tree_size} since {first.isoformat()} "
+            f"(no growth for {sth.timestamp - first})",
+        )
+    return ()
+
+
 def witness(
     base_url: str,
     state_dir: Path,
@@ -256,6 +309,9 @@ def witness(
     status_lists: Sequence[int] = DEFAULT_STATUS_LISTS,
     log_path: str = DEFAULT_LOG_PATH,
     status_id_base: str | None = None,
+    require_state: bool = False,
+    max_sth_age: timedelta | None = None,
+    stall_warn: timedelta | None = None,
     fetch: Fetcher | None = None,
     now: datetime | None = None,
 ) -> WitnessResult:
@@ -265,6 +321,11 @@ def witness(
     log is "not live yet": the result has status ``not-live`` and nothing is written. That soft
     case applies **only before anything was witnessed**: once ``latest`` exists, an empty
     keyset or a 404 is a failure (the log or its keys must not silently disappear).
+
+    ``require_state``: the log has been bootstrapped, so a missing ``latest`` is a failure
+    (a missing branch or a wiped directory must not reset the baseline). ``max_sth_age``:
+    fail (fork) if the served STH is older than this. ``stall_warn``: add a warning when the
+    tree size has not grown for this long. Both are off when None ([TBD] values).
 
     ``status_id_base`` is the public origin the status list credentials carry in their ``id``
     (default: ``base_url``); list ``n`` must have id ``<status_id_base>/credentials/status/<n>``.
@@ -276,6 +337,11 @@ def witness(
     if len(ids) > MAX_STATUS_LISTS or any(i < 0 for i in ids):
         raise WitnessError(f"status list ids must be non-negative, at most {MAX_STATUS_LISTS}")
     witnessed_before = (state_dir / LATEST).exists()
+    if require_state and not witnessed_before:
+        raise WitnessFork(
+            f"{state_dir / LATEST} is missing but the witness is bootstrapped (--require-state): "
+            "the state branch or directory was lost or reset; refusing to start a new baseline"
+        )
     if not keyset:
         if witnessed_before:
             raise WitnessFork(
@@ -300,9 +366,14 @@ def witness(
     except (LogError, TrustError) as exc:
         raise WitnessFork(f"signed tree head does not verify (purpose sth): {exc}") from None
 
+    if max_sth_age is not None and when - sth.timestamp > max_sth_age:
+        raise WitnessFork(
+            f"signed tree head is stale: {sth.timestamp.isoformat()} is older than {max_sth_age}"
+        )
     last = load_last(state_dir, keyset)
     if last is not None:
         _check_extends(last[0], sth, base, path, get)
+    warnings = _stall_warnings(state_dir, sth, stall_warn)
 
     lists = [_witness_status_list(i, base, id_base, keyset, get, when) for i in ids]
     record = {"format": WITNESS_FORMAT, "sth": doc, "status_lists": lists}
@@ -317,11 +388,13 @@ def witness(
         and target.read_bytes() == data
     )
     if unchanged:
-        return WitnessResult("unchanged", sth.tree_size, target, "nothing new to witness")
+        return WitnessResult("unchanged", sth.tree_size, target, "nothing new to witness", warnings)
     state_dir.mkdir(parents=True, exist_ok=True)
     _atomic_write(target, data)
     _atomic_write(state_dir / LATEST, (name + "\n").encode("ascii"))
-    return WitnessResult("witnessed", sth.tree_size, target, f"witnessed tree size {sth.tree_size}")
+    return WitnessResult(
+        "witnessed", sth.tree_size, target, f"witnessed tree size {sth.tree_size}", warnings
+    )
 
 
 def clean(text: str) -> str:
@@ -336,6 +409,10 @@ def clean(text: str) -> str:
     return out.replace("%", "%25")[:2000]
 
 
+def _hours(value: float | None, per: int = 1) -> timedelta | None:
+    return None if value is None else timedelta(hours=value * per)
+
+
 def run(args: Any) -> int:
     """``pg trust witness``: exit 0 ok or not live, 2 fork/verification failure, 1 other."""
     from provingground.trust import pinned_keys
@@ -348,6 +425,9 @@ def run(args: Any) -> int:
             status_lists=args.status_list or DEFAULT_STATUS_LISTS,
             log_path=args.log_path,
             status_id_base=args.status_id_base,
+            require_state=args.require_state,
+            max_sth_age=_hours(args.max_sth_age_hours),
+            stall_warn=_hours(args.stall_warn_days, 24),
         )
     except (WitnessFork, TrustError) as exc:
         print(f"::error title=STH witness::{clean(str(exc))}")
@@ -358,6 +438,12 @@ def run(args: Any) -> int:
         print(f"::error title=STH witness::{clean(str(exc))}")
         print(f"witness: ERROR: {clean(str(exc))}")
         return EXIT_ERROR
+    except Exception as exc:  # last resort: never a traceback with server text
+        print(f"::error title=STH witness::{clean(repr(exc))}")
+        print(f"witness: ERROR: {clean(repr(exc))}")
+        return EXIT_ERROR
+    for warning in result.warnings:
+        print(f"::warning title=STH witness::{clean(warning)}")
     if result.status == "not-live":
         print(f"::notice title=STH witness::log not live yet ({clean(result.detail)})")
         print(f"witness: log not live yet ({clean(result.detail)}); nothing written")

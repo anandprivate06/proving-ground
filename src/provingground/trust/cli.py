@@ -322,4 +322,20 @@ def add_trust_commands(sub: Any) -> None:
         help="https origin that status list credentials carry in their id "
         "(default: --base-url); each id must be <origin>/credentials/status/<n>",
     )
+    tw.add_argument(
+        "--require-state",
+        action="store_true",
+        help="the witness is bootstrapped: a missing 'latest' is a failure (exit 2), and so is "
+        "a log that is not live",
+    )
+    tw.add_argument(
+        "--max-sth-age-hours",
+        type=float,
+        help="fail (exit 2) if the served STH is older than this [TBD: default off]",
+    )
+    tw.add_argument(
+        "--stall-warn-days",
+        type=float,
+        help="warn if the tree size has not grown for this many days [TBD: default off]",
+    )
     tw.set_defaults(func=cmd_trust_witness)

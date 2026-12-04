@@ -21,9 +21,16 @@ machine) strengthen it.
 ## What a run does
 1. Fetch `<base>/log/1/sth` and verify it with `verify_sth` against the **pinned keyset**
    with the `sth` purpose (a key pinned for Scorecards or credentials does not count).
-2. Load the last witnessed STH from the state directory (`latest`) and re-verify it.
+2. Load the last witnessed STH from the state directory (`latest`) and re-verify it. The
+   pointer is not trusted on its own: it must name the record of the STH it holds, be the
+   newest record in the directory, and all records must be monotonic in tree size and STH
+   timestamp; otherwise it is a **fork** (a forged or rolled-back pointer).
+   If `--max-sth-age-hours` is set, an STH older than that is also a failure (exit 2), and if
+   `--stall-warn-days` is set a `::warning` is printed when the tree has not grown for that
+   long. Both are off by default; the right values are [TBD].
 3. Compare:
     - tree size decreased: **fork**;
+    - STH timestamp earlier than the witnessed one (at any size): **fork**;
     - same size, different root: **fork**;
     - larger: fetch `<base>/log/1/proof/consistency?first=m&second=n` and verify it
       (RFC 9162 section 2.1.4.2); a failed proof is a **fork**;
@@ -36,14 +43,17 @@ machine) strengthen it.
    (the workflow uses `https://proving.vexlari.tech`; default: `--base-url`).
 5. Write the record and update `latest`, only after every check passed.
 
-A fork, or any verification failure, exits 2, writes nothing, fails the job and opens (or
-adds a comment to) an issue labelled `sth-witness`. Other errors (a network failure, a
-status list answering 404, a 5xx) exit 1 and fail the job without an issue.
+A fork, or any verification failure, exits 2 and writes nothing. Other errors (a network
+failure, a status list or proof answering 404, a 5xx, an unexpected exception) exit 1 and
+also write nothing. **Both fail the job and open (or comment on) an issue** labelled
+`sth-witness`: the decision is that any failed run is reported, at the price of one issue for
+a transient error (later failures add comments to the open issue).
 
 ## Not live yet
 While the pinned keyset is empty (it is today), or the log answers 404 for the STH, the
 command prints `log not live yet`, writes nothing and exits **0** (a GitHub `::notice`). This
-is the only soft case, and only **before anything was witnessed** (no `trust/sth/latest`).
+is the only soft case, and only **before anything was witnessed** (no `trust/sth/latest`)
+and not bootstrapped (below).
 Once a record exists, an empty keyset or a 404 is a hard failure (exit 2, issue): a log that
 was witnessed must not be able to vanish quietly. Once the log answers, every failure is hard.
 
@@ -51,6 +61,7 @@ was witnessed must not be able to vanish quietly. Once the log answers, every fa
 ```
 pg trust witness [--base-url https://proving-api.vexlari.tech] [--state-dir trust/sth]
                  [--log-path log/1] [--status-list N ...] [--status-id-base URL]
+                 [--require-state] [--max-sth-age-hours H] [--stall-warn-days D]
 ```
 Exit codes: 0 witnessed, unchanged or not live yet; 1 error; 2 fork or verification failure.
 
@@ -88,12 +99,36 @@ Daily cron plus manual dispatch; least privilege (`contents: write` only in the 
 `issues: write` only in the reporting job); actions pinned by commit SHA; one run at a time.
 
 **The witness history lives on the `sth-witness` branch**, which holds only `trust/sth/`.
-`main` is never touched (it requires reviews, and the bot does not weaken that). The first run
-creates the branch as an orphan; later runs check it out, witness into it and push a commit
-as `github-actions[bot]` only when something changed. The branch handling is in
-`scripts/witness_branch.sh` (`prepare` and `publish`). Pushes are never forced, so history on
-`sth-witness` is append-only as far as GitHub shows; rewriting it would be visible to anyone
-who cloned it earlier.
+`main` is never touched (it requires reviews, and the bot does not weaken that). Git history
+on that branch **is the record**: the files are only its latest view.
+
+Three jobs, so the write token is never present while untrusted log data is parsed:
+
+| Job | Permission | Does |
+|---|---|---|
+| `witness` | `contents: read`, no persisted credentials | prepares the branch checkout, runs `pg trust witness`, uploads the state as an artifact |
+| `publish` | `contents: write` | runs only if the witness job succeeded and something changed; downloads the artifact and pushes to `sth-witness` as `github-actions[bot]` (no log data is parsed; the script refuses any file that is not a record or `latest`) |
+| `report` | `issues: write` | opens or updates the issue when the run failed |
+
+The branch handling is in `scripts/witness_branch.sh` (`prepare`, `publish`), tested against a
+local bare remote. Pushes are never forced.
+
+**Bootstrapping.** The first run, with no `sth-witness` branch, creates it as an orphan. After
+the first record exists, set the repository variable `WITNESS_BOOTSTRAPPED` to `true`. From
+then on `--require-state` is passed and a missing branch (the script distinguishes "absent"
+from a failed `git ls-remote`, and a failed listing is always a hard error), a missing
+`latest` or a log that is not live fails the run (exit 2 or 1): a deleted branch cannot reset
+the baseline. Optional variables `WITNESS_MAX_STH_AGE_HOURS` and `WITNESS_STALL_WARN_DAYS`
+set the freshness and stall checks [TBD].
+
+**Publish failure.** If branch rules block the push, the `publish` job goes red, the report
+job opens an issue, and the state is not advanced (the artifact is discarded). The next run
+witnesses again from the same baseline and retries; nothing is lost because the log is
+append-only.
+
+**Recommended ruleset.** A branch ruleset on `sth-witness` that blocks deletion and
+non-fast-forward pushes (force-push), with a bypass for nothing. The workflow only ever adds
+commits. (Repository settings are the maintainer's to change; nothing here does that.)
 
 ## Verifying independently
 Clone the repo and read the history: `git log --format='%H %cI %s' origin/sth-witness`

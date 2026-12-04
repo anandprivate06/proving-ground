@@ -4,7 +4,7 @@ import hashlib
 import io
 import json
 import urllib.error
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -69,6 +69,7 @@ _TOKENS: dict[str, bytes] = {}
 
 def status_token(**kw: Any) -> bytes:
     kw.setdefault("url", f"{BASE}/credentials/status/1")
+    kw.setdefault("validUntil", "2999-01-01T00:00:00Z")  # the CLI tests use the real clock
     # ECDSA/PSS signatures are randomised: sign each distinct list once so that two fetches
     # of "the same" document are byte-identical, as from a real server.
     key = json.dumps(kw, sort_keys=True)
@@ -133,7 +134,7 @@ def test_first_witness_and_status_hashes(tmp_path: Path) -> None:
         {
             "id": 1,
             "sha256": hashlib.sha256(token).hexdigest(),
-            "valid_until": "2026-12-10T00:00:00Z",
+            "valid_until": "2999-01-01T00:00:00Z",
         }
     ]
 
@@ -565,3 +566,118 @@ def test_cli_output_never_carries_server_newlines(
     lines = capsys.readouterr().out.splitlines()
     assert not any(line.startswith("::error::injected") for line in lines)
     assert all(not line.startswith("::") or line.startswith("::error title=") for line in lines)
+
+
+# --- timestamps, staleness, stalls, forged pointers, require-state ----------------------
+
+
+def test_fork_timestamp_backwards_at_equal_size(tmp_path: Path) -> None:
+    fork_check(tmp_path, routes(13, ts="2026-12-03T01:00:00Z"), "timestamp went backwards")
+
+
+def test_fork_timestamp_backwards_on_growth(tmp_path: Path) -> None:
+    state = tmp_path / "sth"
+    run(state, Net(routes(13)))
+    r = routes(17, proof_from=13, ts="2026-12-03T01:00:00Z")
+    with pytest.raises(w.WitnessFork, match="timestamp went backwards"):
+        run(state, Net(r))
+
+
+def test_equal_timestamp_is_allowed(tmp_path: Path) -> None:
+    state = tmp_path / "sth"
+    run(state, Net(routes(13)))
+    assert run(state, Net(routes(13))).status == "unchanged"
+
+
+def test_max_sth_age(tmp_path: Path) -> None:
+    with pytest.raises(w.WitnessFork, match="stale"):
+        run(tmp_path / "a", Net(routes(5)), max_sth_age=timedelta(hours=1))
+    assert not (tmp_path / "a").exists()
+    assert (
+        run(tmp_path / "b", Net(routes(5)), max_sth_age=timedelta(hours=48)).status == "witnessed"
+    )
+
+
+def test_stall_warning(tmp_path: Path) -> None:
+    state = tmp_path / "sth"
+    first = run(state, Net(routes(5)), stall_warn=timedelta(days=2))
+    assert first.warnings == ()
+    later = routes(5, ts="2026-12-06T00:00:00Z")
+    res = run(state, Net(later), stall_warn=timedelta(days=2))
+    assert res.status == "witnessed" and "tree size 5" in res.warnings[0]
+    assert run(state, Net(later), stall_warn=timedelta(days=2)).warnings  # also when unchanged
+    assert run(state, Net(later), stall_warn=timedelta(days=5)).warnings == ()
+    assert run(state, Net(later)).warnings == ()
+    res = run(
+        state,
+        Net(routes(13, proof_from=5, ts="2026-12-07T00:00:00Z")),
+        stall_warn=timedelta(days=2),
+    )
+    assert res.warnings == ()
+
+
+def test_forged_latest_pointer(tmp_path: Path) -> None:
+    state = tmp_path / "sth"
+    run(state, Net(routes(5)))
+    run(state, Net(routes(13, proof_from=5)))
+    old = "5-20261203T050000Z.json"
+    # rolled back to an older, genuine record
+    (state / "latest").write_text(old + "\n")
+    with pytest.raises(w.WitnessFork, match="rolled-back"):
+        run(state, Net(routes(13, proof_from=5)))
+    # pointer names a file whose content is another STH
+    (state / "9-20261203T090000Z.json").write_bytes((state / old).read_bytes())
+    (state / "latest").write_text("9-20261203T090000Z.json\n")
+    with pytest.raises(w.WitnessFork, match="holds"):
+        run(state, Net(routes(13, proof_from=5)))
+    (state / "9-20261203T090000Z.json").unlink()
+    (state / "latest").write_text("13-20261203T130000Z.json\n")
+    # records out of order in time
+    (state / "3-20261230T000000Z.json").write_text("{}")
+    with pytest.raises(w.WitnessFork, match="monotonic"):
+        run(state, Net(routes(13)))
+    (state / "3-20261230T000000Z.json").unlink()
+    assert run(state, Net(routes(13))).status == "unchanged"
+
+
+def test_require_state(tmp_path: Path) -> None:
+    for net in (Net(routes(5)), Net({})):
+        with pytest.raises(w.WitnessFork, match="bootstrapped"):
+            run(tmp_path / "s", net, require_state=True)
+    with pytest.raises(w.WitnessFork, match="bootstrapped"):
+        run(tmp_path / "s", Net({}), {}, require_state=True)
+    run(tmp_path / "s", Net(routes(5)))
+    assert run(tmp_path / "s", Net(routes(5)), require_state=True).status == "unchanged"
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(w.WitnessFork, match="bootstrapped"):
+        run(empty, Net(routes(5)), require_state=True)
+
+
+def test_cli_flags_warning_and_crash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import provingground.trust as trust
+
+    monkeypatch.setattr(trust, "pinned_keys", lambda: KEYSET)
+    state = str(tmp_path / "s")
+    argv = ["trust", "witness", "--base-url", BASE, "--state-dir", state]
+    monkeypatch.setattr(w, "default_fetch", Net(routes(5)))
+    assert main([*argv, "--require-state"]) == w.EXIT_FORK
+    assert main(argv) == 0
+    monkeypatch.setattr(w, "default_fetch", Net(routes(5, ts="2026-12-30T00:00:00Z")))
+    assert main([*argv, "--stall-warn-days", "1", "--status-list", "1"]) == 0
+    assert "::warning title=STH witness::" in capsys.readouterr().out
+    monkeypatch.setattr(w, "default_fetch", Net(routes(5)))
+    fresh = ["trust", "witness", "--base-url", BASE, "--state-dir", str(tmp_path / "fresh")]
+    assert main([*fresh, "--max-sth-age-hours", "1"]) == w.EXIT_FORK
+
+    def boom(*a: Any, **k: Any) -> Any:
+        raise RuntimeError("bad\n::error::injected 100%")
+
+    monkeypatch.setattr(w, "witness", boom)
+    assert main(argv) == w.EXIT_ERROR
+    out = capsys.readouterr().out
+    assert "injected 100%25" in out and not any(
+        line.startswith("::error::injected") for line in out.splitlines()
+    )
