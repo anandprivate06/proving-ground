@@ -532,3 +532,38 @@ def test_isolated_toy_agent_on_pick_place_matches_in_process() -> None:
         assert first.horizon_ms == 20.0 and len(first.predicted) == 6
     finally:
         isolated.close()
+
+
+def test_staged_agent_is_readable_by_the_container_user(tmp_path: Path) -> None:
+    """Regression: the staged temp dir was 0700, so uid 65534 in the container could not open the
+    agent (found by the real-container CI job)."""
+    import os
+    import stat
+
+    staged = tmp_path / "staged"
+    staged.mkdir(mode=0o700)
+    pkg = staged / "pkg"
+    pkg.mkdir(mode=0o700)
+    f = pkg / "agent.py"
+    f.write_text("x = 1\n")
+    f.chmod(0o600)
+    dk.make_readable_in_container(staged)
+    for d in (staged, pkg):
+        assert stat.S_IMODE(os.stat(d).st_mode) == 0o755
+    assert stat.S_IMODE(os.stat(f).st_mode) & 0o444 == 0o444
+    assert not stat.S_IMODE(os.stat(f).st_mode) & 0o022  # nobody else can write it
+
+
+def test_worker_reports_an_unreadable_agent_instead_of_crashing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from provingground.adapters import world_model
+
+    def boom(*a: Any, **k: Any) -> None:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(world_model.WorldModelFileAdapter, "__init__", boom)
+    code, out = _serve(
+        TOY, [{"id": 1, "op": "hello", "protocol": 2, "mode": "world-model"}], "world-model"
+    )
+    assert code == 1 and out[0]["ok"] is False and "denied" in out[0]["error"]

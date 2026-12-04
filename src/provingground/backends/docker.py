@@ -89,6 +89,21 @@ def stage_agent(agent_path: Path, dest: Path) -> str:
     return f"/pg/agent/{agent_path.name}"
 
 
+def make_readable_in_container(staged: Path) -> None:
+    """Let the container's unprivileged user (65534) read the staged copy.
+
+    ``tempfile.mkdtemp`` creates a 0700 directory owned by the host user, which uid 65534
+    cannot enter, so the worker could not even open the agent file. The copy is mounted
+    read-only and its name is unpredictable; it is made world-readable (and never writable).
+    """
+    for root, _dirs, files in os.walk(staged, followlinks=False):
+        os.chmod(root, 0o755)  # noqa: S103 - read-only mount, container user must enter it
+        for name in files:
+            p = Path(root, name)
+            if not p.is_symlink():
+                os.chmod(p, p.stat().st_mode | 0o444)
+
+
 def build_command(
     image: str,
     staged_dir: Path,
@@ -163,6 +178,7 @@ class DockerBackend(Backend):
         staged = Path(tempfile.mkdtemp(prefix="pg-agent-"))
         container = f"pg-{uuid.uuid4().hex[:12]}"
         inner = stage_agent(Path(agent_path), staged)
+        make_readable_in_container(staged)
         world_model = adapter == "world-model"
         cmd = build_command(
             self.image,

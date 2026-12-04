@@ -279,7 +279,7 @@ def serve(
             wm = WorldModelFileAdapter(agent_path)
         else:
             agent = GymnasiumPolicyAgent(agent_path)
-    except AgentError as exc:
+    except (AgentError, OSError) as exc:  # an unreadable file must be reported, not crash
         load_error = str(exc)[:2000]
 
     def new_scored() -> list[dict[str, Any]]:
