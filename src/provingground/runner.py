@@ -1225,11 +1225,14 @@ class Runner:
     def run(self) -> dict[str, Any]:
         outcomes = [self._scenario(i, s) for i, s in enumerate(self.suite.scenarios)]
         ladder = self.suite.shift_ladder
-        self._report_unreported_persist_failure(outcomes)
         if ladder is not None:  # after every Scoring v1 block, so Scoring v1 is unaffected
             for i, (s, o) in enumerate(zip(self.suite.scenarios, outcomes, strict=True)):
                 if self._on_ladder(s):
                     self._ladder_scenario(i, s, ladder.levels, o)
+        # After the ladder (issue #52): an S5-only trip whose latch write failed must reach the
+        # Scorecard too, not only the CLI's exit code. A failed latch write is a run-level
+        # operator-safety record, so it is reported in `results` even when the ladder caused it.
+        self._report_unreported_persist_failure(outcomes)
         for o in outcomes:  # where the gate numbers can be checked: the trace, or nowhere
             if "gate" in o.result:
                 backed = self.trace is not None and not self.trace.truncated

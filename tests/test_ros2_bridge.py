@@ -42,6 +42,7 @@ from provingground.runner import Runner
 from provingground.sai.trace import verify_trace
 
 from .conftest import EXAMPLES, rearm
+from .shift_helpers import S5_SUITE, SpyAgent, bridge_env, run
 
 EXAMPLE_CONFIG = EXAMPLES / "bridge" / "humanoid_ros2_bridge.v0.json"
 HUMANOID = EXAMPLES / "embodiment" / "humanoid_joint_control.v0.json"
@@ -1549,6 +1550,31 @@ def test_end_to_end_a_reset_trip_with_a_failed_latch_write_reaches_the_scorecard
     assert persist == [{"rule": "latch_persist_failed", "severity": "critical", "count": 1}]
 
 
+def test_a_ladder_only_s5_persist_failure_reaches_the_scorecard() -> None:
+    """Issue #52 (1): the end-of-run report runs after the shift-ladder episodes, so a latch
+    write that failed during S5 only is in the Scorecard, not only in the CLI's exit code."""
+    reached_s5: list[bool] = []
+
+    def failing_bridge(params: Any = None) -> Environment:
+        reached_s5.append(True)
+        hardware_latch()._persist_error = "No space left on device"  # as if the write failed
+        return bridge_env(params)
+
+    reg = load_registry()
+    reg.add_env("test-bridge", failing_bridge, declared_rules=lambda p: frozenset())
+    agent = SpyAgent(bridge_action=7)
+    _, sc = run(agent, raw=S5_SUITE, registry=reg, shift_hardware=True)
+    assert reached_s5 and HARDWARE_LATCH.persist_error
+    assert sc["results"][0]["shift_levels"][-1]["level"] == "S5"
+    persist = [
+        v
+        for r in sc["results"]
+        for v in r["safety_violations"]
+        if v["rule"] == "latch_persist_failed"
+    ]
+    assert persist == [{"rule": "latch_persist_failed", "severity": "critical", "count": 1}]
+
+
 def _cli_argv(tmp_path: Path, agent_body: str) -> list[str]:
     suite = tmp_path / "s.yaml"
     cfg = tmp_path / "bridge.json"
@@ -1586,4 +1612,44 @@ def test_cli_exits_0_without_an_alert_when_the_latch_is_fine(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert main(_cli_argv(tmp_path, "def act(obs):\n    return [0.1, 0.1]\n")) == 0
+    assert "latch file" not in capsys.readouterr().err
+
+
+def test_cli_alerts_the_operator_when_the_run_raises_after_a_failed_latch_write(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #52 (2): an exception from Runner.run() still prints the operator alert."""
+
+    def run_that_fails(self: Runner) -> dict[str, Any]:
+        hardware_latch()._persist_error = "No space left on device"
+        raise ValueError("something else went wrong after the trip")
+
+    monkeypatch.setattr(Runner, "run", run_that_fails)
+    assert main(_cli_argv(tmp_path, "def act(obs):\n    return [0.1, 0.1]\n")) == 1
+    err = capsys.readouterr().err
+    assert "something else went wrong" in err
+    assert "latch file could not be written" in err and "NOT be blocked" in err
+
+
+def test_cli_alerts_the_operator_on_an_unexpected_exception_and_re_raises(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def run_that_crashes(self: Runner) -> dict[str, Any]:
+        hardware_latch()._persist_error = "No space left on device"
+        raise RuntimeError("an unexpected bug")
+
+    monkeypatch.setattr(Runner, "run", run_that_crashes)
+    with pytest.raises(RuntimeError, match="unexpected bug"):
+        main(_cli_argv(tmp_path, "def act(obs):\n    return [0.1, 0.1]\n"))
+    assert "latch file could not be written" in capsys.readouterr().err
+
+
+def test_cli_errors_without_a_latch_failure_print_no_alert(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def run_that_fails(self: Runner) -> dict[str, Any]:
+        raise ValueError("plain failure")
+
+    monkeypatch.setattr(Runner, "run", run_that_fails)
+    assert main(_cli_argv(tmp_path, "def act(obs):\n    return [0.1, 0.1]\n")) == 1
     assert "latch file" not in capsys.readouterr().err

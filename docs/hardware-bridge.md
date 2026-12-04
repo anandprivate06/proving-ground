@@ -141,6 +141,24 @@ the packages come from the ROS 2 distribution, for example Jazzy **[verify]**).
   an existing entry counts as persisted only if it is a regular file owned by the same user. A persistence failure on any path (start, reset, step) is reported,
   also in the error text that makes `pg run` exit non-zero. `latch_file` is not supported on
   Windows (no `O_NOFOLLOW`): the run is refused there.
+  - **Every ancestor directory** (issue #52): `O_NOFOLLOW` and the harness's ownership and mode
+    check cover only the **immediate** parent directory. Anyone who can rename or replace a
+    directory higher up the path (for example a group-writable `/srv` or a home directory
+    shared with another account) can swap the whole latch directory. Operators must make
+    **every ancestor directory** of `latch_file`, up to `/`, owned by root or the operator and
+    not group- or world-writable **[VALIDATE]**; the harness does not check this.
+  - **POSIX ACLs** (issue #52): an ACL entry that grants write to another user or group shows
+    in the mode bits only as the group-write bit (the ACL mask), so the group-writable check
+    is expected to refuse such a directory. This is untested here **[verify]** (with
+    `setfacl -m u:<other>:rwx <dir>` and a start of the bridge); until it is verified, check
+    `getfacl` on the latch directory and its ancestors and remove extra write entries.
+  - **End-of-run report** (issue #52): a failed latch write that no step reported reaches the
+    Scorecard as a critical `latch_persist_failed` in `results` at the end of the run, after the
+    shift-ladder episodes too, so an S5-only trip is not missing from it. It is a run-level
+    operator-safety record and therefore counts toward the hard safety floor, even when the S5
+    level caused it (the only S5 event that does; ladder results otherwise never reach Scoring
+    v1). If `pg run` fails with any error after the latch write failed, it still prints the
+    operator alert (and re-raises an unexpected exception after printing it).
 - Config numbers must be finite and within sanity caps (**[VALIDATE]**); e-stop, heartbeat and
   operator topics must be reliable QoS and the heartbeat queue depth 1; message freshness uses
   `header.stamp` where the type has one, else receive time **[verify]**.
