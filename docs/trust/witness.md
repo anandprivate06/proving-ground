@@ -3,7 +3,7 @@
 A daily workflow in this public repository that **witnesses** the VEXLARI transparency log:
 it records the log's latest signed tree head (STH) in git, so anyone can later check that
 the log never showed a different history. Code: `provingground.trust.witness`; workflow:
-`.github/workflows/sth-witness.yml`; records: `trust/sth/`.
+`.github/workflows/sth-witness.yml`; records: `trust/sth/` on the `sth-witness` branch.
 
 ## Why
 A transparency log is only as good as the number of independent parties who have seen its
@@ -83,14 +83,21 @@ commit provides the independent timestamp. The file name uses the STH's own time
 same STH again but a status list changed, the record of that STH is rewritten (git keeps the
 earlier version).
 
-## The workflow
+## The workflow and where the history lives
 Daily cron plus manual dispatch; least privilege (`contents: write` only in the witness job,
-`issues: write` only in the reporting job); actions pinned by commit SHA; one run at a time;
-commits as `github-actions[bot]` only when `trust/sth/` changed, and only on `main`. If
-branch protection blocks the bot's push to `main`, allow it for this workflow or move the
-state to a dedicated branch (a decision for the maintainer).
+`issues: write` only in the reporting job); actions pinned by commit SHA; one run at a time.
+
+**The witness history lives on the `sth-witness` branch**, which holds only `trust/sth/`.
+`main` is never touched (it requires reviews, and the bot does not weaken that). The first run
+creates the branch as an orphan; later runs check it out, witness into it and push a commit
+as `github-actions[bot]` only when something changed. The branch handling is in
+`scripts/witness_branch.sh` (`prepare` and `publish`). Pushes are never forced, so history on
+`sth-witness` is append-only as far as GitHub shows; rewriting it would be visible to anyone
+who cloned it earlier.
 
 ## Verifying independently
-Clone the repo, run `pg trust witness --state-dir /tmp/mine`, and compare your records with
-`trust/sth/`: identical `sth` documents at equal sizes, and `pg log verify-consistency`
+Clone the repo and read the history: `git log --format='%H %cI %s' origin/sth-witness`
+lists every witnessed STH with GitHub's commit time, and `git show origin/sth-witness:trust/sth/latest`
+names the newest record. Run `pg trust witness --state-dir /tmp/mine` yourself and compare
+your records with those on that branch: identical `sth` documents at equal sizes, and `pg log verify-consistency`
 between any two of them with a proof from the log.

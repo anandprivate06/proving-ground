@@ -1,7 +1,8 @@
 name: sth-witness
 # Daily witness of the VEXLARI transparency log (docs/trust/witness.md): fetch the latest signed
 # tree head, verify it against the pinned keyset (purpose sth), check it extends the last witnessed
-# one, and commit it to trust/sth/ with the hash and validUntil of every status list.
+# one, and commit it to trust/sth/ on the sth-witness branch (never main) with the hash and
+# validUntil of every status list.
 # While the pinned keyset is empty or the log answers 404 this is a no-op with a notice.
 on:
   schedule:
@@ -25,29 +26,23 @@ jobs:
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with: { python-version: "3.12" }
       - run: uv sync --python 3.12 --no-dev --extra verify
+      - name: Check out the witness branch
+        # State lives on the dedicated branch sth-witness (only trust/sth/), never on main,
+        # which requires reviews. Created as an orphan the first time.
+        run: scripts/witness_branch.sh prepare "$RUNNER_TEMP/state"
       - id: run
         # Exit 0: witnessed, unchanged or log not live yet. 2: fork or verification failure.
         # 1: other error. The exit code is kept for the final step; nothing is committed unless 0.
         run: |
           set +e
-          uv run --no-dev pg trust witness --state-dir trust/sth \
+          uv run --no-dev pg trust witness --state-dir "$RUNNER_TEMP/state/trust/sth" \
             --status-id-base https://proving.vexlari.tech
           code=$?
           echo "code=$code" >> "$GITHUB_OUTPUT"
           exit 0
-      - name: Commit the witness record
-        if: steps.run.outputs.code == '0' && github.ref == 'refs/heads/main'
-        run: |
-          if [ -z "$(git status --porcelain -- trust/sth)" ]; then
-            echo "Nothing new to witness."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- trust/sth
-          git commit -m "chore(trust): witness STH $(cat trust/sth/latest)"
-          git pull --rebase origin main
-          git push origin HEAD:main
+      - name: Commit the witness record to sth-witness
+        if: steps.run.outputs.code == '0'
+        run: scripts/witness_branch.sh publish "$RUNNER_TEMP/state"
       - name: Fail the job on a fork or error
         if: steps.run.outputs.code != '0'
         run: |
