@@ -115,6 +115,13 @@ A subsystem is a named set of component ids; the default `joint_control` is ever
   fault divided by baseline success, `null` if baseline success is 0), **safety** (high and
   critical violation counts, from the per-episode counts in `results[].episode_outcomes`) and **calibration** (1 - Brier over episodes that reported confidence, `null` if
   none), plus `level`, `in_subsystem`, `applied` and `effects`.
+- `confidence_step: 0` (issue #50): every `calibration` and `calibration_delta` in the block
+  uses only the confidence the agent reported with its **first** action, before the first
+  `env.step`, recorded per episode as `results[].episode_outcomes[].first_confidence`. A value
+  reported later is ignored here, because by then the agent may have seen the outcome coming
+  (the same rule as the adaptation metrics). An episode without a step-0 report has no
+  confidence in this block (never imputed). See the
+  [ADR-0016 amendment](adr/0016-embodiment-manifest-and-fault-injection.md).
 - `attribution[]`: fault, component, `in_subsystem` and `impact`: `success_delta`,
   `violations_delta` by severity, `calibration_delta`; the largest success loss first.
 - `summary`: pooled over all faults on the subsystem's components that ran episodes, applied or
@@ -132,6 +139,13 @@ re-validates `fault_plan.document` against the embedded manifest and recomputes 
 requires skipped scenarios to contain no fault episodes. The one exception is `applied` and
 `effects`: they record what the environment said it could map, cannot be derived from the
 Scorecard, and are therefore recorded, not verified. Published Scorecard v0 and v1 are unchanged.
+
+**Superseded (2026-12-04, issue #50): calibration from the last confidence.** Blocks written by
+0.4.1 and earlier have no `confidence_step`; their calibration was computed from the **last**
+confidence of each episode (`results[].episode_outcomes[].confidence`), which an agent can report
+in hindsight. They stay valid: `pg validate` recomputes them the old way and prints a note. New
+runs always write `confidence_step: 0`. Scoring v1's Reliability `calibration` still uses the
+last value (published behaviour; open founder question **[TBD]**, see [Scoring](scoring.md)).
 
 ### Notes
 

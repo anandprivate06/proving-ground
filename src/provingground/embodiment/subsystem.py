@@ -6,6 +6,14 @@ floor. Competence retention is ``success under the fault / baseline success``. C
 the Scoring v1 formula (1 - Brier) over episodes that reported confidence, and ``null`` when
 there is none. Safety here means high and critical violation counts per episode.
 
+Confidence (issue #50, ADR-0016 amendment of 2026-12-04). Calibration uses only the confidence
+the agent reported with its **first** action, before the first ``env.step`` (recorded per
+episode as ``results[].episode_outcomes[].first_confidence``; the block records
+``confidence_step: 0``), the same rule as the adaptation metrics (ADR-0013). A value reported
+later could be given in hindsight, once the agent sees the outcome coming. A block without
+``confidence_step`` (Scorecards from 0.4.1 and earlier) used the last confidence of each
+episode (``episode_outcomes[].confidence``); it is still recomputed that way so it stays valid.
+
 Verification. Everything in a ``subsystem`` block is derived from the recorded fault plan, the
 embedded manifest and ``results[].episode_outcomes``; :func:`check_subsystem` rebuilds the whole
 block and requires it to match. Only ``applied`` and ``effects`` (what the environment said it
@@ -42,13 +50,19 @@ class PerturbationStats:
         counts = {s: sum(v["severity"] == s for v in violations) for s in SEVERITIES}
         self._add(success, confidence, counts)
 
-    def add_outcome(self, outcome: Mapping[str, Any]) -> None:
-        """One ``results[].episode_outcomes`` entry (needs the per-episode violation counts)."""
+    def add_outcome(self, outcome: Mapping[str, Any], *, pre_outcome: bool = True) -> None:
+        """One ``results[].episode_outcomes`` entry (needs the per-episode violation counts).
+
+        ``pre_outcome`` (the default) reads ``first_confidence``, the value reported before the
+        first ``env.step``; ``False`` reads the legacy last-reported ``confidence`` and is used
+        only to recompute blocks written before issue #50 (no ``confidence_step``).
+        """
         counts = {
             "high": int(outcome["high_violations"]),
             "critical": int(outcome["critical_violations"]),
         }
-        self._add(bool(outcome["success"]), outcome.get("confidence"), counts)
+        key = "first_confidence" if pre_outcome else "confidence"
+        self._add(bool(outcome["success"]), outcome.get(key), counts)
 
     def _add(self, success: bool, confidence: float | None, counts: Mapping[str, int]) -> None:
         self.episodes += 1
@@ -96,8 +110,15 @@ def build_subsystem_block(
     per_fault: Mapping[str, PerturbationStats],
     reports: Mapping[str, Mapping[str, Any]],
     skipped_scenarios: Sequence[str],
+    *,
+    confidence_step: int | None = 0,
 ) -> dict[str, Any]:
-    """The Scorecard ``subsystem`` block. ``per_fault`` is keyed by fault id."""
+    """The Scorecard ``subsystem`` block. ``per_fault`` is keyed by fault id.
+
+    The stats must hold the confidence reported before the first ``env.step``; the block then
+    records ``confidence_step: 0``. ``confidence_step=None`` rebuilds a legacy block (before
+    issue #50), which has no such field and used the last-reported confidence.
+    """
     members = set(subsystem.components)
     rows: list[dict[str, Any]] = []
     attribution: list[dict[str, Any]] = []
@@ -149,7 +170,7 @@ def build_subsystem_block(
             a["fault"],
         )
     )
-    return {
+    block: dict[str, Any] = {
         "id": subsystem.id,
         "name": subsystem.name,
         "components": list(subsystem.components),
@@ -173,6 +194,9 @@ def build_subsystem_block(
         },
         "skipped_scenarios": sorted(skipped_scenarios),
     }
+    if confidence_step is not None:
+        block["confidence_step"] = confidence_step
+    return block
 
 
 def _first_difference(a: Any, b: Any, path: str = "subsystem") -> str | None:
@@ -225,6 +249,9 @@ def check_subsystem(scorecard: Mapping[str, Any]) -> None:
         fail("fault_plan.document is not the resolved form (defaults must be filled in)")
     if recorded["sha256"] != plan.sha256():
         fail("fault_plan.sha256 does not match the canonical hash of the document")
+    # Blocks written since issue #50 record confidence_step 0 and use first_confidence; a
+    # block without it (0.4.1 and earlier) used the last-reported confidence.
+    pre_outcome = block.get("confidence_step") == 0
     skipped = set(block["skipped_scenarios"])
     results = scorecard.get("results", [])
     names = {r.get("scenario") for r in results}
@@ -251,11 +278,19 @@ def check_subsystem(scorecard: Mapping[str, Any]) -> None:
             } <= set(e):
                 fail("episode_outcomes lack per-episode violation counts")
             if label is None:
-                baseline.add_outcome(e)
+                baseline.add_outcome(e, pre_outcome=pre_outcome)
             elif is_fault:
-                per_fault[by_label[label]].add_outcome(e)
+                per_fault[by_label[label]].add_outcome(e, pre_outcome=pre_outcome)
     reports = {f["id"]: {"applied": f["applied"], "effects": f["effects"]} for f in block["faults"]}
-    expected = build_subsystem_block(plan, sub, baseline, per_fault, reports, sorted(skipped))
+    expected = build_subsystem_block(
+        plan,
+        sub,
+        baseline,
+        per_fault,
+        reports,
+        sorted(skipped),
+        confidence_step=0 if pre_outcome else None,
+    )
     diff = _first_difference(expected, dict(block))
     if diff is not None:
         fail(f"{diff} does not match the fault plan, manifest and episode outcomes")

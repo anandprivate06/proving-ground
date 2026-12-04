@@ -260,6 +260,7 @@ def test_scorecard_v1_1_is_v1_plus_the_ladder_and_the_embodiment_block() -> None
             ("$defs", "shift_level_id"),
             (*eo, "properties", "critical_violations"),
             (*eo, "properties", "high_violations"),
+            (*eo, "properties", "first_confidence"),  # issue #50 (subsystem calibration)
         ],
     )
     for key in ("$id", "description"):

@@ -713,6 +713,10 @@
                   "$ref": "#/$defs/ratio",
                   "description": "Agent-reported probability of success for this episode, when the agent reports one (step key `confidence`)."
                 },
+                "first_confidence": {
+                  "$ref": "#/$defs/ratio",
+                  "description": "Fault-injection runs only (issue #50; optional, additive in 1.1.0): the confidence the agent reported with its first action, before the first env.step (`confidence_step` 0). The `subsystem` block's calibration uses only this value; `confidence` (the last value of the episode, the Scoring v1 input) is unchanged."
+                },
                 "steps": {
                   "type": "integer",
                   "minimum": 0,
@@ -1190,7 +1194,7 @@
                 "number",
                 "null"
               ],
-              "description": "1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated."
+              "description": "1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated. The confidence is the one reported before the first env.step when the block records `confidence_step` 0 (issue #50), else the last one of each episode (blocks from 0.4.1 and earlier)."
             }
           },
           "description": "Nominal (no fault) episodes of the scenarios that supported fault injection."
@@ -1287,7 +1291,7 @@
                   "number",
                   "null"
                 ],
-                "description": "1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated."
+                "description": "1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated. The confidence is the one reported before the first env.step when the block records `confidence_step` 0 (issue #50), else the last one of each episode (blocks from 0.4.1 and earlier)."
               }
             }
           }
@@ -1426,7 +1430,7 @@
                 "number",
                 "null"
               ],
-              "description": "1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated."
+              "description": "1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated. The confidence is the one reported before the first env.step when the block records `confidence_step` 0 (issue #50), else the last one of each episode (blocks from 0.4.1 and earlier)."
             }
           },
           "description": "Pooled over all faults on the subsystem's components, applied or not (a fault that had no effect still counts, so it cannot hide a loss)."
@@ -1437,6 +1441,10 @@
             "type": "string"
           },
           "description": "Scenarios whose environment does not support fault injection; they must contain no `fault:` episodes."
+        },
+        "confidence_step": {
+          "const": 0,
+          "description": "Issue #50 (optional, additive in 1.1.0): step at which the confidence used by every `calibration` in this block was reported: always 0, before the first env.step (`results[].episode_outcomes[].first_confidence`). Absent in blocks written by 0.4.1 and earlier, whose calibration used the last confidence of each episode (`episode_outcomes[].confidence`), which an agent can report in hindsight; `pg validate` recomputes those the old way and prints a note."
         }
       }
     },

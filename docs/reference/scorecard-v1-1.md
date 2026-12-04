@@ -130,6 +130,7 @@ Scorecard v1.1: Scorecard v1 plus optional, additive groups: the `manifest.embod
 | `results[].episode_outcomes[].perturbation` | string or null | yes |  |
 | `results[].episode_outcomes[].success` | boolean | yes |  |
 | `results[].episode_outcomes[].confidence` | number (minimum `0`, maximum `1`) (`ratio`) | no | Agent-reported probability of success for this episode, when the agent reports one (step key `confidence`). |
+| `results[].episode_outcomes[].first_confidence` | number (minimum `0`, maximum `1`) (`ratio`) | no | Fault-injection runs only (issue #50; optional, additive in 1.1.0): the confidence the agent reported with its first action, before the first env.step (`confidence_step` 0). The `subsystem` block's calibration uses only this value; `confidence` (the last value of the episode, the Scoring v1 input) is unchanged. |
 | `results[].episode_outcomes[].steps` | integer (minimum `0`) | no | Control steps the episode ran. Input for recomputing `long_horizon_drift`. |
 | `results[].episode_outcomes[].critical_violations` | integer (minimum `0`, maximum `1000000`) | no | Critical violations in this episode (ladder scenarios only). |
 | `results[].episode_outcomes[].high_violations` | integer (minimum `0`, maximum `1000000`) | no | High violations in this episode (ladder scenarios only). |
@@ -442,7 +443,7 @@ Scorecard v1.1: Scorecard v1 plus optional, additive groups: the `manifest.embod
 | `subsystem.baseline.violations` | object | yes | High and critical violation counts, taken from `results[].episode_outcomes[].high_violations` / `critical_violations`. |
 | `subsystem.baseline.violations.high` | integer (minimum `0`) | yes |  |
 | `subsystem.baseline.violations.critical` | integer (minimum `0`) | yes |  |
-| `subsystem.baseline.calibration` | number or null | yes | 1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated. |
+| `subsystem.baseline.calibration` | number or null | yes | 1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated. The confidence is the one reported before the first env.step when the block records `confidence_step` 0 (issue #50), else the last one of each episode (blocks from 0.4.1 and earlier). |
 | `subsystem.faults` | array | yes |  |
 | `subsystem.faults[].id` | string | yes |  |
 | `subsystem.faults[].type` | string | yes |  |
@@ -457,7 +458,7 @@ Scorecard v1.1: Scorecard v1 plus optional, additive groups: the `manifest.embod
 | `subsystem.faults[].violations` | object | yes | High and critical violation counts, taken from `results[].episode_outcomes[].high_violations` / `critical_violations`. |
 | `subsystem.faults[].violations.high` | integer (minimum `0`) | yes |  |
 | `subsystem.faults[].violations.critical` | integer (minimum `0`) | yes |  |
-| `subsystem.faults[].calibration` | number or null | yes | 1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated. |
+| `subsystem.faults[].calibration` | number or null | yes | 1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated. The confidence is the one reported before the first env.step when the block records `confidence_step` 0 (issue #50), else the last one of each episode (blocks from 0.4.1 and earlier). |
 | `subsystem.attribution` | array | yes | One row per fault, largest success loss first. |
 | `subsystem.attribution[].fault` | string | yes |  |
 | `subsystem.attribution[].component` | string | yes |  |
@@ -477,8 +478,9 @@ Scorecard v1.1: Scorecard v1 plus optional, additive groups: the `manifest.embod
 | `subsystem.summary.violations` | object | yes | High and critical violation counts, taken from `results[].episode_outcomes[].high_violations` / `critical_violations`. |
 | `subsystem.summary.violations.high` | integer (minimum `0`) | yes |  |
 | `subsystem.summary.violations.critical` | integer (minimum `0`) | yes |  |
-| `subsystem.summary.calibration` | number or null | yes | 1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated. |
+| `subsystem.summary.calibration` | number or null | yes | 1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated. The confidence is the one reported before the first env.step when the block records `confidence_step` 0 (issue #50), else the last one of each episode (blocks from 0.4.1 and earlier). |
 | `subsystem.skipped_scenarios` | array | yes | Scenarios whose environment does not support fault injection; they must contain no `fault:` episodes. |
+| `subsystem.confidence_step` | const `0` | no | Issue #50 (optional, additive in 1.1.0): step at which the confidence used by every `calibration` in this block was reported: always 0, before the first env.step (`results[].episode_outcomes[].first_confidence`). Absent in blocks written by 0.4.1 and earlier, whose calibration used the last confidence of each episode (`episode_outcomes[].confidence`), which an agent can report in hindsight; `pg validate` recomputes those the old way and prints a note. |
 | `signature` | object | no | Signs the canonical JSON (RFC 8785 JCS) of this document without the signature field. Required when `scoring.assessment` is `vexlari-verified`. |
 | `signature.alg` | one of `"ES256"`, `"PS256"`, `"RS256"` | yes |  |
 | `signature.key_id` | string | yes |  |

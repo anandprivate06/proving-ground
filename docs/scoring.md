@@ -440,7 +440,9 @@ seen the outcome coming. Every confidence metric records its coverage (`episodes
 against `episodes`, or `failed`): read it before the value; a metric on a small share of the
 episodes says little. **Open founder question [TBD]:** Scoring v1's Reliability `calibration`
 sub-metric still uses the **last** confidence of each episode (published v0.2 behaviour, left
-unchanged), which an agent can game by reporting confidence in hindsight.
+unchanged), which an agent can game by reporting confidence in hindsight. The fault-injection
+`subsystem` block follows the before-acting rule since issue #50 (`confidence_step: 0`, see
+[Fault injection](fault-injection.md)); only Scoring v1 `calibration` is still open.
 
 **Config pinning.** The run records the sha256 of the JCS form of `adaptation.config` in
 `manifest.shift_ladder.adaptation_config_sha256`; `pg validate` rejects a block whose settings

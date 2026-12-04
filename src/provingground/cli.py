@@ -275,10 +275,23 @@ def cmd_validate(args: argparse.Namespace) -> int:
     label = _check(sc)
     extra = " (scores recomputed and match)" if label == "v1" else ""
     print(f"{args.path}: valid Scorecard {label}{extra}; {assessment_label(sc)}")
-    note = _nonce_note(sc)
-    if note:
-        print(f"note: {note}")
+    for note in (_nonce_note(sc), _subsystem_confidence_note(sc)):
+        if note:
+            print(f"note: {note}")
     return 0
+
+
+def _subsystem_confidence_note(sc: Mapping[str, Any]) -> str:
+    """A warning for a ``subsystem`` block written before issue #50 (no ``confidence_step``):
+    its calibration used the last confidence of each episode, which can be given in hindsight."""
+    block = sc.get("subsystem")
+    if not isinstance(block, Mapping) or block.get("confidence_step") == 0:
+        return ""
+    return (
+        "the subsystem block's calibration uses the last confidence of each episode (written "
+        "before issue #50), which an agent can report in hindsight; newer runs use the "
+        "confidence reported before the first env.step (confidence_step 0)"
+    )
 
 
 def _nonce_note(sc: Mapping[str, Any], keyset: Keyset | None = None) -> str:

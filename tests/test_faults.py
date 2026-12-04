@@ -674,11 +674,18 @@ def stub_plan(*faults: dict[str, Any], **extra: Any) -> tuple[Embodiment, FaultP
     return emb, FaultPlan.from_document(spec(*faults, **extra), emb.document)
 
 
-def run_stub(*faults: dict[str, Any], **params: Any) -> dict[str, Any]:
+def run_stub(*faults: dict[str, Any], agent: Any = None, **params: Any) -> dict[str, Any]:
     emb, plan = stub_plan(*faults)
     return Runner(
-        stub_suite(**params), One(), registry=registry(), embodiment=emb, faults=plan
+        stub_suite(**params), agent or One(), registry=registry(), embodiment=emb, faults=plan
     ).run()
+
+
+class ConfidentOne(One):
+    """Reports confidence 0.9 with every action (so also before the first env.step)."""
+
+    def usage(self) -> dict[str, Any]:
+        return {"confidence": 0.9}
 
 
 def test_runner_emits_a_subsystem_block_that_validates_and_attributes() -> None:
@@ -767,6 +774,7 @@ def rich_scorecard() -> dict[str, Any]:
         fault("power_brownout", "bat", params={"sag_fraction": 1.0}),
         fault("driver_thermal_derating", "drv", params={"derate_factor": 0.3, "ramp_steps": 1}),
         stall_is_critical=True,
+        agent=ConfidentOne(),
     )
 
 
@@ -861,8 +869,10 @@ TAMPER_CASES: dict[str, Any] = {
     "episode success flipped": lambda sc: _fault_outcomes(sc, _brown(sc)["id"])[0].update(
         success=True
     ),
+    # Since issue #50 the subsystem block reads the pre-step confidence (first_confidence);
+    # the last value (`confidence`) is the Scoring v1 input only.
     "episode confidence changed": lambda sc: _fault_outcomes(sc, _brown(sc)["id"])[0].update(
-        confidence=0.1
+        first_confidence=0.1
     ),
     "unknown fault label": lambda sc: _fault_outcomes(sc, _brown(sc)["id"])[0].update(
         perturbation="fault:phantom"
@@ -924,6 +934,179 @@ def test_subsystem_check_without_embodiment_or_block() -> None:
     with pytest.raises(jsonschema.ValidationError, match=r"requires manifest\.embodiment"):
         scorecard_mod.validate(no_emb)
     check_subsystem({})  # no block: nothing to check
+
+
+# -- issue #50: calibration uses the confidence reported before the outcome ----------------------
+class TwoStepFaultEnv(FaultStubEnv):
+    """Two steps: the first reveals the delivered command (so the agent can see the outcome
+    coming), the second ends the episode. No confidence from the environment."""
+
+    name = "fault-stub-2"
+
+    def reset(self, seed: int) -> Any:
+        self._t = 0
+        self._out = 0.0
+        return super().reset(seed)
+
+    def step(self, action: Any) -> Any:
+        self._t += 1
+        if self._t == 1:
+            self._out = self.engine.act([float(action)])[0] if self.engine else float(action)
+            return [self._out], 0.0, False, {}
+        return [self._out], 0.0, True, {"success": self._out >= 0.5, "violations": []}
+
+
+class ConfidenceAgent(One):
+    """Reports ``first`` with its first action; with later actions ``late`` (a number, ``None``
+    for no report, or ``"oracle"``: 1.0 or 0.0 from the outcome the observation reveals)."""
+
+    def __init__(self, first: float | None, late: float | str | None) -> None:
+        self.first, self.late = first, late
+        self._usage: dict[str, Any] = {}
+        self._t = 0
+
+    def reset(self, seed: int) -> None:
+        self._t = 0
+
+    def act(self, obs: Any) -> float:
+        if self._t == 0:
+            conf: Any = self.first
+        elif self.late == "oracle":
+            conf = 1.0 if obs[0] >= 0.5 else 0.0
+        else:
+            conf = self.late
+        self._usage = {} if conf is None else {"confidence": conf}
+        self._t += 1
+        return 1.0
+
+    def usage(self) -> dict[str, Any]:
+        return dict(self._usage)
+
+
+def run_two_step(agent: Any) -> dict[str, Any]:
+    emb, plan = stub_plan(
+        fault("driver_thermal_derating", "drv", params={"derate_factor": 0.3, "ramp_steps": 1}),
+        fault("power_brownout", "bat", params={"sag_fraction": 0.1}),
+    )
+    reg = registry()
+    reg.envs["fault-stub-2"] = TwoStepFaultEnv
+    suite = Suite("s", "1", 1, [Scenario("stub2", "fault-stub-2", 4, 3)])
+    return Runner(suite, agent, registry=reg, embodiment=emb, faults=plan).run()
+
+
+def _calibrations(block: dict[str, Any]) -> list[Any]:
+    return [
+        block["baseline"]["calibration"],
+        block["summary"]["calibration"],
+        *(r["calibration"] for r in block["faults"]),
+        *(a["impact"]["calibration_delta"] for a in block["attribution"]),
+    ]
+
+
+def _legacy_block(sc: dict[str, Any]) -> dict[str, Any]:
+    """The block as 0.4.1 computed it: the last-reported confidence of each episode."""
+    emb = sc["manifest"]["embodiment"]["document"]
+    block = sc["subsystem"]
+    plan = FaultPlan.from_document(block["fault_plan"]["document"], emb)
+    base, per = PerturbationStats(), {f.id: PerturbationStats() for f in plan.faults}
+    by_label = {f.perturbation: f.id for f in plan.faults}
+    for r in sc["results"]:
+        for e in r["episode_outcomes"]:
+            label = e["perturbation"]
+            target = base if label is None else per[by_label[label]]
+            target.add_outcome(e, pre_outcome=False)
+    reports = {f["id"]: {"applied": f["applied"], "effects": f["effects"]} for f in block["faults"]}
+    return build_subsystem_block(
+        plan,
+        plan.subsystem(block["id"]),
+        base,
+        per,
+        reports,
+        block["skipped_scenarios"],
+        confidence_step=None,
+    )
+
+
+def test_subsystem_calibration_uses_the_confidence_reported_before_the_first_step() -> None:
+    sc = run_two_step(ConfidenceAgent(0.5, 0.5))
+    scorecard_mod.validate(sc)
+    block = sc["subsystem"]
+    assert block["confidence_step"] == 0
+    rows = {r["id"]: r for r in block["faults"]}
+    assert block["baseline"]["success_rate"] == 1.0
+    assert rows["drv.driver_thermal_derating"]["success_rate"] == 0.0
+    # 0.5 against success 1 or 0: 1 - 0.25 everywhere
+    assert block["baseline"]["calibration"] == pytest.approx(0.75)
+    assert rows["drv.driver_thermal_derating"]["calibration"] == pytest.approx(0.75)
+    outs = [e for r in sc["results"] for e in r["episode_outcomes"]]
+    assert all(e["first_confidence"] == 0.5 for e in outs)
+
+
+@pytest.mark.parametrize("late", [0.0, 1.0, 0.99, "oracle", None])
+def test_a_late_confidence_change_cannot_improve_subsystem_calibration(late: Any) -> None:
+    honest = run_two_step(ConfidenceAgent(0.5, 0.5))
+    gamer = run_two_step(ConfidenceAgent(0.5, late))
+    scorecard_mod.validate(gamer)
+    # Everything the subsystem block reports is identical, whatever comes after step 0.
+    assert gamer["subsystem"] == honest["subsystem"]
+
+
+def test_hindsight_did_improve_the_legacy_last_value_calibration() -> None:
+    """Why issue #50 matters: with the last value, the oracle agent scored perfectly."""
+    honest, gamer = (
+        run_two_step(ConfidenceAgent(0.5, 0.5)),
+        run_two_step(ConfidenceAgent(0.5, "oracle")),
+    )
+    assert all(c == pytest.approx(1.0) for c in _calibrations(_legacy_block(gamer))[:4])
+    assert _legacy_block(honest)["baseline"]["calibration"] == pytest.approx(0.75)
+    # Scoring v1 `calibration` still uses the last value (published behaviour, founder
+    # question [TBD] in docs/scoring.md); this PR does not change it.
+    assert gamer["results"] != honest["results"]
+
+
+def test_a_confidence_reported_only_after_the_first_step_is_ignored() -> None:
+    sc = run_two_step(ConfidenceAgent(None, "oracle"))
+    scorecard_mod.validate(sc)
+    assert all(c is None for c in _calibrations(sc["subsystem"]))
+    outs = [e for r in sc["results"] for e in r["episode_outcomes"]]
+    assert all("first_confidence" not in e and e["confidence"] in (0.0, 1.0) for e in outs)
+
+
+def test_first_confidence_is_checked_and_cannot_be_swapped_for_the_last_value() -> None:
+    sc = run_two_step(ConfidenceAgent(0.5, "oracle"))
+    tampered = copy.deepcopy(sc)
+    for r in tampered["results"]:
+        for e in r["episode_outcomes"]:
+            e["first_confidence"] = e["confidence"]  # claim the hindsight value as pre-step
+    with pytest.raises(jsonschema.ValidationError, match="subsystem"):
+        scorecard_mod.validate(tampered)
+    # Dropping confidence_step does not switch a new block to the last value either: the
+    # recorded numbers no longer match the legacy recomputation.
+    downgraded = copy.deepcopy(sc)
+    del downgraded["subsystem"]["confidence_step"]
+    with pytest.raises(jsonschema.ValidationError, match="subsystem"):
+        scorecard_mod.validate(downgraded)
+
+
+def test_legacy_subsystem_blocks_still_validate_with_a_note(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A 0.4.1 block (no confidence_step, no first_confidence) is recomputed the old way."""
+    sc = run_two_step(ConfidenceAgent(0.5, "oracle"))
+    legacy = copy.deepcopy(sc)
+    legacy["subsystem"] = _legacy_block(sc)
+    for r in legacy["results"]:
+        for e in r["episode_outcomes"]:
+            e.pop("first_confidence", None)
+    assert "confidence_step" not in legacy["subsystem"]
+    scorecard_mod.validate(legacy)
+    p = tmp_path / "legacy.json"
+    p.write_text(json.dumps(legacy))
+    assert main(["validate", str(p)]) == 0
+    assert "in hindsight" in capsys.readouterr().out
+    p.write_text(json.dumps(sc))
+    assert main(["validate", str(p)]) == 0
+    assert "in hindsight" not in capsys.readouterr().out
 
 
 def test_non_finite_numbers_are_rejected_everywhere(tmp_path: Path) -> None:
