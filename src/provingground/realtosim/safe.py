@@ -21,6 +21,8 @@ import stat
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from defusedxml import ElementTree as DET
+
 MAX_XML_BYTES = 2 * 1024 * 1024
 MAX_XML_ELEMENTS = 50_000
 MAX_ASSET_BYTES = 64 * 1024 * 1024
