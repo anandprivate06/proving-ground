@@ -3,7 +3,8 @@
 Everything here is *derived from declared values*; nothing is invented. Limits only ever
 tighten an environment's own bounds (the hard safety floor of ADR-0006 is never loosened), and
 a limit is applied only when the manifest says which simulator object it belongs to
-(``binding.mujoco_actuator``). Coarse mappings are documented in docs/embodiment.md and are
+(``binding.mujoco_actuator``, or ``binding.mujoco_joint`` for unnamed actuators). Coarse
+mappings are documented in docs/embodiment.md and are
 **[VALIDATE]**.
 """
 
@@ -157,8 +158,9 @@ def apply_to_mujoco(model: Any, params: SimParams) -> tuple[dict[int, float], li
     to a MuJoCo actuator and carrying a ``torque_limit_nm``, on a joint transmission with a
     plain gear (fixed gain, no bias), the actuator force is limited to ``torque / |gear|``. A
     limit never loosens an existing force range. Returns ``({actuator index: max |ctrl|},
-    effects)``: the control cap is the same bound, for environments that clip or flag
-    commands. ``effects`` is a human-readable list that goes into the Scorecard.
+    effects)``: the control cap is ``torque / (|gear| * gain)`` (the force bound over the
+    gain), for environments that clip or flag commands. ``effects`` is a human-readable list
+    that goes into the Scorecard.
     """
     caps: dict[int, float] = {}
     effects: list[str] = []
@@ -180,7 +182,11 @@ def apply_to_mujoco(model: Any, params: SimParams) -> tuple[dict[int, float], li
         if not plain:
             effects.append(f"skipped {a.id}: actuator is not a plain gear-driven joint motor")
             continue
-        limit = a.torque_limit_nm / gear
+        gain = float(model.actuator_gainprm[idx][0])
+        if not gain > 0.0:
+            effects.append(f"skipped {a.id}: actuator gain {gain} is not positive")
+            continue
+        limit = a.torque_limit_nm / gear  # force limit (the actuator force is multiplied by gear)
         if int(model.actuator_forcelimited[idx]):
             lo, hi = (float(v) for v in model.actuator_forcerange[idx][:2])
             lo, hi = max(lo, -limit), min(hi, limit)
@@ -189,6 +195,7 @@ def apply_to_mujoco(model: Any, params: SimParams) -> tuple[dict[int, float], li
         model.actuator_forcelimited[idx] = 1
         model.actuator_forcerange[idx][0] = lo
         model.actuator_forcerange[idx][1] = hi
-        caps[idx] = min(abs(lo), abs(hi))
+        # force = gain * ctrl, so the control cap is the force limit divided by the gain
+        caps[idx] = min(abs(lo), abs(hi)) / gain
         effects.append(f"actuator_limit:{a.id}->{target} torque<={a.torque_limit_nm} N*m")
     return caps, effects

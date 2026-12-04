@@ -163,8 +163,10 @@ def _urdf_joint(b: _Builder, el: Element) -> None:
         specs["force_limit_n" if linear else "torque_limit_nm"] = effort
     if vel is not None and vel > 0:
         specs["velocity_limit_m_s" if linear else "velocity_limit_rad_s"] = vel
-    if lim is not None and (effort is None or vel is None):
-        b.note(f"joint {name!r}: limit effort or velocity missing or invalid; not set")
+    if lim is not None and not (effort is not None and effort > 0 and vel is not None and vel > 0):
+        b.note(
+            f"joint {name!r}: limit effort or velocity missing, not positive or invalid; not set"
+        )
     act: dict[str, Any] = {
         "id": b.ident("act", name),
         "kind": "actuator",
@@ -218,7 +220,7 @@ def import_mjcf(raw: bytes | str, *, max_bytes: int = MAX_XML_BYTES) -> dict[str
     for i, el in enumerate(root.iterfind("actuator/*")):
         _mjcf_actuator(b, el, i, joints)
     for i, el in enumerate(root.iterfind("sensor/*")):
-        _mjcf_sensor(b, el, i)
+        _mjcf_sensor(b, el, i, joints)
     return b.finish()
 
 
@@ -244,22 +246,35 @@ def _mjcf_actuator(b: _Builder, el: Element, index: int, joints: dict[Any, str])
         comp["binding"] = {"mujoco_joint": joint}
     if el.get("class"):
         b.note(f"actuator {label!r}: class {el.get('class')!r} not resolved")
+    gear = _floats(el.get("gear")) if el.get("gear") is not None else [1.0]
+    scalar_gear = abs(gear[0]) if gear is not None and len(gear) == 1 and gear[0] != 0 else None
     rng = _floats(el.get("forcerange"))
-    if rng is not None and len(rng) == 2:
-        lo, hi = rng
-        jt = joints.get(joint, "hinge") if joint else None
-        if lo < 0 < hi and abs(lo) == hi and jt in {"hinge", "slide"}:
-            comp["specs"] = {("torque_limit_nm" if jt == "hinge" else "force_limit_n"): hi}
-        else:
-            b.note(f"actuator {label!r}: forcerange {el.get('forcerange')!r} not mapped")
-    elif el.get("forcerange") is not None:
+    if el.get("forcerange") is None:
+        pass
+    elif rng is None or len(rng) != 2:
         b.note(f"actuator {label!r}: forcerange not numeric; not mapped")
-    if el.get("gear") is not None:
-        b.note(f"actuator {label!r}: gear {el.get('gear')!r} not mapped (limits are joint-side)")
+    else:
+        lo, hi = rng
+        jt = joints.get(joint) if joint else None
+        if jt is None:
+            b.note(f"actuator {label!r}: forcerange not mapped (no known joint to give its unit)")
+        elif jt not in {"hinge", "slide"} or not lo < 0 < hi or abs(lo) != hi:
+            b.note(f"actuator {label!r}: forcerange {el.get('forcerange')!r} not mapped")
+        elif scalar_gear is None:
+            b.note(
+                f"actuator {label!r}: gear {el.get('gear')!r} is not a scalar; forcerange unmapped"
+            )
+        else:
+            key = "torque_limit_nm" if jt == "hinge" else "force_limit_n"
+            comp["specs"] = {
+                key: hi * scalar_gear
+            }  # forcerange is pre-gear: joint limit = force * gear
+    if el.get("gear") is not None and scalar_gear is not None and scalar_gear != 1.0:
+        b.note(f"actuator {label!r}: gear {el.get('gear')!r} applied to forcerange only")
     b.add(comp)
 
 
-def _mjcf_sensor(b: _Builder, el: Element, index: int) -> None:
+def _mjcf_sensor(b: _Builder, el: Element, index: int, joints: dict[Any, str]) -> None:
     spec = _MJCF_SENSORS.get(el.tag)
     if spec is None:
         b.note(f"<{el.tag}> sensor not mapped")
@@ -276,7 +291,15 @@ def _mjcf_sensor(b: _Builder, el: Element, index: int) -> None:
         comp["joint"] = el.get("joint")
     specs: dict[str, Any] = {}
     std = _num(el.get("noise"))
-    if std is not None and std > 0:
+    if el.tag in {"jointpos", "jointvel"}:
+        jt = joints.get(el.get("joint"))
+        linear = {"slide": ("m", "m/s")}.get(jt or "")
+        angular = {"hinge": ("rad", "rad/s")}.get(jt or "")
+        units = linear or angular
+        unit = units[0 if el.tag == "jointpos" else 1] if units else ""
+        if not unit and std is not None and std > 0:
+            b.note(f"sensor {name!r}: joint type {jt!r} has no scalar unit; noise not mapped")
+    if std is not None and std > 0 and unit:
         specs["noise"] = {"model": "gaussian", "params": {"std": std}, "unit": unit}
     if el.get("cutoff") is not None:
         b.note(f"sensor {name!r}: cutoff not mapped")

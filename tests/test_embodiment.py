@@ -320,6 +320,7 @@ class FakeModel:
         self.actuator_trntype = [0, 0, 0, 0]
         self.actuator_gaintype = [0, 0, 1, 0]
         self.actuator_biastype = [0, 0, 0, 0]
+        self.actuator_gainprm = [[1.0], [1.0], [1.0], [1.0]]
         self.actuator_trnid = [[0, 0], [1, 0], [2, 0], [3, 0]]
         self.actuator_forcelimited = [0, 0, 0, 1]
         self.actuator_forcerange = [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [-0.5, 0.5]]
@@ -368,6 +369,24 @@ def test_apply_to_mujoco_tightens_only() -> None:
     assert any("actuator_limit:a->m0" in e for e in effects)
 
 
+def test_apply_to_mujoco_divides_control_cap_by_gain() -> None:
+    doc = _actuator_doc(a={"binding": {"mujoco_actuator": "m0"}, "specs": {"torque_limit_nm": 20}})
+    model = FakeModel()
+    model.actuator_gainprm[0][0] = 4.0
+    caps, _ = apply_to_mujoco(model, derive_sim_params(doc))
+    assert model.actuator_forcerange[0] == [-2.0, 2.0]  # force = torque / gear
+    assert caps[0] == 0.5  # ctrl * gain <= force limit
+    model.actuator_gainprm[0][0] = 0.0
+    caps, effects = apply_to_mujoco(_fake_with_gain(0.0), derive_sim_params(doc))
+    assert caps == {} and any("gain 0.0 is not positive" in e for e in effects)
+
+
+def _fake_with_gain(gain: float) -> FakeModel:
+    m = FakeModel()
+    m.actuator_gainprm[0][0] = gain
+    return m
+
+
 # -- XML import ---------------------------------------------------------------------------
 def test_urdf_import_roundtrip() -> None:
     doc = import_urdf((FIX / "tiny.urdf").read_bytes())
@@ -397,7 +416,7 @@ def test_mjcf_import_roundtrip() -> None:
     validate_manifest(doc)
     by = {c["id"]: c for c in doc["components"]}
     assert doc["source"] == "mjcf" and doc["name"] == "tiny-mjcf"
-    assert by["act_m1"]["specs"] == {"torque_limit_nm": 8}
+    assert by["act_m1"]["specs"] == {"torque_limit_nm": 16}  # forcerange 8 x gear 2
     assert by["act_m1"]["binding"] == {"mujoco_actuator": "m1"}
     assert by["act_position1"]["specs"] == {"force_limit_n": 30}  # slide joint -> N
     assert by["act_position1"]["binding"] == {"mujoco_joint": "j2"}
@@ -410,10 +429,15 @@ def test_mjcf_import_roundtrip() -> None:
     assert by["sen_foot"]["subkind"] == "force_torque"
     notes = doc["notes"]
     assert "forcerange '-1 5' not mapped" in notes
+    assert "specs" not in by["act_multi"] and "is not a scalar" in notes
+    assert "specs" not in by["act_ghost"] and "no known joint" in notes
+    assert by["sen_v2"]["specs"]["noise"]["unit"] == "m/s"  # slide joint
+    assert by["sen_q2"]["specs"]["noise"]["unit"] == "m"
+    assert "specs" not in by["sen_qghost"] and "no scalar unit" in notes
     assert "actuator 'weird': tendon/site transmission" in notes
     assert by["act_musc"]["joint"] == "j1" and "specs" not in by["act_musc"]
     assert "<framepos> sensor not mapped" in notes
-    assert "gear '2' not mapped" in notes
+    assert "gear '2' applied to forcerange only" in notes
 
 
 def test_import_skips_unmappable_and_rejects_empty() -> None:
@@ -434,7 +458,7 @@ def test_import_odd_values_go_to_notes() -> None:
         "<joint name='m' type='revolute'><mimic joint='j'/></joint></robot>"
     )
     doc = import_urdf(urdf)
-    assert "effort or velocity missing or invalid" in doc["notes"]
+    assert "effort or velocity missing, not positive or invalid" in doc["notes"]
     assert "without a name" in doc["notes"] and "'gearbox' not mapped" in doc["notes"]
     assert "<mimic>" in doc["notes"]
     assert "range" not in doc["components"][1].get("specs", {})  # lower > upper: not mapped
@@ -446,6 +470,17 @@ def test_import_odd_values_go_to_notes() -> None:
     assert "<include> not followed" in d2["notes"] and "<default> classes" in d2["notes"]
     assert "class 'c' not resolved" in d2["notes"] and "forcerange not numeric" in d2["notes"]
     assert "tendon/site transmission" in d2["notes"]
+
+
+def test_urdf_negative_effort_gets_a_note() -> None:
+    doc = import_urdf(
+        "<robot><joint name='j' type='revolute'><limit effort='-5' velocity='2'/></joint></robot>"
+    )
+    assert "not positive" in doc["notes"]
+    assert (
+        "specs" not in doc["components"][0]
+        or "torque_limit_nm" not in doc["components"][0]["specs"]
+    )
 
 
 def test_import_id_collision_rejected() -> None:
@@ -674,6 +709,44 @@ def test_runner_embodiment_for_env_that_ignores_it() -> None:
     assert sc["manifest"]["embodiment"]["applied_to"] == []
 
 
+def test_scenario_embodiment_on_unsupporting_env_is_an_error() -> None:
+    suite = Suite(
+        "s", "1", 1, [Scenario("g", "gridworld", 1, 3, params={"embodiment": _limited()})]
+    )
+    with pytest.raises(ValueError, match="does not support it"):
+        Runner(suite, Const(0.0)).run()
+
+
+def test_scorecard_embodiment_name_and_version_must_match_document() -> None:
+    sc = Runner(_suite(), Const(1.0), registry=_registry(), embodiment=_limited()).run()
+    for key, value in (("name", "Different-Robot"), ("version", "9.9.9")):
+        bad = copy.deepcopy(sc)
+        bad["manifest"]["embodiment"][key] = value
+        with pytest.raises(jsonschema.ValidationError, match=f"embodiment.{key}"):
+            scorecard_mod.validate(bad)
+
+
+def test_cli_validate_rejects_forged_embodiment_label(tmp_path: Path) -> None:
+    sc = Runner(_suite(), Const(1.0), registry=_registry(), embodiment=_limited()).run()
+    sc["manifest"]["embodiment"]["name"] = "Different-Robot"
+    p = tmp_path / "forged.json"
+    p.write_text(json.dumps(sc))
+    assert main(["validate", str(p)]) == 1
+
+
+def test_duplicate_connections_rejected_and_hash_order_independent() -> None:
+    doc = base()
+    doc["connections"].append(dict(doc["connections"][0]))
+    assert any("duplicate connection" in e for e in errors_of(doc))
+    # Same (kind, from, to, via) key can no longer occur, but the sort still ties on JCS bytes.
+    a, b = base(), base()
+    link1 = {"kind": "power", "from": "bat", "to": "act_a", "voltage_v": 12}
+    link2 = {"kind": "power", "from": "bat", "to": "act_a", "voltage_v": 24}
+    a["connections"] = [link1, link2]
+    b["connections"] = [link2, link1]
+    assert embodiment_hash(a) == embodiment_hash(b)
+
+
 def test_scorecard_embodiment_hash_mismatch_and_bad_doc_fail() -> None:
     sc = Runner(_suite(), Const(1.0), registry=_registry(), embodiment=_limited()).run()
     bad = copy.deepcopy(sc)
@@ -823,9 +896,15 @@ def test_locomotion_env_applies_derived_limits() -> None:
 
 def test_locomotion_runner_records_embodiment() -> None:
     pytest.importorskip("mujoco")
-    suite = Suite("l", "1", 1, [Scenario("loc", "mujoco-locomotion", 1, 3, params={})])
-    sc = Runner(suite, Const(0.0), embodiment=load_embodiment(HUMANOID)).run()
+    emb = load_embodiment(HUMANOID)
+    quiet = Suite("l", "1", 1, [Scenario("loc", "mujoco-locomotion", 1, 3, params={})])
+    sc = Runner(quiet, Const(0.0), embodiment=emb).run()
+    assert sc["manifest"]["embodiment"]["applied_to"][0]["effects"] == []  # obs_noise not active
+    noisy = Suite(
+        "l", "1", 1, [Scenario("loc", "mujoco-locomotion", 1, 3, perturbations=("obs_noise",))]
+    )
+    sc = Runner(noisy, Const(0.0), embodiment=emb).run()
     applied = sc["manifest"]["embodiment"]["applied_to"]
     assert applied[0]["environment"] == "mujoco-locomotion"
-    assert any(e.startswith("obs_noise_std=") for e in applied[0]["effects"])
+    assert sum(e.startswith("obs_noise_std=") for e in applied[0]["effects"]) == 1
     scorecard_mod.validate(sc)

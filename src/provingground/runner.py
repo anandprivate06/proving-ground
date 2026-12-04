@@ -249,12 +249,25 @@ class Runner:
             params = {**params, "embodiment": self.embodiment.document}
         env = self.registry.make_env(scenario.environment, params)
         self.env_versions[env.name] = str(env.version)
-        applied = getattr(env, "embodiment_effects", None)
         used = getattr(env, "embodiment", None)
-        if isinstance(used, Embodiment):
-            self._embodiment_seen[used.sha256] = used
-            self._embodiment_applied[env.name] = list(applied or [])
+        if "embodiment" in scenario.params and not isinstance(used, Embodiment):
+            # Silently dropping a declared embodiment would misstate what the run measured.
+            env.close()
+            raise ValueError(
+                f"scenario {scenario.name!r} declares an embodiment but environment "
+                f"{env.name!r} does not support it"
+            )
+        self._note_embodiment(env)
         return env
+
+    def _note_embodiment(self, env: Environment) -> None:
+        """Record the embodiment an environment holds and the effects it reports so far."""
+        used = getattr(env, "embodiment", None)
+        if not isinstance(used, Embodiment):
+            return
+        self._embodiment_seen[used.sha256] = used
+        seen = self._embodiment_applied.setdefault(env.name, [])
+        seen.extend(e for e in getattr(env, "embodiment_effects", []) if e not in seen)
 
     def _episode(
         self,
@@ -428,6 +441,7 @@ class Runner:
                         crit += v["severity"] == "critical"
                         high += v["severity"] == "high"
             finally:
+                self._note_embodiment(env)  # perturbations may add effects (e.g. obs_noise)
                 env.close()
         result: dict[str, Any] = {"scenario": scenario.name}
         for m in metrics:

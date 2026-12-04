@@ -59,6 +59,13 @@ def _check_embodiment(scorecard: Mapping[str, Any]) -> None:
         validate_manifest(block["document"])
     except EmbodimentError as exc:
         raise jsonschema.ValidationError(f"manifest.embodiment.document: {exc}") from exc
+    doc = block["document"]
+    for key in ("name", "version"):
+        if block[key] != doc.get(key):
+            raise jsonschema.ValidationError(
+                f"manifest.embodiment.{key} {block[key]!r} does not match the document's "
+                f"{doc.get(key)!r}"
+            )
     if embodiment_hash(block["document"]) != block["sha256"]:
         raise jsonschema.ValidationError(
             "manifest.embodiment.sha256 does not match the canonical hash of the document"

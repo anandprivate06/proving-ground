@@ -595,7 +595,8 @@
       "kind": "power",
       "from": "batt_main",
       "to": "drv_0",
-      "voltage_v": 48
+      "voltage_v": 48,
+      "notes": "[VALIDATE] voltage_v is an illustrative placeholder, not measured."
     },
     {
       "kind": "power",
@@ -635,7 +636,8 @@
       "kind": "power",
       "from": "batt_main",
       "to": "drv_1",
-      "voltage_v": 48
+      "voltage_v": 48,
+      "notes": "[VALIDATE] voltage_v is an illustrative placeholder, not measured."
     },
     {
       "kind": "power",
@@ -675,7 +677,8 @@
       "kind": "power",
       "from": "batt_main",
       "to": "drv_2",
-      "voltage_v": 48
+      "voltage_v": 48,
+      "notes": "[VALIDATE] voltage_v is an illustrative placeholder, not measured."
     },
     {
       "kind": "power",
@@ -715,7 +718,8 @@
       "kind": "power",
       "from": "batt_main",
       "to": "drv_3",
-      "voltage_v": 48
+      "voltage_v": 48,
+      "notes": "[VALIDATE] voltage_v is an illustrative placeholder, not measured."
     },
     {
       "kind": "data",
@@ -727,7 +731,8 @@
       "kind": "power",
       "from": "reg_logic",
       "to": "ft_l_ankle",
-      "voltage_v": 12
+      "voltage_v": 12,
+      "notes": "[VALIDATE] voltage_v is an illustrative placeholder, not measured."
     },
     {
       "kind": "data",
@@ -739,7 +744,8 @@
       "kind": "power",
       "from": "reg_logic",
       "to": "ft_r_ankle",
-      "voltage_v": 12
+      "voltage_v": 12,
+      "notes": "[VALIDATE] voltage_v is an illustrative placeholder, not measured."
     },
     {
       "kind": "data",
@@ -751,19 +757,22 @@
       "kind": "power",
       "from": "reg_logic",
       "to": "imu_torso",
-      "voltage_v": 12
+      "voltage_v": 12,
+      "notes": "[VALIDATE] voltage_v is an illustrative placeholder, not measured."
     },
     {
       "kind": "power",
       "from": "batt_main",
       "to": "reg_logic",
-      "voltage_v": 48
+      "voltage_v": 48,
+      "notes": "[VALIDATE] voltage_v is an illustrative placeholder, not measured."
     },
     {
       "kind": "power",
       "from": "reg_logic",
       "to": "compute_main",
-      "voltage_v": 12
+      "voltage_v": 12,
+      "notes": "[VALIDATE] voltage_v is an illustrative placeholder, not measured."
     }
   ]
 }

@@ -85,10 +85,15 @@ def _cross_checks(doc: Mapping[str, Any]) -> list[str]:
         lo, hi = s.get("voltage_min_v"), s.get("voltage_max_v")
         if lo is not None and hi is not None and lo > hi:
             errors.append(f"components[{i}].specs: voltage_min_v exceeds voltage_max_v")
+    seen_links: set[tuple[Any, ...]] = set()
     for i, link in enumerate(doc.get("connections", [])):
         for end in ("from", "to"):
             if link[end] not in kinds:
                 errors.append(f"connections[{i}].{end}: unknown component id {link[end]!r}")
+        key = (link["kind"], link["from"], link["to"], link.get("via"))
+        if key in seen_links:
+            errors.append(f"connections[{i}]: duplicate connection {list(key)}")
+        seen_links.add(key)
         if link["from"] == link["to"]:
             errors.append(f"connections[{i}]: {link['from']!r} is linked to itself")
         via = link.get("via")
@@ -128,7 +133,8 @@ def canonical_form(doc: Mapping[str, Any]) -> dict[str, Any]:
     if "connections" in out:
         out["connections"] = sorted(
             out["connections"],
-            key=lambda c: (c["kind"], c["from"], c["to"], c.get("via", "")),
+            # JCS bytes break ties, so the order never depends on the input order.
+            key=lambda c: (c["kind"], c["from"], c["to"], c.get("via", ""), canonicalize(c)),
         )
     return out
 

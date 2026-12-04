@@ -102,13 +102,19 @@ mapped to the simulation. The docker backend does not support `--embodiment` yet
   (`mujoco_actuator`: the MuJoCo actuator name, or `mujoco_joint`: the joint, for models with
   unnamed actuators such as Ant) tightens that actuator's force range to `torque / |gear|` and
   its action bounds. A command past the bound is clipped and reported as `unsafe_torque`. A limit
-  never loosens a range the model already has. Actuators that are not plain gear-driven joint
+  never loosens a range the model already has. If the actuator gain is not 1 the control bound
+  is `torque / (|gear| x gain)`; a non-positive gain skips the actuator. Actuators that are not plain gear-driven joint
   motors are skipped and the skip is listed in `effects`.
 - **Sensor noise.** The largest declared Gaussian `std` becomes the default `obs_noise_std` for
-  the `obs_noise` perturbation unless the scenario sets it. This is coarse (sensors have
+  the `obs_noise` perturbation unless the scenario sets it; it is listed in `applied_to` only
+  when that perturbation actually ran. This is coarse (sensors have
   different units and observations are not mapped to sensors) **[VALIDATE]**.
 
-Other environments ignore the param. Fault modes and per-component fault injection from
+A runner-level manifest given to an environment that ignores it is still recorded, with an
+empty `effects` list; a scenario-level `embodiment` param on an environment that does not
+support it is an error. The `manifest.embodiment` block is optional in a 1.1.0 Scorecard (a
+1.1.0 card without one is valid); when present, its `name` and `version` must equal the
+document's and its `sha256` must match. Fault modes and per-component fault injection from
 ADR-0016 are not part of v0; they will be added as optional fields.
 
 ## Import from URDF and MJCF
@@ -124,7 +130,7 @@ every value flagged `[VALIDATE]`. Review and complete it, then run `pg embodimen
 | Source | Mapped |
 |---|---|
 | URDF | each `revolute`, `continuous` and `prismatic` joint becomes an actuator (`effort` to `torque_limit_nm` or `force_limit_n`, `velocity` to `velocity_limit_rad_s` or `velocity_limit_m_s`) and an encoder (`lower`/`upper` to `range`; none for `continuous`) |
-| MJCF | each actuator element becomes an actuator with its joint and binding (a symmetric `forcerange` on a hinge or slide joint becomes `torque_limit_nm` or `force_limit_n`); `jointpos`, `jointvel`, `accelerometer`, `gyro`, `force`, `torque` and `touch` sensors map to encoder, IMU and force/torque sensors, with `noise` as a Gaussian `std` |
+| MJCF | each actuator element becomes an actuator with its joint and binding (a symmetric `forcerange` on a hinge or slide joint, times a scalar `gear`, becomes `torque_limit_nm` or `force_limit_n`; unknown joint types and non-scalar gears are not mapped); `jointpos`, `jointvel`, `accelerometer`, `gyro`, `force`, `torque` and `touch` sensors map to encoder, IMU and force/torque sensors, with `noise` as a Gaussian `std` |
 
 Anything unmappable (floating joints, transmissions, `mimic`, tendons, `<default>` classes,
 unsupported sensors, `gear`, and so on) is written to `notes`, never guessed. Component ids are
