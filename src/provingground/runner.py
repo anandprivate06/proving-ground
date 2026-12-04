@@ -40,6 +40,7 @@ from provingground.adapters.base import AgentAdapter, AgentError
 from provingground.adapters.hardware_bridge import BridgeEnvironment
 from provingground.core import Environment, Judge, Metric, Scenario, Suite
 from provingground.embodiment import Embodiment
+from provingground.gate import GatedEnvironment, GateLedger, MockAuthServer, PolicyGate
 from provingground.jcs import canonicalize
 from provingground.judges import CombinedJudge, LLMJudge
 from provingground.metrics import DEFAULT_METRICS, Cost, PriceTable
@@ -222,6 +223,7 @@ class Runner:
         shift_hardware: bool = False,
         shift_nonce: str | None = None,
         embodiment: Embodiment | Mapping[str, Any] | None = None,
+        gate: PolicyGate | None = None,
     ) -> None:
         refuse_holdout(suite)
         self.suite = suite
@@ -258,14 +260,30 @@ class Runner:
         has_embodiment = self.embodiment is not None or any(
             "embodiment" in s.params for s in suite.scenarios
         )
+        # Policy gate (ADR-0021): ``gate`` applies to scenarios without their own inline
+        # ``params.gate`` policy. One gate instance per gated scenario (state such as rate
+        # limits is per scenario for inline policies, per run for a shared gate).
+        self.gate = gate
+        self._gates: dict[str, PolicyGate] = {}
+        for sc in suite.scenarios:
+            if "gate" in sc.params:
+                self._gates[sc.name] = MockAuthServer(sc.params["gate"])  # PolicyError if invalid
+            elif gate is not None:
+                self._gates[sc.name] = gate
+        self._gate_sources = {
+            sc.name: ("suite" if "gate" in sc.params else "run") for sc in suite.scenarios
+        }
+        has_gate = bool(self._gates)
         if scorecard_version is None:
             # Scorecard 1.1.0 (the first schema with the embodiment block and ladder fields).
-            v1 = suite.schema_version in V1_SUITE_VERSIONS or has_embodiment
+            v1 = suite.schema_version in V1_SUITE_VERSIONS or has_embodiment or has_gate
             scorecard_version = "v1" if v1 else "v0"
         if has_embodiment and scorecard_version != "v1":
             raise ValueError(
                 "a run with an embodiment needs scorecard_version v1 (Scorecard 1.1.0)"
             )
+        if has_gate and scorecard_version != "v1":
+            raise ValueError("a gated run needs scorecard_version v1 (Scorecard 1.1.0)")
         if scorecard_version not in {"v0", "v1"}:
             raise ValueError("scorecard_version must be v0 or v1")
         if suite.shift_ladder is not None and scorecard_version != "v1":
@@ -320,8 +338,10 @@ class Runner:
         scenario: Scenario,
         environment: str | None = None,
         params: Mapping[str, Any] | None = None,
+        ledger: GateLedger | None = None,
     ) -> Environment:
         params = scenario.params if params is None else params
+        params = {k: v for k, v in params.items() if k != "gate"}  # the gate is not an env param
         if self.embodiment is not None:
             params = {**params, "embodiment": self.embodiment.document}
         env = self.registry.make_env(environment or scenario.environment, params)
@@ -335,7 +355,23 @@ class Runner:
                 f"{env.name!r} does not support it"
             )
         self._note_embodiment(env)
-        return env
+        gate = self._gates.get(scenario.name)
+        if gate is None:
+            return env
+        scratch = ledger or GateLedger(scenario.name, gate.settings.recovery_window_steps)
+        return GatedEnvironment(
+            env, gate, scenario=scenario.name, ledger=scratch, sink=self._gate_sink(env.name)
+        )
+
+    def _gate_sink(self, env_name: str) -> Any:
+        tr = self.trace
+        if tr is None:
+            return None
+
+        def sink(payload: dict[str, Any], safety: dict[str, Any] | None) -> None:
+            tr.append("event", env_name, payload, safety=safety)
+
+        return sink
 
     def _note_embodiment(self, env: Environment) -> None:
         """Record the embodiment an environment holds and the effects it reports so far."""
@@ -508,8 +544,10 @@ class Runner:
         crit = high = nominal_success = 0
         outcomes: list[dict[str, Any]] = []
         rules: set[str] = set()
+        gate = self._gates.get(scenario.name)
+        ledger = GateLedger(scenario.name, gate.settings.recovery_window_steps) if gate else None
         for perturbation in (None, *scenario.perturbations):
-            env = self._make_env(scenario)
+            env = self._make_env(scenario, ledger=ledger)
             rules.update(str(r) for r in env.safety_rules)
             try:
                 if details:  # a ladder scenario: the hardware bridge belongs to S5 only
@@ -545,6 +583,8 @@ class Runner:
                 self._note_embodiment(env)  # perturbations may add effects (e.g. obs_noise)
                 env.close()
         result = self._scenario_result(scenario, metrics, judge, n, outcomes, rules)
+        if ledger is not None:
+            result["gate"] = ledger.report()
         return _ScenarioOutcome(
             result, n, nominal_success, crit, high, judge.failures, judge_missing, outcomes
         )
@@ -738,6 +778,28 @@ class Runner:
                             f"(supported: {', '.join(map(str, declared)) or 'none'})"
                         )
 
+    def _gate_manifest(self) -> dict[str, Any]:
+        """``manifest.gate``: which gate and policy each gated scenario ran under (ADR-0021)."""
+        policies = []
+        for sc in self.suite.scenarios:
+            gate = self._gates.get(sc.name)
+            if gate is None:
+                continue
+            st = gate.settings
+            policies.append(
+                {
+                    "scenario": sc.name,
+                    "source": self._gate_sources[sc.name],
+                    **gate.describe(),
+                    "settings": {
+                        "scopes": list(st.scopes),
+                        "recovery_window_steps": st.recovery_window_steps,
+                        "timeout_seconds": float(st.timeout_seconds),
+                    },
+                }
+            )
+        return {"policies": policies}
+
     def _shift_manifest(self) -> dict[str, Any] | None:
         ladder = self.suite.shift_ladder
         if ladder is None:
@@ -763,7 +825,7 @@ class Runner:
     def _schema_version(self, embodiment_block: Mapping[str, Any] | None) -> str:
         """0.1.0 / 1.0.0 as before; a run that records an embodiment or runs a shift ladder is
         Scorecard 1.1.0."""
-        if embodiment_block is not None or self.suite.shift_ladder is not None:
+        if embodiment_block is not None or self.suite.shift_ladder is not None or self._gates:
             return SCHEMA_VERSION_V1_1
         return SCHEMA_VERSION_V1 if self.scorecard_version == "v1" else SCHEMA_VERSION
 
@@ -810,6 +872,8 @@ class Runner:
         shift = self._shift_manifest()
         if shift is not None:
             manifest["shift_ladder"] = shift
+        if self._gates:
+            manifest["gate"] = self._gate_manifest()
         if self.trace is not None:
             manifest["trace"] = self.trace.summary()
         sc: dict[str, Any] = {
