@@ -46,6 +46,8 @@ jobs:
           uv run pg validate /tmp/manip.json
           uv run pg validate /tmp/pp.json
           uv run pg validate /tmp/loco.json
+          uv run pg run india-pack --agent examples/india_pack_agent.py --out /tmp/india.json --no-trace
+          uv run pg validate /tmp/india.json
   docs:
     runs-on: ubuntu-latest
     steps:
