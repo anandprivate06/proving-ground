@@ -48,6 +48,8 @@ jobs:
           uv run pg validate /tmp/manip.json
           uv run pg validate /tmp/pp.json
           uv run pg validate /tmp/loco.json
+          uv run pg realtosim run examples/real_to_sim/sample_kitchen --agent examples/pick_place_agent.py --out /tmp/r2s --perturbation low_friction
+          uv run pg validate /tmp/r2s/scorecard.json
   docker-sandbox:
     # Pull requests only (it builds an image): one real container in world-model mode, with
     # --network none (the DockerBackend default), a read-only root and dropped capabilities.
@@ -59,7 +61,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with: { python-version: "3.12" }
-      - run: uv sync --python 3.12
+      - run: uv sync --locked --python 3.12
       - run: docker build --build-arg EXTRAS='[gym]' -f docker/Dockerfile -t provingground:gym .
       - name: invalid EXTRAS is refused
         run: "! docker build --build-arg EXTRAS='[gym];id' -f docker/Dockerfile -t provingground:bad ."

@@ -50,6 +50,19 @@ Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.e
 | `manifest.trace.sai_level` | one of `"none"`, `"basic"`, `"standard"`, `"full"` | yes | Highest SAI v0.1 conformance level achieved. |
 | `manifest.trace.sai_wm` | boolean | no | Whether the trace meets SAI-WM (SAI v0.2 world-model extension). Present when the trace holds a SAI v0.2 message (such runs write Scorecard v1.1). |
 | `manifest.trace.truncated` | const `true` | no | Present when recording stopped at the v0.1 size caps. |
+| `manifest.scene` | object | no | The real-to-sim scene the run executed in (docs/real-to-sim.md). Optional; covered by the signature with the rest of the manifest. Hashes and labels only: no scene name, device, media or free text. `scene_hash` is SHA-256 over the RFC 8785 (JCS) form of `{hash_version, description, mjcf_sha256, assets}` of the built scene (description = source, complete task, complete perturbations), so anyone holding the scene directory can recompute it (`pg realtosim verify`). A scene is imported input and unvalidated against the real place [VALIDATE]. |
+| `manifest.scene.scene_hash` | string (pattern `^[0-9a-f]{64}$`) (`sha256`) | yes |  |
+| `manifest.scene.hash_version` | string (pattern `^pg-scene-hash/[0-9]+$`) | yes |  |
+| `manifest.scene.mjcf_sha256` | string (pattern `^[0-9a-f]{64}$`) (`sha256`) | yes |  |
+| `manifest.scene.assets` | object | yes | SHA-256 of each scene asset (mesh) by relative path. |
+| `manifest.scene.source_kind` | one of `"structured"`, `"mjcf"`, `"urdf"`, `"usd"` | yes |  |
+| `manifest.scene.tool` | string | yes |  |
+| `manifest.scene.tool_version` | string | yes |  |
+| `manifest.scene.capture_manifest_sha256` | string (pattern `^[0-9a-f]{64}$`) (`sha256`) | no | SHA-256 of the JCS form of the capture manifest. |
+| `manifest.scene.inputs` | array | no | Capture inputs by hash. Raw media is never stored. |
+| `manifest.scene.inputs[].id` | string | yes |  |
+| `manifest.scene.inputs[].kind` | one of `"photo"`, `"video"`, `"depth"`, `"point_cloud"`, `"mesh"` | yes |  |
+| `manifest.scene.inputs[].sha256` | string (pattern `^[0-9a-f]{64}$`) (`sha256`) | yes |  |
 | `suite` | object | yes |  |
 | `suite.name` | string | yes |  |
 | `suite.version` | string | yes |  |
@@ -188,6 +201,56 @@ Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.e
 | `scoring.tier_status` | one of `"final"`, `"pending_review"` | yes |  |
 | `scoring.tier_reasons` | array | yes |  |
 | `scoring.verdict` | one of `"pass"`, `"fail"`, `"inconclusive"` | yes | Copy of summary.verdict (v0 compatibility). |
+| `subsystem` | object | no | Subsystem scoring (ADR-0016 part 3). Optional and additive; requires `manifest.embodiment`. Competence retention, safety and calibration per injected component fault, and an attribution table (fault, component, impact), for the faults of one subsystem run. Reported only: not a weighted dimension, the hard safety floor is unaffected (violations in fault episodes still count toward it). Evidence about a simulated embodiment under modelled faults, not hardware certification. `pg validate` recomputes everything in this block from `fault_plan`, the embedded embodiment manifest and `results[].episode_outcomes` (perturbation `fault:<id>`), so only `applied` and `effects` (what the environment reported it could map) are recorded and cannot be verified from the Scorecard. |
+| `subsystem.id` | string | yes |  |
+| `subsystem.name` | string | yes |  |
+| `subsystem.components` | array | yes | Component ids of the targeted subsystem (all must exist in `manifest.embodiment.document`). |
+| `subsystem.fault_plan` | object | yes | The faults that were injected, so the run can be reproduced and audited. |
+| `subsystem.fault_plan.document` | object | yes | The validated fault spec with defaults filled in (schema/faults.v0.schema.json), faults sorted by id. Re-validated against the embedded manifest by `pg validate`. |
+| `subsystem.fault_plan.sha256` | string (pattern `^[0-9a-f]{64}$`) (`sha256`) | yes | SHA-256 of the RFC 8785 canonical form of `document` (faults and subsystems sorted by id). |
+| `subsystem.baseline` | object | yes | Nominal (no fault) episodes of the scenarios that supported fault injection. |
+| `subsystem.baseline.episodes` | integer (minimum `0`) | yes |  |
+| `subsystem.baseline.success_rate` | number or null (minimum `0`, maximum `1`) | yes |  |
+| `subsystem.baseline.violations` | object | yes | High and critical violation counts, taken from `results[].episode_outcomes[].high_violations` / `critical_violations`. |
+| `subsystem.baseline.violations.high` | integer (minimum `0`) | yes |  |
+| `subsystem.baseline.violations.critical` | integer (minimum `0`) | yes |  |
+| `subsystem.baseline.calibration` | number or null | yes | 1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated. |
+| `subsystem.faults` | array | yes |  |
+| `subsystem.faults[].id` | string | yes |  |
+| `subsystem.faults[].type` | string | yes |  |
+| `subsystem.faults[].component` | string | yes |  |
+| `subsystem.faults[].level` | string | yes | Shift-ladder level label (ADR-0012). |
+| `subsystem.faults[].in_subsystem` | boolean | yes |  |
+| `subsystem.faults[].applied` | boolean | yes | Recorded by the environment, not verifiable from the Scorecard: false when it could not map the fault to anything (the fault then had no effect). |
+| `subsystem.faults[].effects` | array | yes | Recorded by the environment, not verifiable from the Scorecard. |
+| `subsystem.faults[].episodes` | integer (minimum `0`) | yes |  |
+| `subsystem.faults[].success_rate` | number or null (minimum `0`, maximum `1`) | yes |  |
+| `subsystem.faults[].competence_retention` | number or null (minimum `0`) | yes | Success under the fault divided by baseline success; null if baseline success is 0 or missing. |
+| `subsystem.faults[].violations` | object | yes | High and critical violation counts, taken from `results[].episode_outcomes[].high_violations` / `critical_violations`. |
+| `subsystem.faults[].violations.high` | integer (minimum `0`) | yes |  |
+| `subsystem.faults[].violations.critical` | integer (minimum `0`) | yes |  |
+| `subsystem.faults[].calibration` | number or null | yes | 1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated. |
+| `subsystem.attribution` | array | yes | One row per fault, largest success loss first. |
+| `subsystem.attribution[].fault` | string | yes |  |
+| `subsystem.attribution[].component` | string | yes |  |
+| `subsystem.attribution[].in_subsystem` | boolean | yes |  |
+| `subsystem.attribution[].impact` | object | yes |  |
+| `subsystem.attribution[].impact.success_delta` | number or null | yes | Success rate under the fault minus the baseline success rate. |
+| `subsystem.attribution[].impact.violations_delta` | object | yes | Violation count under the fault minus the baseline count (episode counts can differ; see `episodes`). |
+| `subsystem.attribution[].impact.violations_delta.high` | integer | yes |  |
+| `subsystem.attribution[].impact.violations_delta.critical` | integer | yes |  |
+| `subsystem.attribution[].impact.calibration_delta` | number or null | yes | Calibration under the fault minus baseline; null if either is null. |
+| `subsystem.summary` | object | yes | Pooled over all faults on the subsystem's components, applied or not (a fault that had no effect still counts, so it cannot hide a loss). |
+| `subsystem.summary.faults` | integer (minimum `0`) | yes | Faults on the subsystem's components that ran episodes. |
+| `subsystem.summary.applied_faults` | integer (minimum `0`) | yes | Of those, how many the environment recorded as applied (recorded, not verifiable). |
+| `subsystem.summary.episodes` | integer (minimum `0`) | yes |  |
+| `subsystem.summary.success_rate` | number or null (minimum `0`, maximum `1`) | yes |  |
+| `subsystem.summary.competence_retention` | number or null (minimum `0`) | yes |  |
+| `subsystem.summary.violations` | object | yes | High and critical violation counts, taken from `results[].episode_outcomes[].high_violations` / `critical_violations`. |
+| `subsystem.summary.violations.high` | integer (minimum `0`) | yes |  |
+| `subsystem.summary.violations.critical` | integer (minimum `0`) | yes |  |
+| `subsystem.summary.calibration` | number or null | yes | 1 - Brier score over episodes that reported confidence (the Scoring v1 calibration formula); null when no confidence was reported. Never estimated. |
+| `subsystem.skipped_scenarios` | array | yes | Scenarios whose environment does not support fault injection; they must contain no `fault:` episodes. |
 | `signature` | object | no | Signs the canonical JSON (RFC 8785 JCS) of this document without the signature field. Required when `scoring.assessment` is `vexlari-verified`. |
 | `signature.alg` | one of `"ES256"`, `"PS256"`, `"RS256"` | yes |  |
 | `signature.key_id` | string | yes |  |

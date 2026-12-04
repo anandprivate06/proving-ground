@@ -651,7 +651,8 @@ class ProcessWorldModelAgent(ProcessAgent):
         keep_vectors = len(self.prediction_log) < MAX_VECTOR_RECORDS
         if not keep_vectors:
             record = dataclasses.replace(record, predicted=(), observed=())
-        size = 200 + (16 * len(predicted) if keep_vectors else 0)
+        # ~32 bytes per Python float, two vectors, plus the record itself.
+        size = 200 + (32 * (len(predicted) + len(observed)) if keep_vectors else 0)
         if len(self.prediction_log) >= MAX_LOG_RECORDS or self._log_bytes + size > MAX_LOG_BYTES:
             if not self.dropped_records:
                 self.events.append(

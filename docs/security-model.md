@@ -30,7 +30,11 @@
 - Container flags: `--network none`, `--read-only`, `--tmpfs /tmp` (noexec, 64 MB),
   `--cap-drop ALL`, `--security-opt no-new-privileges`, `--user 65534:65534`, `--cpus 1`,
   `--memory 1g` (no swap), `--pids-limit 256`.
-- Only a private copy of the agent file (or package directory) is mounted, read-only.
+- Only a private copy of the agent file (or package directory) is mounted, read-only. The copy
+  is made readable by the container's unprivileged user (others read and search, group and other
+  write stripped, setuid/setgid/sticky cleared), which means **other local users on the host can
+  read the staged agent code while the run lasts**: use a single-tenant host for private agents.
+  The staged copy is hashed against the source before launch, so staged tampering aborts the run.
 - The manifest records `backend: docker` and the image's repo digest when available.
 - Build an image with `docker build -f docker/Dockerfile -t provingground:local .`. Pin
   images by digest for reproducible runs.

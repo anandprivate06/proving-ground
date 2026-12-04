@@ -28,3 +28,7 @@ validation, JCS hash, derived simulation parameters, URDF and MJCF skeleton impo
 `manifest.embodiment` Scorecard block, `pg embodiment check|import` and `pg run --embodiment`.
 See [Embodiment manifest](../embodiment.md). Not yet implemented: declared fault modes, component
 fault injection (point 2) and subsystem scoring (point 3).
+
+**Update (4 Dec 2026):** points 2 and 3 are now implemented as a component fault library and an
+optional `subsystem` Scorecard 1.1.0 block; see [Fault injection](../fault-injection.md). Declared
+fault modes inside the manifest remain future work.

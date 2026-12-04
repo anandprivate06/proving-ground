@@ -1,0 +1,56 @@
+{
+  "capture_schema_version": "0.1.0",
+  "name": "sample-kitchen",
+  "description": "ORIGINAL synthetic kitchen for the real-to-sim demo: authored by hand for this repository, not captured from any real place. Every dimension, friction and mass is an illustrative sample value [VALIDATE], not a measurement.",
+  "provenance": {
+    "capture_date": "2026-12-04",
+    "device": { "kind": "synthetic", "model": "hand-authored manifest" },
+    "operator_consent": true,
+    "pii": {
+      "notes": "Synthetic scene authored for this repository; no real place, person or media is involved.",
+      "contains_identifiable_people": false
+    }
+  },
+  "inputs": [],
+  "scene": {
+    "source": {
+      "kind": "structured",
+      "room": {
+        "size": [5.0, 4.0, 2.6],
+        "wall_thickness": 0.1,
+        "floor_material": "tile",
+        "wall_material": "paint"
+      },
+      "materials": {
+        "tile": { "friction": [0.6, 0.005, 0.0001], "rgba": [0.8, 0.8, 0.78, 1] },
+        "paint": { "friction": [0.6, 0.005, 0.0001], "rgba": [0.92, 0.9, 0.85, 1] },
+        "wood": { "friction": [0.8, 0.005, 0.0001], "rgba": [0.6, 0.42, 0.25, 1] },
+        "stone": { "friction": [0.7, 0.005, 0.0001], "rgba": [0.35, 0.35, 0.38, 1] },
+        "ceramic": { "friction": [0.5, 0.005, 0.0001], "rgba": [0.95, 0.95, 0.95, 1] },
+        "plastic": { "friction": [0.8, 0.005, 0.0001], "rgba": [0.85, 0.2, 0.2, 1] }
+      },
+      "objects": [
+        { "id": "counter", "label": "kitchen counter", "category": "furniture", "shape": "box", "size": [3.0, 0.6, 0.9], "position": [0.0, 1.65], "material": "stone" },
+        { "id": "cabinet", "label": "tall cabinet", "category": "furniture", "shape": "box", "size": [0.6, 1.2, 2.0], "position": [2.1, -0.4], "material": "wood" },
+        { "id": "table", "label": "kitchen table", "category": "furniture", "shape": "box", "size": [1.2, 1.0, 0.75], "position": [-0.5, -0.3], "material": "wood" },
+        { "id": "block", "label": "red block (task object)", "category": "object", "shape": "box", "size": [0.04, 0.04, 0.04], "position": [-0.65, -0.3], "base_z": 0.75, "material": "plastic", "mass": 0.1, "movable": true },
+        { "id": "plate", "label": "plate", "category": "object", "shape": "cylinder", "size": [0.05, 0.02], "position": [-0.5, -0.68], "base_z": 0.75, "material": "ceramic", "mass": 0.3, "movable": true },
+        { "id": "mug", "label": "mug on the counter", "category": "object", "shape": "cylinder", "size": [0.04, 0.09], "position": [0.5, 1.65], "base_z": 0.9, "material": "ceramic", "mass": 0.3, "movable": true },
+        { "id": "fruit", "label": "fruit on the counter", "category": "object", "shape": "sphere", "size": [0.04], "position": [-0.4, 1.65], "base_z": 0.9, "material": "plastic", "mass": 0.15, "movable": true }
+      ]
+    },
+    "task": {
+      "type": "pick_place",
+      "object": "block",
+      "surface": "table",
+      "target_offset": [0.15, 0.0],
+      "workspace": 0.3,
+      "tolerance": 0.03
+    },
+    "perturbations": [
+      { "name": "low_friction", "kind": "friction", "scale": 0.1, "targets": ["block", "table"] },
+      { "name": "dim_lights", "kind": "lighting", "scale": 0.5 },
+      { "name": "shuffled_clutter", "kind": "clutter_placement", "targets": ["plate"], "radius": 0.05 }
+    ]
+  }
+}

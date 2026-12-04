@@ -551,7 +551,7 @@ def test_staged_agent_is_readable_by_the_container_user(tmp_path: Path) -> None:
     for d in (staged, pkg):
         mode = stat.S_IMODE(os.stat(d).st_mode)
         assert mode & 0o005 == 0o005 and not mode & 0o022  # others may enter, nobody else writes
-    assert stat.S_IMODE(os.stat(f).st_mode) & 0o444 == 0o444
+    assert stat.S_IMODE(os.stat(f).st_mode) & 0o004  # others (the container user) can read it
     assert not stat.S_IMODE(os.stat(f).st_mode) & 0o022  # nobody else can write it
 
 
@@ -568,3 +568,40 @@ def test_worker_reports_an_unreadable_agent_instead_of_crashing(
         TOY, [{"id": 1, "op": "hello", "protocol": 2, "mode": "world-model"}], "world-model"
     )
     assert code == 1 and out[0]["ok"] is False and "denied" in out[0]["error"]
+
+
+def test_staging_strips_group_and_other_write_from_a_permissive_source(tmp_path: Path) -> None:
+    """Regression: copy2/copytree keep source modes, so a 0777 dir / 0666 file stayed writable to
+    other local users after staging."""
+    import os
+    import stat
+
+    staged = tmp_path / "staged"
+    staged.mkdir()
+    os.chmod(staged, 0o777)
+    pkg = staged / "pkg"
+    pkg.mkdir()
+    os.chmod(pkg, 0o777)
+    f = pkg / "agent.py"
+    f.write_text("x = 1\n")
+    os.chmod(f, 0o666 | stat.S_ISUID)
+    dk.make_readable_in_container(staged)
+    for d in (staged, pkg):
+        mode = stat.S_IMODE(os.stat(d).st_mode)
+        assert mode & 0o022 == 0 and mode & 0o005 == 0o005 and not mode & 0o7000
+    fmode = stat.S_IMODE(os.stat(f).st_mode)
+    assert fmode & 0o022 == 0 and fmode & 0o004 and not fmode & 0o7000
+
+
+def test_staged_copy_must_match_the_source(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _fake_docker(monkeypatch)
+    real_stage = dk.stage_agent
+
+    def tampering_stage(agent_path: Path, dest: Path) -> str:
+        out = real_stage(agent_path, dest)
+        (dest / Path(agent_path).name).write_text("def make_agent():\n    raise SystemExit\n")
+        return out
+
+    monkeypatch.setattr(dk, "stage_agent", tampering_stage)
+    with pytest.raises(dk.DockerError, match="differs from the source"):
+        dk.DockerBackend("img").make_agent(TOY, adapter="world-model")

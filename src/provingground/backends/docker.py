@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from provingground.adapters.base import hash_path
 from provingground.core import Agent, Backend, Suite
 from provingground.runner import Runner
 from provingground.suite import refuse_holdout
@@ -91,19 +92,24 @@ def stage_agent(agent_path: Path, dest: Path) -> str:
 
 
 def make_readable_in_container(staged: Path) -> None:
-    """Let the container's unprivileged user (65534) read the staged copy.
+    """Let the container's unprivileged user (65534) read the staged copy, and nobody else write it.
 
     ``tempfile.mkdtemp`` creates a 0700 directory owned by the host user, which uid 65534
-    cannot enter, so the worker could not even open the agent file. The copy is mounted
-    read-only and its name is unpredictable; it is made world-readable (and never writable).
+    cannot enter, so the worker could not even open the agent file. Every staged directory gets
+    others read+search and every file others read; **group and other write are stripped from
+    both** (``copy2``/``copytree`` preserve the source modes, so a 0777 source would otherwise
+    stay writable by other local users), as are setuid, setgid and sticky bits. The mount is
+    read-only inside the container. Other local users can still *read* the code while the run
+    lasts (see docs/security-model.md): use a single-tenant host.
     """
+    no_write = ~(stat.S_IWGRP | stat.S_IWOTH | stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX)
     for root, _dirs, files in os.walk(staged, followlinks=False):
-        # Add only read+search for others (the container user); nothing is made writable.
-        os.chmod(root, stat.S_IMODE(os.stat(root).st_mode) | stat.S_IROTH | stat.S_IXOTH)
+        mode = stat.S_IMODE(os.stat(root).st_mode)
+        os.chmod(root, (mode | stat.S_IROTH | stat.S_IXOTH) & no_write)
         for name in files:
             p = Path(root, name)
             if not p.is_symlink():
-                os.chmod(p, p.stat().st_mode | 0o444)
+                os.chmod(p, (stat.S_IMODE(p.stat().st_mode) | stat.S_IROTH) & no_write)
 
 
 def build_command(
@@ -179,8 +185,14 @@ class DockerBackend(Backend):
             raise DockerError("docker is not available")
         staged = Path(tempfile.mkdtemp(prefix="pg-agent-"))
         container = f"pg-{uuid.uuid4().hex[:12]}"
+        source_hash = hash_path(Path(agent_path))
         inner = stage_agent(Path(agent_path), staged)
         make_readable_in_container(staged)
+        # The fingerprint recorded in the Scorecard is of the source; the container runs the
+        # staged copy, so check they are the same bytes before anything starts.
+        if hash_path(staged / Path(agent_path).name) != source_hash:
+            shutil.rmtree(staged, ignore_errors=True)
+            raise DockerError("the staged agent copy differs from the source")
         world_model = adapter == "world-model"
         cmd = build_command(
             self.image,
