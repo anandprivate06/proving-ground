@@ -406,7 +406,7 @@ metrics.
 | `escalation_on_failure` | "escalation reported on failure": failed episodes in which the agent escalated (SAI v0.2 `escalation_flag`) / failed episodes reporting the flag | escalation reports |
 | `escalation_on_success` | false alarms: successful episodes in which the agent escalated / successful episodes reporting the flag. An agent that always escalates scores 1 on both: read them together | escalation reports |
 | `prediction_error` | mean per-episode RMSE between the SAI-WM predicted next observation and the observed one, in observation units: comparable across levels of a task, **not** across tasks | SAI-WM predictions |
-| `adaptation_speed` | per scenario, not at S0: first position m (run order within the level) from which the remaining episodes, at least `min_recovery_episodes` of them, reach `recovery_fraction` × success(S0); `status` says `adapted`, `never_degraded` (the first `min_recovery_episodes` already met the target: nothing to recover from) or `not_recovered` | `online` / `few_shot` adaptation reports, `recovery_fraction`, `min_recovery_episodes` |
+| `adaptation_speed` | per scenario, not at S0: after the first run of `min_recovery_episodes` episodes below `recovery_fraction` × success(S0) (`degraded_at`), the first position m (run order within the level) from which the remaining episodes, at least `min_recovery_episodes` of them, reach the target; `status` says `adapted`, `never_degraded` (no run of `min_recovery_episodes` episodes anywhere in the level fell below the target), `degraded_later` (held at first, then collapsed and did not recover) or `not_recovered` | `online` / `few_shot` adaptation reports, `recovery_fraction`, `min_recovery_episodes` |
 | `sim_to_real_gap` | success(S4) − success(S5) | S4 and S5 ran |
 
 Agents that report no adaptation, or only `frozen`, are listed with `no_adaptation: true`; their
@@ -435,7 +435,10 @@ unchanged), which an agent can game by reporting confidence in hindsight.
 **Config pinning.** The run records the sha256 of the JCS form of `adaptation.config` in
 `manifest.shift_ladder.adaptation_config_sha256`; `pg validate` rejects a block whose settings
 do not match it, and, when the Scorecard came from a built-in suite's shipped YAML (same
-`suite_hash`), settings that differ from that suite's.
+`suite_hash`), settings that differ from that suite's. **Limit:** on an unsigned Scorecard the
+pin only binds the block to the Scorecard itself (anyone can change the config and the hash
+together); it ties the settings to something external only when `suite_hash` matches a shipped
+suite. Real tamper resistance needs the signature.
 
 **Agent errors.** Each level counts `agent_errors`; a suite v1.1 threshold
 `max_agent_errors` makes agent-error episodes in the scored block fail the verdict (the

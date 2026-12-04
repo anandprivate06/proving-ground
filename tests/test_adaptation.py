@@ -868,3 +868,59 @@ def test_founders_dod_command_with_the_toy_world_model_agent(tmp_path: Path) -> 
     assert all(lv["agent_errors"] == 0 for lv in levels)
     assert all(lv["brier"]["available"] for lv in levels)
     assert all(lv["prediction_error"]["available"] for lv in levels)
+
+
+def test_adaptation_speed_a_later_collapse_is_not_never_degraded() -> None:
+    def ad(success: bool, i: int) -> dict[str, Any]:
+        return _o(success, adaptation_mode="online", run_index=i)
+
+    collapse = [ad(c == "1", i) for i, c in enumerate("1110000000")]
+    m = adaptation_speed(collapse, 1.0, 0.8, 3)
+    assert not m.available and m.inputs["status"] == "degraded_later"
+    assert m.inputs["degraded_at"] == 2  # the window 1,1,0 is the first below 0.8
+    recovered = [ad(c == "1", i) for i, c in enumerate("1110001111")]
+    r = adaptation_speed(recovered, 1.0, 0.8, 3)
+    assert r.available and r.inputs["status"] == "adapted" and r.value == 6  # tail 0,1,1,1,1
+    steady = [ad(True, i) for i in range(6)]
+    assert adaptation_speed(steady, 1.0, 0.8, 3).inputs["status"] == "never_degraded"
+    low = [ad(False, i) for i in range(5)]
+    assert adaptation_speed(low, 1.0, 0.8, 2).inputs["status"] == "not_recovered"
+
+
+@pytest.mark.parametrize(
+    "key_id",
+    [
+        "vexIari-prod",
+        "VEX1ARI",
+        "\uff56\uff45\uff58\uff4c\uff41\uff52\uff49",  # fullwidth
+        "v\u0435xlari",  # Cyrillic e
+        "v-e-x-l-a-r-i",
+        "vexl\u200bari",  # zero-width space
+    ],
+)
+def test_self_signing_rejects_vexlari_look_alikes(key_id: str) -> None:
+    from provingground.verify import SignatureError, check_self_signing_key_id
+
+    with pytest.raises(SignatureError, match="look-alike"):
+        check_self_signing_key_id(key_id, {})
+
+
+def test_self_signing_accepts_ordinary_key_ids() -> None:
+    from provingground.verify import check_self_signing_key_id
+
+    for ok in ("my-lab-key-1", "acme-2026", "vex-team"):
+        check_self_signing_key_id(ok, {})
+
+
+def test_trace_head_signed_records_signer_kind_in_v1_1_only() -> None:
+    from provingground.scoring.compute import compute_scoring
+
+    runner = Runner(
+        load_suite_bytes(ADAPT_SUITE).suite, ConfidentWMAgent(), shift_nonce=NONCE, trace=True
+    )
+    sc = runner.run()
+    ev = compute_scoring(sc, signature_expected=True)["dimensions"]["auditability"]["evidence"]
+    assert ev["trace_head_signed"]["inputs"]["signer_kind"] == "self"
+    old = compute_scoring({**sc, "schema_version": "1.0.0"}, signature_expected=True)
+    trace_ev = old["dimensions"]["auditability"]["evidence"]["trace_head_signed"]
+    assert "signer_kind" not in trace_ev["inputs"]

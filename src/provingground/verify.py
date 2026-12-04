@@ -112,6 +112,48 @@ MIN_RSA_BITS = 2048
 """Smallest RSA modulus ``self_sign`` accepts (P-256 EC keys are always accepted)."""
 
 
+# Characters that look like others in common fonts, folded to one representative. A small
+# skeleton map (in the spirit of Unicode TR39), enough for the word "vexlari"; not exhaustive.
+_CONFUSABLES = str.maketrans(
+    {
+        "1": "l",
+        "i": "l",
+        "|": "l",
+        "!": "l",
+        "\u0131": "l",  # dotless i
+        "0": "o",
+        "3": "e",
+        "4": "a",
+        "@": "a",
+        "5": "s",
+        "$": "s",
+        "\u0430": "a",  # Cyrillic
+        "\u0435": "e",
+        "\u0445": "x",
+        "\u0456": "l",
+        "\u0475": "v",
+        "\u03b1": "a",  # Greek
+        "\u03b5": "e",
+        "\u03c7": "x",
+        "\u03bd": "v",
+        "\u03b9": "l",
+    }
+)
+
+
+def key_id_skeleton(key_id: str) -> str:
+    """A comparison form of a key id: NFKC, casefold, look-alike characters folded together
+    and separators, spaces and invisible characters dropped (``VEXlARI``, ``vexIari``,
+    ``v-e-x-l-a-r-i`` and fullwidth forms all map to the same skeleton as ``vexlari``)."""
+    import unicodedata
+
+    text = unicodedata.normalize("NFKC", key_id).casefold()
+    text = text.translate(_CONFUSABLES)
+    return "".join(
+        ch for ch in text if ch.isalnum() and unicodedata.category(ch) not in ("Cf", "Mn")
+    )
+
+
 def check_self_signing_key_id(key_id: str, keyset: Mapping[str, Any] | None = None) -> None:
     """Refuse key ids that could be mistaken for a VEXLARI key: anything starting with
     ``vexlari`` (any case) and any key id in the pinned keyset."""
@@ -120,8 +162,10 @@ def check_self_signing_key_id(key_id: str, keyset: Mapping[str, Any] | None = No
     keys = pinned_keys() if keyset is None else keyset
     if not key_id or not key_id.strip():
         raise SignatureError("a key id is required")
-    if key_id.strip().lower().startswith("vexlari"):
-        raise SignatureError("self-signing key ids may not start with 'vexlari'")
+    if key_id_skeleton(key_id).startswith(key_id_skeleton("vexlari")):
+        raise SignatureError(
+            "self-signing key ids may not start with 'vexlari' (or a look-alike of it)"
+        )
     if key_id in keys:
         raise SignatureError(f"key id {key_id!r} is a pinned VEXLARI key id")
 

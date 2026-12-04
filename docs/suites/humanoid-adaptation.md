@@ -21,7 +21,7 @@ pg verify scorecard.signed.json --public-key my-public-key.pem
 | S2 | Gaussian observation noise (σ 0.02) and one step of observation latency |
 | S3 | one step of actuator lag and joint damping × 3 |
 | S4 | held-out world: gravity × 1.15 and a wider start distribution (`reset_noise_scale` 0.03) |
-| Thresholds | min success rate 0.3, min 10 episodes, no agent errors, no critical violation |
+| Thresholds | min success rate 0.3, min 10 episodes, no agent errors, no critical violation. The 0.3 is a **demo pass gate** (an agent that never stays up, or errors, cannot pass), not a benchmark bar: the real bar is a founder decision [VALIDATE] |
 | Adaptation settings | overconfidence threshold 0.7, recovery fraction 0.8, 5 calibration bins, recovery run of at least 3 episodes |
 
 Agents: the toy world-model agent (`examples/toy_world_model_agent.py`, the R3.5 command;

@@ -15,7 +15,7 @@ description: >-
   shift, fail-safe and prediction error. Falls are high-severity violations, so the hard safety
   floor applies at every level.
 seed: 2026
-thresholds:  # placeholders [VALIDATE]: an agent that never stays up, or errors, cannot pass
+thresholds:  # a DEMO pass gate, not a benchmark bar (founder decision pending) [VALIDATE]
   min_success_rate: 0.3
   min_episodes: 10
   max_agent_errors: 0

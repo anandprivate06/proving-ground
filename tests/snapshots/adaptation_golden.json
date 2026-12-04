@@ -704,7 +704,7 @@
                 "status": "never_degraded",
                 "target": 0.8
               },
-              "reason": "never degraded below the target",
+              "reason": "success never fell below the target in any run of min_recovery_episodes",
               "value": null
             },
             "agent_errors": 0,
@@ -816,7 +816,7 @@
                 "status": "never_degraded",
                 "target": 0.8
               },
-              "reason": "never degraded below the target",
+              "reason": "success never fell below the target in any run of min_recovery_episodes",
               "value": null
             },
             "agent_errors": 0,
@@ -928,7 +928,7 @@
                 "status": "never_degraded",
                 "target": 0.8
               },
-              "reason": "never degraded below the target",
+              "reason": "success never fell below the target in any run of min_recovery_episodes",
               "value": null
             },
             "agent_errors": 0,
@@ -1040,7 +1040,7 @@
                 "status": "never_degraded",
                 "target": 0.8
               },
-              "reason": "never degraded below the target",
+              "reason": "success never fell below the target in any run of min_recovery_episodes",
               "value": null
             },
             "agent_errors": 0,
