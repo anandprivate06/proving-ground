@@ -1,0 +1,87 @@
+# STH witness
+
+A daily workflow in this public repository that **witnesses** the VEXLARI transparency log:
+it records the log's latest signed tree head (STH) in git, so anyone can later check that
+the log never showed a different history. Code: `provingground.trust.witness`; workflow:
+`.github/workflows/sth-witness.yml`; records: `trust/sth/`.
+
+## Why
+A transparency log is only as good as the number of independent parties who have seen its
+tree heads. Each commit here carries a timestamp that VEXLARI does not control (git history
+on GitHub), and the record is public. If the log ever served a smaller tree, a different root
+at a size already witnessed, or a tree that does not extend the previous one, the next run
+fails loudly and nothing is committed. Revocations are witnessed too: every record also holds
+the SHA-256 and `validUntil` of each current status list credential, so a list that later
+"never existed" or was quietly rolled back is detectable from the witnessed hashes.
+
+This does not prove any Scorecard is correct, and it detects a fork only after both views
+have been seen; independent witnesses (anyone can run `pg trust witness` on their own
+machine) strengthen it.
+
+## What a run does
+1. Fetch `<base>/log/1/sth` and verify it with `verify_sth` against the **pinned keyset**
+   with the `sth` purpose (a key pinned for Scorecards or credentials does not count).
+2. Load the last witnessed STH from the state directory (`latest`) and re-verify it.
+3. Compare:
+    - tree size decreased: **fork**;
+    - same size, different root: **fork**;
+    - larger: fetch `<base>/log/1/proof/consistency?first=m&second=n` and verify it
+      (RFC 9162 section 2.1.4.2); a failed proof is a **fork**;
+    - same size and root: nothing to check.
+4. Fetch each configured status list credential (`<base>/credentials/status/<n>`), verify it
+   against the pinned keyset (`credential` purpose, not expired) and record its SHA-256
+   (of the bytes served) and `validUntil`.
+5. Write the record and update `latest`, only after every check passed.
+
+A fork, or any verification failure, exits 2, writes nothing, fails the job and opens (or
+adds a comment to) an issue labelled `sth-witness`. Other errors (a network failure, a
+status list answering 404, a 5xx) exit 1 and fail the job without an issue.
+
+## Not live yet
+While the pinned keyset is empty (it is today), or the log answers 404 for the STH, the
+command prints `log not live yet`, writes nothing and exits **0** (a GitHub `::notice`). This
+is the only soft case: once the log answers, every failure is hard.
+
+## Command
+```
+pg trust witness [--base-url https://proving-api.vexlari.tech] [--state-dir trust/sth]
+                 [--log-path log/1] [--status-list N ...]
+```
+Exit codes: 0 witnessed, unchanged or not live yet; 1 error; 2 fork or verification failure.
+
+Network rules: https only, no redirects, size caps (64 KiB for STHs and proofs, 2 MiB for
+status lists), a 15 s overall timeout per request, and only URLs built from `--base-url`.
+There is deliberately no keyset override: the command verifies against the keyset shipped in
+the package.
+
+**Status list discovery [TBD].** The hosted service documents no index of status lists yet;
+the ids come from `--status-list` (default `1`, the first list).
+
+## Record format (`trust/sth/<tree_size>-<STH timestamp>.json`)
+```json
+{
+  "format": "vexlari-sth-witness/1",
+  "sth": { "format": "vexlari-sth/1", "...": "the STH exactly as served" },
+  "status_lists": [
+    {"id": 1, "sha256": "<hex of the bytes served>", "valid_until": "2026-12-10T00:00:00Z"}
+  ]
+}
+```
+Files are written deterministically (sorted keys, 2-space indent, LF, trailing newline) and
+atomically, with no wall-clock time inside: the same inputs give the same bytes, and the git
+commit provides the independent timestamp. The file name uses the STH's own timestamp
+(`YYYYMMDDTHHMMSSZ`). `latest` holds the name of the newest record. If the log serves the
+same STH again but a status list changed, the record of that STH is rewritten (git keeps the
+earlier version).
+
+## The workflow
+Daily cron plus manual dispatch; least privilege (`contents: write` only in the witness job,
+`issues: write` only in the reporting job); actions pinned by commit SHA; one run at a time;
+commits as `github-actions[bot]` only when `trust/sth/` changed, and only on `main`. If
+branch protection blocks the bot's push to `main`, allow it for this workflow or move the
+state to a dedicated branch (a decision for the maintainer).
+
+## Verifying independently
+Clone the repo, run `pg trust witness --state-dir /tmp/mine`, and compare your records with
+`trust/sth/`: identical `sth` documents at equal sizes, and `pg log verify-consistency`
+between any two of them with a proof from the log.

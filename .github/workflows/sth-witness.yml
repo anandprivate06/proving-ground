@@ -1,0 +1,78 @@
+name: sth-witness
+# Daily witness of the VEXLARI transparency log (docs/trust/witness.md): fetch the latest signed
+# tree head, verify it against the pinned keyset (purpose sth), check it extends the last witnessed
+# one, and commit it to trust/sth/ with the hash and validUntil of every status list.
+# While the pinned keyset is empty or the log answers 404 this is a no-op with a notice.
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: sth-witness
+  cancel-in-progress: false
+jobs:
+  witness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      code: ${{ steps.run.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: true }
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with: { python-version: "3.12" }
+      - run: uv sync --python 3.12 --no-dev --extra verify
+      - id: run
+        # Exit 0: witnessed, unchanged or log not live yet. 2: fork or verification failure.
+        # 1: other error. The exit code is kept for the final step; nothing is committed unless 0.
+        run: |
+          set +e
+          uv run --no-dev pg trust witness --state-dir trust/sth
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Commit the witness record
+        if: steps.run.outputs.code == '0' && github.ref == 'refs/heads/main'
+        run: |
+          if [ -z "$(git status --porcelain -- trust/sth)" ]; then
+            echo "Nothing new to witness."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- trust/sth
+          git commit -m "chore(trust): witness STH $(cat trust/sth/latest)"
+          git pull --rebase origin main
+          git push origin HEAD:main
+      - name: Fail the job on a fork or error
+        if: steps.run.outputs.code != '0'
+        run: |
+          echo "::error::STH witness failed with exit code ${{ steps.run.outputs.code }}; nothing was committed."
+          exit 1
+  report:
+    # Opens or updates an issue on a fork or verification failure (exit 2). Not on other errors
+    # (e.g. a network blip): those just fail the run above.
+    needs: witness
+    if: ${{ always() && needs.witness.outputs.code == '2' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - run: |
+          title="STH witness: possible log fork or verification failure"
+          body="The daily STH witness failed with a fork or verification error. Nothing was committed. See the run log: ${RUN_URL}. Procedure: docs/trust/witness.md."
+          gh label create sth-witness --color B60205 --description "Transparency log witness" 2>/dev/null || true
+          existing="$(gh issue list --label sth-witness --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --label sth-witness --title "$title" --body "$body"
+          fi
