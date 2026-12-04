@@ -33,6 +33,7 @@ from provingground.adapters.gymnasium_policy import GymnasiumPolicyAgent
 from provingground.adapters.hardware_bridge import HardwareBridgeEnv
 from provingground.adapters.http_agent import HTTPAgent
 from provingground.adapters.llm_tool_agent import LLMToolAgent
+from provingground.adapters.ros2 import Ros2BridgeEnv
 from provingground.adapters.world_model import WorldModelFileAdapter
 from provingground.core import Environment, Judge, Metric
 from provingground.domains import ENTRY_POINT_GROUP as DOMAIN_ENTRY_POINT_GROUP
@@ -196,6 +197,7 @@ def _register_builtins(reg: Registry) -> None:
     reg.add_env("mujoco-pick-place-battery", PickPlaceBatteryEnv)
     reg.add_env("mujoco-india-pack", IndiaPackEnv)
     reg.add_env("hardware-bridge", HardwareBridgeEnv)
+    reg.add_env("hardware-ros2", Ros2BridgeEnv)
     reg.add_env("mujoco-locomotion", LocomotionEnv)
     reg.add_env("mujoco-scene", SceneEnv)
     reg.add_adapter("gymnasium-policy", GymnasiumPolicyAgent)

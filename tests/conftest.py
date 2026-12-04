@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import threading
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -46,3 +47,20 @@ def json_server() -> Iterator[Callable[[Handler], str]]:
     yield start
     for s in servers:
         s.shutdown()
+
+
+@pytest.fixture(autouse=True)
+def _hardware_latch_is_per_test(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The hardware latch is process-wide by design; each test gets a fresh one (and the real
+    one is put back afterwards). Production code has no way to clear it."""
+    from provingground.adapters.hardware_bridge import _LATCH_ATTR, HardwareLatch
+
+    monkeypatch.setattr(sys, _LATCH_ATTR, HardwareLatch(), raising=False)
+    yield
+
+
+def rearm() -> None:
+    """Test helper: swap in a fresh latch mid-test (the fixture restores the original)."""
+    from provingground.adapters.hardware_bridge import _LATCH_ATTR, HardwareLatch
+
+    setattr(sys, _LATCH_ATTR, HardwareLatch())

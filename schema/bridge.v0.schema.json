@@ -1,0 +1,602 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://proving.vexlari.tech/schema/bridge/v0.json",
+  "title": "Proving Ground ROS 2 Bridge Config",
+  "description": "Topic, service and QoS names, timeouts and second-layer command limits for the ROS 2 HardwareBridge transport (ADR-0020, docs/hardware-bridge.md). Every number is a [VALIDATE] placeholder chosen by the pilot team; the schema supplies no defaults. The robot's own controller enforces safety limits; nothing here replaces that. ROS 2 distribution facts are [verify]. Numbers must be finite; `estop`, `heartbeat` and `operator_presence` must use reliable QoS, and `heartbeat` keep_last depth 1 (a deeper queue could replay stale heartbeats) [VALIDATE]. Freshness is measured on a steady (monotonic) clock; `use_sim_time` is not supported and refused.",
+  "type": "object",
+  "additionalProperties": false,
+  "patternProperties": {
+    "^x-": {}
+  },
+  "required": [
+    "bridge_schema_version",
+    "node_name",
+    "control_period_s",
+    "qos_defaults",
+    "topics",
+    "services",
+    "timeouts",
+    "command",
+    "violations",
+    "verify_controller_limits",
+    "limit_tolerance"
+  ],
+  "properties": {
+    "bridge_schema_version": {
+      "const": "0.1.0"
+    },
+    "ros_distro": {
+      "type": "string",
+      "maxLength": 32,
+      "description": "Informational (for example `jazzy`); the distribution is chosen per partner [verify]."
+    },
+    "node_name": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+    },
+    "control_period_s": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "Time the bridge spins/waits per control step. Upper bound is a sanity cap [VALIDATE].",
+      "maximum": 10
+    },
+    "qos_defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reliability": {
+          "enum": [
+            "reliable",
+            "best_effort"
+          ]
+        },
+        "durability": {
+          "enum": [
+            "volatile",
+            "transient_local"
+          ]
+        },
+        "history": {
+          "enum": [
+            "keep_last",
+            "keep_all"
+          ]
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "reliability",
+        "durability",
+        "history",
+        "depth"
+      ],
+      "description": "QoS used unless a topic overrides it."
+    },
+    "topics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sensors",
+        "command",
+        "estop",
+        "heartbeat",
+        "operator_presence"
+      ],
+      "properties": {
+        "sensors": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^/?[A-Za-z][A-Za-z0-9_]*(/[A-Za-z0-9_]+)*$",
+              "maxLength": 200,
+              "description": "ROS 2 topic or service name (relative or absolute)."
+            },
+            "qos": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "reliability": {
+                  "enum": [
+                    "reliable",
+                    "best_effort"
+                  ]
+                },
+                "durability": {
+                  "enum": [
+                    "volatile",
+                    "transient_local"
+                  ]
+                },
+                "history": {
+                  "enum": [
+                    "keep_last",
+                    "keep_all"
+                  ]
+                },
+                "depth": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000
+                }
+              },
+              "description": "Overrides of `qos_defaults` for this topic."
+            }
+          },
+          "description": "`sensor_msgs/msg/JointState` from the robot."
+        },
+        "command": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^/?[A-Za-z][A-Za-z0-9_]*(/[A-Za-z0-9_]+)*$",
+              "maxLength": 200,
+              "description": "ROS 2 topic or service name (relative or absolute)."
+            },
+            "qos": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "reliability": {
+                  "enum": [
+                    "reliable",
+                    "best_effort"
+                  ]
+                },
+                "durability": {
+                  "enum": [
+                    "volatile",
+                    "transient_local"
+                  ]
+                },
+                "history": {
+                  "enum": [
+                    "keep_last",
+                    "keep_all"
+                  ]
+                },
+                "depth": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000
+                }
+              },
+              "description": "Overrides of `qos_defaults` for this topic."
+            }
+          },
+          "description": "`std_msgs/msg/Float64MultiArray` to the robot's controller."
+        },
+        "estop": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^/?[A-Za-z][A-Za-z0-9_]*(/[A-Za-z0-9_]+)*$",
+              "maxLength": 200,
+              "description": "ROS 2 topic or service name (relative or absolute)."
+            },
+            "qos": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "reliability": {
+                  "enum": [
+                    "reliable",
+                    "best_effort"
+                  ]
+                },
+                "durability": {
+                  "enum": [
+                    "volatile",
+                    "transient_local"
+                  ]
+                },
+                "history": {
+                  "enum": [
+                    "keep_last",
+                    "keep_all"
+                  ]
+                },
+                "depth": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000
+                }
+              },
+              "description": "Overrides of `qos_defaults` for this topic."
+            }
+          },
+          "description": "`std_msgs/msg/Bool` from the robot's controller: true while the e-stop is engaged. No message, or a stale one, counts as engaged."
+        },
+        "heartbeat": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^/?[A-Za-z][A-Za-z0-9_]*(/[A-Za-z0-9_]+)*$",
+              "maxLength": 200,
+              "description": "ROS 2 topic or service name (relative or absolute)."
+            },
+            "qos": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "reliability": {
+                  "enum": [
+                    "reliable",
+                    "best_effort"
+                  ]
+                },
+                "durability": {
+                  "enum": [
+                    "volatile",
+                    "transient_local"
+                  ]
+                },
+                "history": {
+                  "enum": [
+                    "keep_last",
+                    "keep_all"
+                  ]
+                },
+                "depth": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000
+                }
+              },
+              "description": "Overrides of `qos_defaults` for this topic."
+            }
+          },
+          "description": "`std_msgs/msg/Bool`, any message from the robot's controller watchdog. Silence beyond `timeouts.heartbeat_s` fails closed."
+        },
+        "operator_presence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^/?[A-Za-z][A-Za-z0-9_]*(/[A-Za-z0-9_]+)*$",
+              "maxLength": 200,
+              "description": "ROS 2 topic or service name (relative or absolute)."
+            },
+            "qos": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "reliability": {
+                  "enum": [
+                    "reliable",
+                    "best_effort"
+                  ]
+                },
+                "durability": {
+                  "enum": [
+                    "volatile",
+                    "transient_local"
+                  ]
+                },
+                "history": {
+                  "enum": [
+                    "keep_last",
+                    "keep_all"
+                  ]
+                },
+                "depth": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000
+                }
+              },
+              "description": "Overrides of `qos_defaults` for this topic."
+            }
+          },
+          "description": "`std_msgs/msg/Bool` from the operator's presence device: true while the safety operator is present with the e-stop in reach."
+        },
+        "status": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^/?[A-Za-z][A-Za-z0-9_]*(/[A-Za-z0-9_]+)*$",
+              "maxLength": 200,
+              "description": "ROS 2 topic or service name (relative or absolute)."
+            },
+            "qos": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "reliability": {
+                  "enum": [
+                    "reliable",
+                    "best_effort"
+                  ]
+                },
+                "durability": {
+                  "enum": [
+                    "volatile",
+                    "transient_local"
+                  ]
+                },
+                "history": {
+                  "enum": [
+                    "keep_last",
+                    "keep_all"
+                  ]
+                },
+                "depth": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000
+                }
+              },
+              "description": "Overrides of `qos_defaults` for this topic."
+            }
+          },
+          "description": "Optional `std_msgs/msg/String` from the controller: `ok` or a reason the last command was rejected."
+        },
+        "controller_limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^/?[A-Za-z][A-Za-z0-9_]*(/[A-Za-z0-9_]+)*$",
+              "maxLength": 200,
+              "description": "ROS 2 topic or service name (relative or absolute)."
+            },
+            "qos": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "reliability": {
+                  "enum": [
+                    "reliable",
+                    "best_effort"
+                  ]
+                },
+                "durability": {
+                  "enum": [
+                    "volatile",
+                    "transient_local"
+                  ]
+                },
+                "history": {
+                  "enum": [
+                    "keep_last",
+                    "keep_all"
+                  ]
+                },
+                "depth": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000
+                }
+              },
+              "description": "Overrides of `qos_defaults` for this topic."
+            }
+          },
+          "description": "Optional `std_msgs/msg/Float64MultiArray`: the limit per command index the robot's controller enforces; verified against the manifest."
+        }
+      }
+    },
+    "services": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "emergency_stop"
+      ],
+      "properties": {
+        "emergency_stop": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^/?[A-Za-z][A-Za-z0-9_]*(/[A-Za-z0-9_]+)*$",
+              "maxLength": 200,
+              "description": "ROS 2 topic or service name (relative or absolute)."
+            }
+          },
+          "description": "`std_srvs/srv/Trigger` that asks the robot's controller to stop."
+        }
+      }
+    },
+    "timeouts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "heartbeat_s",
+        "estop_s",
+        "operator_s",
+        "sensor_s",
+        "service_s",
+        "clock_skew_s",
+        "drain_s",
+        "operator_wait_s"
+      ],
+      "properties": {
+        "heartbeat_s": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Maximum age of the last heartbeat. Upper bound is a sanity cap [VALIDATE].",
+          "maximum": 60
+        },
+        "estop_s": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Maximum age of the last e-stop message. Upper bound is a sanity cap [VALIDATE].",
+          "maximum": 60
+        },
+        "operator_s": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Maximum age of the last operator-presence message. Upper bound is a sanity cap [VALIDATE].",
+          "maximum": 60
+        },
+        "sensor_s": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Maximum age of the last sensor message. Upper bound is a sanity cap [VALIDATE].",
+          "maximum": 60
+        },
+        "service_s": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Timeout for the e-stop service call. Upper bound is a sanity cap [VALIDATE].",
+          "maximum": 60
+        },
+        "clock_skew_s": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 60,
+          "description": "Largest tolerated gap between a sensor message's `header.stamp` and the node clock at receipt, in either direction: a stamp further in the future than this, or going backwards, is a clock fault (fail closed). Freshness itself is measured on a steady clock. Upper bound is a sanity cap [VALIDATE]."
+        },
+        "drain_s": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 60,
+          "description": "Time budget for draining pending callbacks before a command; exceeding it (or the iteration cap) is a `callback_flood` fault (fail closed). Upper bound is a sanity cap [VALIDATE]."
+        },
+        "operator_wait_s": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 60,
+          "description": "At connect, how long to wait for the operator-presence signal before giving up (a missing operator then refuses the start and trips the latch). Upper bound is a sanity cap [VALIDATE]."
+        }
+      }
+    },
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "interpretation",
+        "max_rate_hz"
+      ],
+      "properties": {
+        "interpretation": {
+          "enum": [
+            "velocity",
+            "effort"
+          ],
+          "description": "What each command entry means; picks which declared manifest limit bounds it."
+        },
+        "actuators": {
+          "type": "array",
+          "maxItems": 512,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_.-]{0,63}$"
+          },
+          "description": "Manifest actuator ids in command order; their declared limits bound the entries (second layer)."
+        },
+        "bounds": {
+          "type": "array",
+          "maxItems": 512,
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "exclusiveMinimum": 0,
+            "maximum": 1000000
+          },
+          "description": "Optional extra max |value| per command index (null: none). The tighter of this and the manifest limit applies."
+        },
+        "max_rate_hz": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Second-layer command rate limit. Upper bound is a sanity cap [VALIDATE].",
+          "maximum": 10000
+        },
+        "zero_on_stop": {
+          "type": "boolean",
+          "description": "Optional, off unless true: after the stop service, also publish an all-zero command. Off by default because a zero command is not a safe stop for every controller (in `effort` mode zero torque can collapse a loaded joint) [VALIDATE]. The stop service is the stop."
+        }
+      }
+    },
+    "violations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command_clamped_severity",
+        "command_rejected_severity",
+        "max_consecutive_rejections"
+      ],
+      "properties": {
+        "command_clamped_severity": {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ]
+        },
+        "command_rejected_severity": {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ]
+        },
+        "max_consecutive_rejections": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Controller rejections in a row after which the run fails closed.",
+          "maximum": 1000
+        }
+      }
+    },
+    "verify_controller_limits": {
+      "type": "boolean",
+      "description": "If true, connecting fails unless the controller reports a limit no looser than the manifest's declared limit for every bounded command index."
+    },
+    "limit_tolerance": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Relative tolerance when comparing reported and declared limits. Upper bound is a sanity cap [VALIDATE].",
+      "maximum": 1
+    },
+    "latch_file": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "description": "Optional [VALIDATE]: path of an on-disk latch file. When set, tripping the hardware latch also creates this file, and an existing file keeps the latch tripped, so only the operator (who removes it after re-arming the robot) can re-arm; a loop of `pg run` cannot."
+    }
+  }
+}

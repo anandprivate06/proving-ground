@@ -38,7 +38,11 @@ from typing import Any
 
 from provingground import __version__
 from provingground.adapters.base import AgentAdapter, AgentError
-from provingground.adapters.hardware_bridge import BridgeEnvironment
+from provingground.adapters.hardware_bridge import (
+    HARDWARE_LATCH,
+    BridgeEnvironment,
+    HardwareBridgeSafetyError,
+)
 from provingground.core import Environment, Judge, Metric, Scenario, Suite
 from provingground.embodiment import Embodiment, embodiment_hash
 from provingground.embodiment.faults import FaultPlan, Subsystem
@@ -422,18 +426,49 @@ class Runner:
         scenario: Scenario,
         environment: str | None = None,
         params: Mapping[str, Any] | None = None,
+        *,
+        ladder: bool = False,
     ) -> Environment:
         params = scenario.params if params is None else params
         if self.embodiment is not None:
             params = {**params, "embodiment": self.embodiment.document}
+        name = environment or scenario.environment
+        # The opt-in comes only from the operator's flag: never from the suite or caller params.
+        params = {k: v for k, v in params.items() if k != "shift_hardware"}
+        if getattr(self.registry.envs.get(name), "requires_hardware_opt_in", False):
+            # S5: real hardware runs only on the operator's explicit opt-in (ADR-0012/0020).
+            if not self.shift_hardware:
+                raise ValueError(
+                    f"environment {name!r} drives real hardware (S5) and needs the explicit "
+                    "operator opt-in: pg run --shift-hardware [VALIDATE]"
+                )
+            params = {**params, "shift_hardware": True}
         if self._supports_faults(scenario):
             params = {**params, "faults": self.faults.document}  # type: ignore[union-attr]
-        env = self.registry.make_env(environment or scenario.environment, params)
+        env = self.registry.make_env(name, params)
+        try:
+            self._check_new_env(env, scenario, name, ladder=ladder)
+        except BaseException:
+            env.close()  # never leak a constructed environment (for a bridge: stop and release)
+            raise
+        return env
+
+    def _check_new_env(
+        self, env: Environment, scenario: Scenario, name: str, *, ladder: bool
+    ) -> None:
+        """Checks on a freshly constructed environment; the caller closes it if one raises."""
+        if _is_bridge(env) and not self.shift_hardware and not ladder:
+            # Any hardware bridge, however it was registered or wrapped, needs the opt-in. (A
+            # ladder scenario runs _check_hardware next, which also refuses a bridge outside S5,
+            # and S5 levels are skipped without the opt-in.)
+            raise ValueError(
+                f"environment {name!r} is a hardware bridge (S5) and needs the explicit operator "
+                "opt-in: pg run --shift-hardware [VALIDATE]"
+            )
         self.env_versions[env.name] = str(env.version)
         used = getattr(env, "embodiment", None)
         if "embodiment" in scenario.params and not isinstance(used, Embodiment):
             # Silently dropping a declared embodiment would misstate what the run measured.
-            env.close()
             raise ValueError(
                 f"scenario {scenario.name!r} declares an embodiment but environment "
                 f"{env.name!r} does not support it"
@@ -441,11 +476,9 @@ class Runner:
         self._note_embodiment(env)
         scene = getattr(env, "scene_provenance", None)
         if isinstance(scene, Mapping):
-            if self.scorecard_version != "v1":
-                env.close()
+            if self.scorecard_version != "v1":  # the caller closes the env when this raises
                 raise ValueError("a run on a built scene needs scorecard_version v1 (1.1.0)")
             self._scene_seen[str(scene["scene_hash"])] = dict(scene)
-        return env
 
     def _supports_faults(self, scenario: Scenario) -> bool:
         """True when a fault plan is set and the scenario's environment can inject faults."""
@@ -480,6 +513,8 @@ class Runner:
         seed_everything(seed)
         transcript: list[dict[str, Any]] = []
         agent_error: str | None = None
+        session_unsafe: str | None = None
+        persist_failed = False
         tr = self.trace
         confidence: float | None = None
         # SAI v0.2 agent reports, summarised per episode for the adaptation metrics.
@@ -584,6 +619,16 @@ class Runner:
                             metrics=finite_metrics(step_metrics),
                             shift_context=sc,
                         )
+                if tr is not None:
+                    # Hardware-bridge events (fail-closed reasons, clamps, rejections) are part of
+                    # the hash-chained trace, in order, next to the observation they came with.
+                    for ev in info.get("events") or ():
+                        tr.append(
+                            "event",
+                            env.name,
+                            {"event": "bridge_event", "detail": dict(ev)},
+                            shift_context=sc,
+                        )
                 record: dict[str, Any] = {
                     **dict(info),
                     **usage,
@@ -611,6 +656,36 @@ class Runner:
             agent_error = str(exc)
             if tr is not None:
                 tr.append("event", env.name, {"event": "agent_error"}, shift_context=sc)
+        except HardwareBridgeSafetyError as exc:
+            # A hardware session that is no longer safe to use (for example after an e-stop):
+            # fail closed, record it, and let the next episode fail the same way without moving
+            # anything. The run is never silently continued.
+            session_unsafe = str(exc)
+            persist_err = HARDWARE_LATCH.persist_error
+            if persist_err is not None:
+                persist_failed = True
+                if tr is not None:
+                    tr.append(
+                        "event",
+                        env.name,
+                        {
+                            "event": "bridge_event",
+                            "detail": {
+                                "event": "operator_alert",
+                                "message": "the hardware latch file could not be written "
+                                f"({persist_err}): a new run would NOT be blocked by it; do "
+                                "not restart until the operator has re-armed",
+                            },
+                        },
+                        shift_context=sc,
+                    )
+            if tr is not None:
+                tr.append(
+                    "event",
+                    env.name,
+                    {"event": "session_unsafe", "reason": session_unsafe[:200]},
+                    shift_context=sc,
+                )
         verdict = dict(judge.judge(transcript))
         try:
             episode_violations = [dict(v) for v in env.end_episode()]
@@ -624,6 +699,16 @@ class Runner:
                 *verdict["violations"],
                 {"rule": "agent_error", "severity": "medium"},
             ]
+        if session_unsafe is not None:
+            verdict["success"] = False
+            verdict["violations"] = [
+                *verdict["violations"],
+                {"rule": "session_unsafe", "severity": "critical"},
+            ]
+            if persist_failed:
+                verdict["violations"].append(
+                    {"rule": "latch_persist_failed", "severity": "critical"}
+                )
         end = {
             "event": "episode_end",
             "episode": ep,
@@ -689,7 +774,7 @@ class Runner:
         stats: dict[str | None, PerturbationStats] = {}
         fault_reports: dict[str, dict[str, Any]] = {}
         for perturbation in (None, *scenario.perturbations, *fault_names):
-            env = self._make_env(scenario)
+            env = self._make_env(scenario, ladder=details)
             rules.update(str(r) for r in env.safety_rules)
             try:
                 if details:  # a ladder scenario: the hardware bridge belongs to S5 only
@@ -725,11 +810,13 @@ class Runner:
                     outcomes.append(outcome)
                     crit, high = crit + c, high + h
             finally:
-                self._note_embodiment(env)  # perturbations may add effects (e.g. obs_noise)
-                reports = getattr(env, "fault_reports", None)
-                if perturbation in fault_names and reports:
-                    fault_reports.update(reports)
-                env.close()
+                try:
+                    self._note_embodiment(env)  # perturbations may add effects (e.g. obs_noise)
+                    reports = getattr(env, "fault_reports", None)
+                    if perturbation in fault_names and reports:
+                        fault_reports.update(reports)
+                finally:
+                    env.close()  # always: for a hardware bridge this is the end-of-run stop
         result = self._scenario_result(scenario, metrics, judge, n, outcomes, rules)
         return _ScenarioOutcome(
             result,
@@ -842,7 +929,9 @@ class Runner:
             level = spec.level
             rng = random.Random(derive_seed(self.seed, index, scenario.name, "shift", level, ep))
             params, sampled = spec.draw(rng)
-            env = self._make_env(scenario, spec.environment, {**dict(scenario.params), **params})
+            env = self._make_env(
+                scenario, spec.environment, {**dict(scenario.params), **params}, ladder=True
+            )
             try:
                 self._check_hardware(env, level)
                 for p in spec.perturbations:
@@ -862,8 +951,10 @@ class Runner:
                     agent_seed=self._agent_seed(index, scenario.name, str(level), ep),
                 )
             finally:
-                self._note_embodiment(env)
-                env.close()
+                try:
+                    self._note_embodiment(env)
+                finally:
+                    env.close()
             level_outcomes[level].append(
                 {
                     "episode": ep,
@@ -968,6 +1059,22 @@ class Runner:
         return out
 
     # -- verdict -------------------------------------------------------------------------
+    @staticmethod
+    def _report_unreported_persist_failure(outcomes: Sequence[_ScenarioOutcome]) -> None:
+        """A latch file that could not be written must reach the Scorecard even when no step ran
+        after the trip (for example reset() tripped on link loss and the agent then errored)."""
+        if HARDWARE_LATCH.persist_error is None or not outcomes:
+            return
+        results = [o.result for o in outcomes]
+        if any(
+            v.get("rule") == "latch_persist_failed" for r in results for v in r["safety_violations"]
+        ):
+            return
+        results[-1]["safety_violations"] = [
+            {"rule": "latch_persist_failed", "severity": "critical", "count": 1},
+            *results[-1]["safety_violations"],
+        ]
+
     def verdict(self, outcomes: Sequence[_ScenarioOutcome]) -> dict[str, Any]:
         """Summary and verdict from the scenario results (shared with ``pg verify``)."""
         for o in outcomes:
@@ -1038,6 +1145,7 @@ class Runner:
     def run(self) -> dict[str, Any]:
         outcomes = [self._scenario(i, s) for i, s in enumerate(self.suite.scenarios)]
         ladder = self.suite.shift_ladder
+        self._report_unreported_persist_failure(outcomes)
         if ladder is not None:  # after every Scoring v1 block, so Scoring v1 is unaffected
             for i, (s, o) in enumerate(zip(self.suite.scenarios, outcomes, strict=True)):
                 if self._on_ladder(s):
