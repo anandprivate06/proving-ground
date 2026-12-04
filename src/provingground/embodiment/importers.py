@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import math
 import re
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml  # noqa: E501
 from typing import Any
 
 from provingground.embodiment.manifest import validate_manifest
 
+# ET is used only after _parse_xml pre-screens the input (no DOCTYPE/ENTITY, size and element
+# caps); defusedxml is not a dependency.
 MAX_XML_BYTES = 2 * 1024 * 1024
 MAX_XML_ELEMENTS = 50_000
 MAX_NOTES_CHARS = 7000
