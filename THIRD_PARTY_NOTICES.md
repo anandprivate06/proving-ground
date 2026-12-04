@@ -23,6 +23,14 @@ The LGPL-3.0 text is at https://www.gnu.org/licenses/lgpl-3.0.txt (it supplement
 https://www.gnu.org/licenses/gpl-3.0.txt). You may replace these libraries with modified
 versions; the harness uses only their public Python API.
 
+## Optional extra `gate` (not installed by default)
+| Package | Licence | Source |
+|---|---|---|
+| `google-re2` (RE2 Python bindings) | BSD-3-Clause | https://github.com/google/re2 |
+
+Used by the reference policy gate to match policy regexes in linear time (no catastrophic
+backtracking). The harness uses only its public `re2` Python API.
+
 ## Test fixtures (in `tests/fixtures/trust/`, not in the wheel)
 - `hello-world.txt` and `hello-world.txt.ots`: example file and OpenTimestamps proof from
   opentimestamps-client (https://github.com/opentimestamps/opentimestamps-client,

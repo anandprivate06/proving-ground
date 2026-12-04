@@ -29,6 +29,9 @@ pybullet = ["gymnasium>=1.0", "pybullet>=3.2"]
 verify = ["cryptography>=43"]
 # OpenTimestamps proof parsing (LGPL-3.0-or-later; optional, never imported by default).
 anchor = ["opentimestamps>=0.5,<0.6"]
+gate = [
+    "google-re2>=1.1.20251105",
+]
 # isaac: future extra (Isaac Lab), not implemented; see docs/concepts.md
 
 [project.urls]

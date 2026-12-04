@@ -211,6 +211,9 @@ violations.
   `pg trace verify --scorecard`.
 - When the manifest records a trace, every gate block must carry `evidence: trace`; a
   self-reported downgrade is rejected by `validate`.
-- Regex patterns are screened at load (see above). Python's `re` cannot be interrupted, so the
-  screening is defence in depth; a linear-time engine (RE2) is proposed and awaiting a
-  dependency decision. **[VALIDATE]**
+- Policy regexes are compiled with RE2 (the optional `gate` extra: `pip install
+  'vexlari-proving-ground[gate]'`), which matches in linear time, so no pattern can cause
+  catastrophic backtracking. Constructs RE2 does not support (lookaround, backreferences) are
+  rejected at load with a clear error. If RE2 is not importable, a policy with regex rules is
+  refused (fail closed); Python `re` is never used to match policy regexes. The loader
+  restrictions above are kept as defence in depth.

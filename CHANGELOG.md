@@ -10,7 +10,7 @@ These changes are breaking for programmatic callers and are intended for 0.4.0.
 
 ### Gated runtime delta (4 Dec 2026, additive)
 - Added: severity-ordered deny evaluation with short-circuit on the first (most severe) match; per-client HTTP sessions with a replay window; `evidence: trace` enforced when the manifest records a trace; quiet handling of client-timeout BrokenPipe; tests for each.
-- Pending: RE2 for policy regexes (new dependency, awaiting approval).
+- Added: optional extra `gate` (`google-re2`, BSD-3-Clause; founder-approved 4 Dec 2026). Policy regexes are compiled with RE2 (linear time); unsupported constructs are rejected at load; regex policies are refused when RE2 is missing. Tests for the catastrophic patterns. CI installs the extra.
 
 ### Documentation (4 Dec 2026, additive; nothing removed)
 - Updated: STATUS.md, docs/STATUS.md, docs/roadmap.md (new stage table for v0.3.1; the previous table is kept under "Previous roadmap (superseded 4 Dec 2026)" in STATUS.md and docs/roadmap.md), docs/vision.md (new "Positioning update, 4 Dec 2026" section), docs/glossary.md (new terms), docs/governance.md (maintainer-entity decision line), README.md (positioning note), docs/DECISIONS.md and mkdocs.yml (ADR entries).

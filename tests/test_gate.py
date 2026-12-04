@@ -1483,3 +1483,53 @@ def test_a_slow_sibling_rule_cannot_turn_a_critical_denial_into_fail_closed() ->
         type(slow_rule).matches = original  # type: ignore[method-assign]
     assert d.verdict is Verdict.DENY and not d.fail_closed
     assert (d.rule_id, d.severity) == ("crit", "critical")
+
+
+# -- RE2: policy regexes match in linear time -------------------------------------------------
+CATASTROPHIC = [
+    ("a{0,1000}a{0,1000}a{0,1000}b", "a" * 1000),
+    ("(?:.{0,1000}){4}x", "y" * 1000),
+    (".{0,1000}.{0,1000}.{0,1000}.{0,1000}x", "y" * 1000),
+    ("[ab]*[bc]*d", "ab" * 1500),
+    (".*.*x", "y" * 4000),
+]
+
+
+@pytest.mark.parametrize(("pattern", "text"), CATASTROPHIC)
+def test_catastrophic_patterns_are_rejected_or_fast(pattern: str, text: str) -> None:
+    start = time.monotonic()
+    try:
+        g = MockAuthServer(
+            policy(
+                {"id": "d", "effect": "deny", "arguments": {"v": pattern}},
+                {"id": "ok", "effect": "allow"},
+            )
+        )
+    except PolicyError:
+        assert time.monotonic() - start < 1
+        return
+    assert g.authorize(req("x", v=text)).verdict is Verdict.ALLOW
+    assert time.monotonic() - start < 2
+
+
+def test_re2_unsupported_constructs_are_rejected_at_load() -> None:
+    for bad in ("(?=x)y", "(?<=a)b", r"(a)\1"):
+        with pytest.raises(PolicyError):
+            MockAuthServer(policy({"id": "d", "effect": "deny", "arguments": {"v": bad}}))
+
+
+def test_regex_policies_are_refused_when_re2_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib
+
+    real = importlib.import_module
+
+    def fake(name: str, *a: Any, **k: Any) -> Any:
+        if name == "re2":
+            raise ImportError("no re2")
+        return real(name, *a, **k)
+
+    monkeypatch.setattr("provingground.gate.mock.importlib.import_module", fake)
+    with pytest.raises(PolicyError, match="RE2"):
+        MockAuthServer(policy({"id": "d", "effect": "deny", "arguments": {"v": "^x"}}))
+    # A policy with no regex rules still loads.
+    MockAuthServer(policy({"id": "a", "effect": "allow", "action": "read_*"}))

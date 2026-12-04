@@ -113,7 +113,7 @@ class PolicyError(ValueError):
 
 @dataclass(frozen=True)
 class _Matcher:
-    pattern: re.Pattern[str] | None = None
+    pattern: Any = None  # a compiled RE2 pattern (linear-time matching)
     equals: Any = None
     has_equals: bool = False
     minimum: float | None = None
@@ -178,6 +178,18 @@ class Rule:
         return True
 
 
+def _re2() -> Any:
+    """The RE2 engine, or a :class:`PolicyError`: policy regexes are never matched with ``re``."""
+    try:
+        return importlib.import_module("re2")
+    except ImportError:
+        raise PolicyError(
+            "this policy has regex rules, which need the RE2 engine (linear-time matching); "
+            "install it with: pip install 'vexlari-proving-ground[gate]'. Regex policies are "
+            "refused without it (fail closed)."
+        ) from None
+
+
 def _check_pattern(rule: str, name: str, text: str) -> None:
     """Reject regexes that can backtrack badly (see the module docstring)."""
     try:
@@ -229,7 +241,13 @@ def _matcher(rule: str, name: str, spec: Any) -> _Matcher:
         if not isinstance(text, str) or len(text) > MAX_PATTERN:
             raise PolicyError(f"rule {rule!r}: bad pattern for {name!r}")
         _check_pattern(rule, name, text)
-        pattern = re.compile(text)
+        engine = _re2()
+        try:
+            pattern = engine.compile(text)
+        except engine.error as exc:
+            raise PolicyError(
+                f"rule {rule!r}: {name!r} uses a regex construct RE2 does not support: {exc}"
+            ) from None
     bounds: dict[str, float | None] = {"min": None, "max": None}
     for key in bounds:
         if key in spec:
