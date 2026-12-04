@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://proving.vexlari.tech/schema/scorecard/v1.1.json",
   "title": "Proving Ground Scorecard",
-  "description": "Scorecard v1.1: Scorecard v1 plus optional, additive groups: the `manifest.embodiment` block and the `subsystem` block of fault-injection runs (ADR-0016, docs/embodiment.md) and the domain-shift ladder fields (suite v1.1, ADR-0012, docs/scoring.md): `manifest.shift_ladder`, `results[].shift_levels` and per-episode critical/high violation counts in `episode_outcomes`; the `adaptation` block (ADR-0013, reported only); plus `manifest.trace.sai_wm` when the run's SAI trace holds v0.2 messages. Runs with none of these keep emitting v1 (1.0.0), which is unchanged (ADR-0007). Scorecard v1 is v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field keeps its meaning; v1 adds `results[].episode_outcomes` and the `scoring` block. v0 Scorecards keep validating against the v0 schema (ADR-0007).",
+  "description": "Scorecard v1.1: Scorecard v1 plus optional, additive groups: the `manifest.embodiment` block and the `subsystem` block of fault-injection runs (ADR-0016, docs/embodiment.md), `manifest.scene` for real-to-sim scene runs (ADR-0017) and the domain-shift ladder fields (suite v1.1, ADR-0012, docs/scoring.md): `manifest.shift_ladder`, `results[].shift_levels` and per-episode critical/high violation counts in `episode_outcomes`; the `adaptation` block (ADR-0013, reported only); plus `manifest.trace.sai_wm` when the run's SAI trace holds v0.2 messages. Runs with none of these keep emitting v1 (1.0.0), which is unchanged (ADR-0007). Scorecard v1 is v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field keeps its meaning; v1 adds `results[].episode_outcomes` and the `scoring` block. v0 Scorecards keep validating against the v0 schema (ADR-0007).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -245,6 +245,96 @@
             "truncated": {
               "const": true,
               "description": "Present when recording stopped at the v0.1 size caps."
+            }
+          }
+        },
+        "scene": {
+          "description": "The real-to-sim scene the run executed in (docs/real-to-sim.md). Optional; covered by the signature with the rest of the manifest. Hashes and labels only: no scene name, device, media or free text. `scene_hash` is SHA-256 over the RFC 8785 (JCS) form of `{hash_version, description, mjcf_sha256, assets}` of the built scene (description = source, complete task, complete perturbations), so anyone holding the scene directory can recompute it (`pg realtosim verify`). A scene is imported input and unvalidated against the real place [VALIDATE].",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "scene_hash",
+            "hash_version",
+            "mjcf_sha256",
+            "assets",
+            "source_kind",
+            "tool",
+            "tool_version"
+          ],
+          "properties": {
+            "scene_hash": {
+              "$ref": "#/$defs/sha256"
+            },
+            "hash_version": {
+              "type": "string",
+              "pattern": "^pg-scene-hash/[0-9]+$"
+            },
+            "mjcf_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "assets": {
+              "type": "object",
+              "maxProperties": 256,
+              "propertyNames": {
+                "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+                "maxLength": 255
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/sha256"
+              },
+              "description": "SHA-256 of each scene asset (mesh) by relative path."
+            },
+            "source_kind": {
+              "enum": [
+                "structured",
+                "mjcf",
+                "urdf",
+                "usd"
+              ]
+            },
+            "tool": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "tool_version": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "capture_manifest_sha256": {
+              "$ref": "#/$defs/sha256",
+              "description": "SHA-256 of the JCS form of the capture manifest."
+            },
+            "inputs": {
+              "type": "array",
+              "maxItems": 256,
+              "description": "Capture inputs by hash. Raw media is never stored.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "kind",
+                  "sha256"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "maxLength": 32
+                  },
+                  "kind": {
+                    "enum": [
+                      "photo",
+                      "video",
+                      "depth",
+                      "point_cloud",
+                      "mesh"
+                    ]
+                  },
+                  "sha256": {
+                    "$ref": "#/$defs/sha256"
+                  }
+                }
+              }
             }
           }
         }

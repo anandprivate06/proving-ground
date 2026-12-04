@@ -1,0 +1,3 @@
+<?xml version="1.0"?>
+<!DOCTYPE mujoco [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
+<mujoco model="&xxe;"><worldbody/></mujoco>

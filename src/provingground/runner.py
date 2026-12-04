@@ -320,6 +320,9 @@ class Runner:
             raise ValueError("a subsystem needs a fault plan")
         self._embodiment_seen: dict[str, Embodiment] = {}
         self._embodiment_applied: dict[str, list[str]] = {}
+        # Real-to-sim scene provenance (provingground.realtosim): environments that run a built
+        # scene expose ``scene_provenance``; it goes to ``manifest.scene`` (Scorecard 1.1.0).
+        self._scene_seen: dict[str, dict[str, Any]] = {}
         # SAI trace (docs/sai/traces.md): recorded when ``trace`` is set; read it after run().
         self.trace: TraceRecorder | None = (
             TraceRecorder(
@@ -436,6 +439,12 @@ class Runner:
                 f"{env.name!r} does not support it"
             )
         self._note_embodiment(env)
+        scene = getattr(env, "scene_provenance", None)
+        if isinstance(scene, Mapping):
+            if self.scorecard_version != "v1":
+                env.close()
+                raise ValueError("a run on a built scene needs scorecard_version v1 (1.1.0)")
+            self._scene_seen[str(scene["scene_hash"])] = dict(scene)
         return env
 
     def _supports_faults(self, scenario: Scenario) -> bool:
@@ -999,9 +1008,15 @@ class Runner:
     def _schema_version(
         self, embodiment_block: Mapping[str, Any] | None, *, sai_wm: bool = False
     ) -> str:
-        """0.1.0 / 1.0.0 as before; a run that records an embodiment, runs a shift ladder or
-        records a SAI-WM claim (a SAI v0.2 trace) is Scorecard 1.1.0."""
-        if embodiment_block is not None or self.suite.shift_ladder is not None or sai_wm:
+        """0.1.0 / 1.0.0 as before; a run that records an embodiment, runs a shift ladder,
+        records a SAI-WM claim (a SAI v0.2 trace) or ran on a built real-to-sim scene is
+        Scorecard 1.1.0."""
+        if (
+            embodiment_block is not None
+            or self.suite.shift_ladder is not None
+            or sai_wm
+            or self._scene_seen
+        ):
             return SCHEMA_VERSION_V1_1
         return SCHEMA_VERSION_V1 if self.scorecard_version == "v1" else SCHEMA_VERSION
 
@@ -1048,6 +1063,10 @@ class Runner:
         shift = self._shift_manifest()
         if shift is not None:
             manifest["shift_ladder"] = shift
+        if self._scene_seen:
+            if len(self._scene_seen) > 1:
+                raise ValueError("scenarios use different built scenes")
+            manifest["scene"] = next(iter(self._scene_seen.values()))
         if self.trace is not None:
             manifest["trace"] = self.trace.summary()
             if self.scorecard_version != "v1":  # v0 has no SAI-WM claim

@@ -23,6 +23,7 @@ from provingground.embodiment.faults import FaultPlan, load_fault_plan, sweep_sp
 from provingground.judges import OpenAICompatibleJudge
 from provingground.metrics import PriceTable
 from provingground.plugins import PluginError, Registry, load_registry
+from provingground.realtosim.cli import add_realtosim_commands
 from provingground.report import render_html
 from provingground.runner import Runner
 from provingground.sai.conformance import MAX_FILE_BYTES
@@ -780,6 +781,7 @@ def build_parser() -> argparse.ArgumentParser:
     cf.set_defaults(func=cmd_sai_conformance)
     add_trust_commands(sub)
     add_embodiment_commands(sub)
+    add_realtosim_commands(sub)
     return p
 
 
