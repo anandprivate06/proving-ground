@@ -36,7 +36,7 @@ from provingground.judges import CombinedJudge, LLMJudge
 from provingground.metrics import DEFAULT_METRICS, Cost, PriceTable
 from provingground.plugins import Registry, load_registry
 from provingground.sai.trace import TraceRecorder, finite_metrics, safety_block
-from provingground.scorecard import SCHEMA_VERSION, SCHEMA_VERSION_V1
+from provingground.scorecard import SCHEMA_VERSION, SCHEMA_VERSION_V1, SCHEMA_VERSION_V1_1
 from provingground.scoring import ScoringConfig, compute_scoring
 from provingground.scoring.verdict import judge_incomplete, summarize
 from provingground.suite import refuse_holdout
@@ -193,8 +193,17 @@ class Runner:
             if trace
             else None
         )
+        has_embodiment = self.embodiment is not None or any(
+            "embodiment" in s.params for s in suite.scenarios
+        )
         if scorecard_version is None:
-            scorecard_version = "v1" if suite.schema_version == "1.0.0" else "v0"
+            # A run with an embodiment is Scorecard 1.1.0, the first schema with the block.
+            v1 = suite.schema_version == "1.0.0" or has_embodiment
+            scorecard_version = "v1" if v1 else "v0"
+        if has_embodiment and scorecard_version != "v1":
+            raise ValueError(
+                "a run with an embodiment needs scorecard_version v1 (Scorecard 1.1.0)"
+            )
         if scorecard_version not in {"v0", "v1"}:
             raise ValueError("scorecard_version must be v0 or v1")
         self.scorecard_version = scorecard_version
@@ -446,6 +455,12 @@ class Runner:
                 raise RuntimeError("judge failure not recorded in results")  # pragma: no cover
         return summarize([o.result for o in outcomes], self.suite.thresholds)
 
+    def _schema_version(self, embodiment_block: Mapping[str, Any] | None) -> str:
+        """0.1.0 / 1.0.0 as before; a run that records an embodiment is Scorecard 1.1.0."""
+        if embodiment_block is not None:
+            return SCHEMA_VERSION_V1_1
+        return SCHEMA_VERSION_V1 if self.scorecard_version == "v1" else SCHEMA_VERSION
+
     def _embodiment_block(self) -> dict[str, Any] | None:
         """``manifest.embodiment``: the supplied manifest, or the one the suite's scenarios used."""
         chosen = self.embodiment
@@ -484,9 +499,7 @@ class Runner:
         if self.trace is not None:
             manifest["trace"] = self.trace.summary()
         sc: dict[str, Any] = {
-            "schema_version": SCHEMA_VERSION_V1
-            if self.scorecard_version == "v1"
-            else SCHEMA_VERSION,
+            "schema_version": self._schema_version(block),
             "scorecard_id": new_scorecard_id(),
             "created_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
             "manifest": manifest,

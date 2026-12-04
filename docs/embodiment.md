@@ -76,7 +76,7 @@ pg run locomotion-robustness --agent examples/ant_gait_agent.py --embodiment my_
 
 or `Runner(..., embodiment=...)`, or an `embodiment` mapping in a scenario's `params`. The
 runner hands the manifest to each environment as the `embodiment` param and records, in the
-Scorecard (v0 and v1, additive):
+Scorecard (additive):
 
 ```json
 "manifest": { "embodiment": { "name": "...", "version": "...", "sha256": "...",
@@ -84,7 +84,13 @@ Scorecard (v0 and v1, additive):
 ```
 
 The block is part of the manifest and so is covered by the cloud signature like the rest of the
-Scorecard. `pg validate` re-checks the embedded document against the
+Scorecard.
+
+**Scorecard version.** `manifest.embodiment` exists only in the Scorecard **1.1.0** schema
+(`schema/scorecard.v1.1.schema.json`, a copy of v1 plus this block). Published schemas are never
+edited: runs with an embodiment emit 1.1.0 (Scoring v1 is included, as in 1.0.0), runs without one
+keep emitting 0.1.0 or 1.0.0 byte-for-byte as before, and `pg validate` accepts 0.1.0, 1.0.0 and
+1.1.0. Asking for `scorecard_version="v0"` together with an embodiment is an error. `pg validate` re-checks the embedded document against the
 schema and recomputes its hash. Scorecards without the block (every earlier Scorecard) are
 unchanged and still verify. `applied_to` says which environments consumed the manifest and what
 they applied; an empty `effects` list means the environment accepts a manifest but nothing in it
@@ -126,11 +132,11 @@ derived from names (`act_<joint>`, `enc_<joint>`, `act_<name>`, `sen_<name>`); a
 noted and a collision is an error. Buses, power, compute and fault modes are not in URDF or MJCF,
 so the user adds them.
 
-**Hardened parsing.** `defusedxml` is not a dependency, so the standard library parser is
-guarded: input over 2 MiB, non-UTF-8 input, more than 50,000 elements, and any markup
-declaration other than a comment or CDATA section (`<!DOCTYPE`, `<!ENTITY`, and so on) are
-rejected **before** parsing. That blocks external entities (XXE) and entity expansion
-("billion laughs"). The limits are engineering limits **[VALIDATE]**.
+**Hardened parsing.** Input over 2 MiB, non-UTF-8 input, more than 50,000 elements, and any
+markup declaration other than a comment or CDATA section (`<!DOCTYPE`, `<!ENTITY`, and so on)
+are rejected **before** parsing, and parsing itself uses `defusedxml` (DTDs forbidden) as a second
+layer. That blocks external entities (XXE) and entity expansion ("billion laughs"). The limits are
+engineering limits **[VALIDATE]**.
 
 **Schematic or netlist import is [TBD].** `pg embodiment import --from schematic` and
 `import_schematic` exist as documented stubs that fail with a clear message; the input format

@@ -30,14 +30,6 @@ Scorecard v1: v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field kee
 | `manifest.hardware.memory_gb` | number | no |  |
 | `manifest.python` | string | no |  |
 | `manifest.platform` | string | no |  |
-| `manifest.embodiment` | object | no | The embodiment manifest (ADR-0016, docs/embodiment.md) the run was configured with. Optional and additive; absent when no embodiment was supplied. Covered by the signature with the rest of the manifest. `sha256` is the SHA-256 of the RFC 8785 canonical form of `document` (components and connections sorted), so a verifier can recompute it. A declaration, not hardware certification. |
-| `manifest.embodiment.name` | string | yes |  |
-| `manifest.embodiment.version` | string | yes |  |
-| `manifest.embodiment.sha256` | string (pattern `^[0-9a-f]{64}$`) (`sha256`) | yes | Hash of the canonical manifest document. |
-| `manifest.embodiment.document` | object | yes | The manifest, valid against schema/embodiment.v0.schema.json. |
-| `manifest.embodiment.applied_to` | array | no | Environments that consumed the manifest and what they applied. An empty `effects` list means the environment accepts a manifest but nothing in it mapped to the simulation. |
-| `manifest.embodiment.applied_to[].environment` | string | yes |  |
-| `manifest.embodiment.applied_to[].effects` | array | yes |  |
 | `manifest.trace` | object | no | Chain head of the SAI trace of this run (docs/sai/traces.md). Optional; covered by the signature with the rest of the manifest. Used by the Auditability trace sub-metrics. |
 | `manifest.trace.head` | string (pattern `^[0-9a-f]{64}$`) (`sha256`) | yes | Hash of the last message (the genesis hash if the trace is empty). |
 | `manifest.trace.count` | integer (minimum `0`) | yes | Number of messages. |

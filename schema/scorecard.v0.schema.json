@@ -47,56 +47,6 @@
         },
         "python": { "type": "string" },
         "platform": { "type": "string" },
-        "embodiment": {
-          "description": "The embodiment manifest (ADR-0016, docs/embodiment.md) the run was configured with. Optional and additive; absent when no embodiment was supplied. Covered by the signature with the rest of the manifest. `sha256` is the SHA-256 of the RFC 8785 canonical form of `document` (components and connections sorted), so a verifier can recompute it. A declaration, not hardware certification.",
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "name",
-            "version",
-            "sha256",
-            "document"
-          ],
-          "properties": {
-            "name": {
-              "type": "string"
-            },
-            "version": {
-              "type": "string"
-            },
-            "sha256": {
-              "$ref": "#/$defs/sha256",
-              "description": "Hash of the canonical manifest document."
-            },
-            "document": {
-              "type": "object",
-              "description": "The manifest, valid against schema/embodiment.v0.schema.json."
-            },
-            "applied_to": {
-              "type": "array",
-              "description": "Environments that consumed the manifest and what they applied. An empty `effects` list means the environment accepts a manifest but nothing in it mapped to the simulation.",
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "environment",
-                  "effects"
-                ],
-                "properties": {
-                  "environment": {
-                    "type": "string"
-                  },
-                  "effects": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
         "trace": {
           "description": "Chain head of the SAI trace of this run (docs/sai/traces.md). Optional; covered by the signature with the rest of the manifest.",
           "type": "object",

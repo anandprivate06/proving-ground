@@ -65,7 +65,7 @@ A manifest is untrusted input: JSON is size-, depth- and finiteness-capped and v
 a JSON Schema plus cross-reference rules before use, and declared limits can only tighten an
 environment's own bounds. The URDF/MJCF importers reject DOCTYPE and entity declarations (XXE,
 entity expansion), non-UTF-8 input, oversized files and excessive element counts before the
-standard library parser runs. See [Embodiment manifest](embodiment.md).
+`defusedxml` parser runs (itself forbidding DTDs). See [Embodiment manifest](embodiment.md).
 
 ## Signatures
 `pg verify` checks a hosted-service signature over the RFC 8785 canonical JSON of the

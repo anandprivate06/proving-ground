@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import random
+import re
 from pathlib import Path
 from typing import Any
 
@@ -487,6 +488,15 @@ def test_other_declarations_rejected(payload: bytes) -> None:
         import_urdf(payload)
 
 
+def test_defusedxml_is_a_second_layer(monkeypatch: pytest.MonkeyPatch) -> None:
+    from provingground.embodiment import importers
+
+    monkeypatch.setattr(importers, "_DECL", re.compile(rb"(?!)"))  # pre-screen disabled
+    for fixture, fn in (("xxe.urdf", import_urdf), ("billion_laughs.xml", import_mjcf)):
+        with pytest.raises(ImportRejectedError, match="unsafe XML rejected"):
+            fn((FIX / fixture).read_bytes())
+
+
 def test_comments_and_cdata_are_allowed() -> None:
     doc = import_urdf(
         b"<robot name='r'><!-- fine --><joint name='j' type='revolute'/>"
@@ -688,6 +698,49 @@ def test_embodiment_is_in_the_signed_content() -> None:
     assert b"embodiment" in signing_input(sc)
 
 
+def test_embodiment_runs_are_scorecard_1_1_and_others_are_unchanged() -> None:
+    with_emb = Runner(_suite(), Const(1.0), registry=_registry(), embodiment=_limited()).run()
+    assert with_emb["schema_version"] == "1.1.0" and "scoring" in with_emb
+    scorecard_mod.validate(with_emb)
+    assert scorecard_mod.schema_label(with_emb) == "v1"
+    without = Runner(_suite(), Const(1.0), registry=_registry()).run()
+    assert without["schema_version"] == "0.1.0"
+    v1 = Runner(_suite(), Const(1.0), registry=_registry(), scorecard_version="v1").run()
+    assert v1["schema_version"] == "1.0.0"
+    suite_param = Runner(_suite({"embodiment": _limited()}), Const(1.0), registry=_registry())
+    assert suite_param.run()["schema_version"] == "1.1.0"
+    with pytest.raises(ValueError, match="needs scorecard_version v1"):
+        Runner(
+            _suite(),
+            Const(1.0),
+            registry=_registry(),
+            embodiment=_limited(),
+            scorecard_version="v0",
+        )
+
+
+def test_embodiment_block_is_rejected_in_older_schemas() -> None:
+    sc = Runner(_suite(), Const(1.0), registry=_registry(), embodiment=_limited()).run()
+    old = copy.deepcopy(sc)
+    old["schema_version"] = "1.0.0"
+    with pytest.raises(jsonschema.ValidationError):
+        scorecard_mod.validate(old)
+
+
+def test_published_scorecard_schemas_are_untouched() -> None:
+    for name in ("scorecard.v0", "scorecard.v1"):
+        assert "embodiment" not in (ROOT / "schema" / f"{name}.schema.json").read_text()
+
+
+def test_cli_validate_accepts_1_0_0_and_1_1_0(tmp_path: Path) -> None:
+    plain = Runner(_suite(), Const(1.0), registry=_registry(), scorecard_version="v1").run()
+    emb = Runner(_suite(), Const(1.0), registry=_registry(), embodiment=_limited()).run()
+    for sc in (plain, emb):
+        p = tmp_path / f"{sc['schema_version']}.json"
+        p.write_text(json.dumps(sc))
+        assert main(["validate", str(p)]) == 0
+
+
 def test_old_scorecards_still_validate() -> None:
     old = json.loads((EXAMPLES / "scorecard.illustrative.json").read_text())
     assert "embodiment" not in old["manifest"]
@@ -713,7 +766,7 @@ def test_cli_run_with_embodiment(tmp_path: Path, capsys: pytest.CaptureFixture[s
 
 
 def test_schema_files_are_valid_draft_2020_12() -> None:
-    for name in ("embodiment.v0", "scorecard.v0", "scorecard.v1"):
+    for name in ("embodiment.v0", "scorecard.v0", "scorecard.v1", "scorecard.v1.1"):
         schema = json.loads((ROOT / "schema" / f"{name}.schema.json").read_text())
         jsonschema.Draft202012Validator.check_schema(schema)
 

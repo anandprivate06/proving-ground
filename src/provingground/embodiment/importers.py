@@ -4,24 +4,24 @@ The importer reads only what the file states. Anything it cannot map is written 
 manifest ``notes``, never guessed: URDF and MJCF carry no buses, power, compute or fault
 modes, so those are left for the user to add. Every imported value is flagged ``[VALIDATE]``.
 
-XML hardening. ``defusedxml`` is not a dependency, so the standard library parser is guarded
-instead: the input is size-capped, must be UTF-8, and any markup declaration other than a
-comment or CDATA section (``<!DOCTYPE``, ``<!ENTITY``, ...) is rejected *before* parsing, which
-closes external entities (XXE) and entity expansion ("billion laughs"). Element count is capped
-too. The caps are engineering limits **[VALIDATE]**.
+XML hardening, in layers. The input is size-capped, must be UTF-8, and any markup declaration
+other than a comment or CDATA section (``<!DOCTYPE``, ``<!ENTITY``, ...) is rejected *before*
+parsing, with a clear message. Parsing then goes through ``defusedxml`` (DTDs forbidden) as
+defence in depth, which closes external entities (XXE) and entity expansion ("billion
+laughs"). Element count is capped too. The caps are engineering limits **[VALIDATE]**.
 """
 
 from __future__ import annotations
 
 import math
 import re
-import xml.etree.ElementTree as ET  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml  # noqa: E501
 from typing import Any
+
+from defusedxml import ElementTree as DET
 
 from provingground.embodiment.manifest import validate_manifest
 
-# ET is used only after _parse_xml pre-screens the input (no DOCTYPE/ENTITY, size and element
-# caps); defusedxml is not a dependency.
+Element = Any  # a parsed element (defusedxml returns standard library elements)
 MAX_XML_BYTES = 2 * 1024 * 1024
 MAX_XML_ELEMENTS = 50_000
 MAX_NOTES_CHARS = 7000
@@ -34,7 +34,7 @@ class ImportRejectedError(ValueError):
     """The source file is unsafe, too large, malformed or cannot be imported."""
 
 
-def _parse_xml(raw: bytes | str, *, max_bytes: int = MAX_XML_BYTES) -> ET.Element:
+def _parse_xml(raw: bytes | str, *, max_bytes: int = MAX_XML_BYTES) -> Element:
     data = raw.encode("utf-8") if isinstance(raw, str) else raw
     if len(data) > max_bytes:
         raise ImportRejectedError(f"XML file exceeds {max_bytes} bytes")
@@ -51,9 +51,11 @@ def _parse_xml(raw: bytes | str, *, max_bytes: int = MAX_XML_BYTES) -> ET.Elemen
             "rejected to prevent XXE and entity expansion"
         )
     try:
-        root = ET.fromstring(data)  # noqa: S314 - pre-screened above, size-capped
-    except ET.ParseError as exc:
+        root = DET.fromstring(data, forbid_dtd=True)
+    except DET.ParseError as exc:
         raise ImportRejectedError(f"malformed XML: {str(exc)[:200]}") from exc
+    except ValueError as exc:  # defusedxml's DTD / entity / external reference errors
+        raise ImportRejectedError(f"unsafe XML rejected: {type(exc).__name__}") from exc
     for count, _ in enumerate(root.iter(), 1):
         if count > MAX_XML_ELEMENTS:
             raise ImportRejectedError(f"XML has more than {MAX_XML_ELEMENTS} elements")
@@ -140,7 +142,7 @@ def import_urdf(raw: bytes | str, *, max_bytes: int = MAX_XML_BYTES) -> dict[str
     return b.finish()
 
 
-def _urdf_joint(b: _Builder, el: ET.Element) -> None:
+def _urdf_joint(b: _Builder, el: Element) -> None:
     name, jtype = el.get("name"), el.get("type")
     if not name:
         b.note("a <joint> without a name was skipped")
@@ -220,7 +222,7 @@ def import_mjcf(raw: bytes | str, *, max_bytes: int = MAX_XML_BYTES) -> dict[str
     return b.finish()
 
 
-def _mjcf_actuator(b: _Builder, el: ET.Element, index: int, joints: dict[Any, str]) -> None:
+def _mjcf_actuator(b: _Builder, el: Element, index: int, joints: dict[Any, str]) -> None:
     if el.tag not in _MJCF_ACTUATORS:
         b.note(f"<{el.tag}> actuator not mapped")
         return
@@ -257,7 +259,7 @@ def _mjcf_actuator(b: _Builder, el: ET.Element, index: int, joints: dict[Any, st
     b.add(comp)
 
 
-def _mjcf_sensor(b: _Builder, el: ET.Element, index: int) -> None:
+def _mjcf_sensor(b: _Builder, el: Element, index: int) -> None:
     spec = _MJCF_SENSORS.get(el.tag)
     if spec is None:
         b.note(f"<{el.tag}> sensor not mapped")
