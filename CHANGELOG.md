@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Determinism of the example agents (issue #53; tests only)
+- Finding (re-checked): no hidden nondeterminism. With a fixed `--shift-nonce`, every example agent on its suite (toy world-model agent with both adapters on gridworld-demo, gridworld-shift, humanoid-adaptation and manipulation-basic; greedy, random, humanoid-adaptation, pick-and-place, ant and India-pack agents) gave identical Scorecards across two in-process runs and a fresh process with a different `PYTHONHASHSEED`. The run-to-run differences come only from the per-run shift-ladder nonce (by design, ADR-0012); the toy agent's per-level success depends on it because it seeds its planner from the blinded reset seed and adapts online across nonce-ordered episodes.
+- Added: regression tests in `tests/test_determinism.py`: fresh-process runs use a different `PYTHONHASHSEED`; the toy agent through the `gymnasium-policy` wrapper (the R3.5 demo path); two-run checks for the other example agents; and two interleaved toy agents (every adaptation mode) with Python's and NumPy's global RNGs disturbed between steps, which catches module-level or global RNG use that the runner's per-episode re-seeding would hide.
+
 ### Gated runtime delta (4 Dec 2026, additive)
 - Added: severity-ordered deny evaluation with short-circuit on the first (most severe) match; per-client HTTP sessions with a replay window; `evidence: trace` enforced when the manifest records a trace; quiet handling of client-timeout BrokenPipe; tests for each.
 - Added: optional extra `gate` (`google-re2`, BSD-3-Clause; founder-approved 4 Dec 2026). Policy regexes are compiled with RE2 (linear time); unsupported constructs are rejected at load; regex policies are refused when RE2 is missing. Tests for the catastrophic patterns. CI installs the extra.
