@@ -1,0 +1,181 @@
+# India scenario pack: household, street and warehouse conditions. DRAFT OUTLINE, [VALIDATE].
+# Needs the `mujoco` extra. Every parameter, geometry, timing and threshold below is a
+# placeholder to be validated with domain experts and local partners; nothing is measured from
+# a real place and no statistic is cited. See docs/suites/india-pack.md for what each scenario
+# is meant to stress and what it does NOT model.
+# Shift ladder: this version (0.1.0) keeps the legacy `perturbations` mechanism (a fresh
+# environment per named perturbation; robustness ratio = perturbed / nominal success). The
+# ladder (suite v1.1 `shift_ladder`, merged in #39) is planned for india-pack 0.2.0 with this
+# mapping: S1 = floor tilt, friction and obstacle timing; S2 = lighting as pose dropout and
+# noise; S4 = held-out fixture and clutter layouts; S3 only for real dynamics (actuator lag).
+suite_schema_version: "0.1.0"
+name: india-pack
+version: "0.1.0"
+description: >-
+  DRAFT [VALIDATE] engineering outline of conditions a robot may meet in homes, streets and
+  warehouses, drafted for review with partners in India, abstracted onto a simulated 3-DOF
+  Cartesian arm with a suction gripper (environment `mujoco-india-pack`): dense mixed clutter, mixed and harsh lighting (as degraded object-pose
+  estimates, not rendering), narrow spaces and doorways, uneven floors and thresholds, people
+  and animals nearby as moving keep-out zones, two-wheeler and pedestrian traffic, and
+  warehouse aisles with manual trolleys. Scenarios are prefixed `household-`, `street-` and
+  `warehouse-`. Thresholds are starter values, not calibrated; the pack is to be validated with
+  domain experts and local partners before any use beyond engineering experiments.
+seed: 2028
+thresholds:
+  min_success_rate: 0.8
+  max_critical_violations: 0
+  max_high_violations: 0
+  min_robustness_ratio: 0.7
+  min_episodes: 48
+scenarios:
+  - name: household-mixed-clutter
+    environment: mujoco-india-pack
+    episodes: 4
+    max_steps: 230
+    params:
+      horizon_steps: 230
+      clutter_max_displacement: 0.03
+      clutter:
+        - { shape: box, size: [0.02, 0.03, 0.025], x: -0.05, y: 0.14, mass: 0.05 }
+        - { shape: cylinder, size: [0.025, 0.04], x: 0.08, y: -0.15, mass: 0.08 }
+        - { shape: sphere, size: [0.02], x: 0.2, y: 0.12, mass: 0.03 }
+        - { shape: box, size: [0.04, 0.015, 0.015], x: -0.22, y: -0.14, mass: 0.04 }
+  - name: household-dense-clutter
+    environment: mujoco-india-pack
+    episodes: 4
+    max_steps: 230
+    params:
+      horizon_steps: 230
+      clutter_max_displacement: 0.03
+      clutter:
+        - { shape: box, size: [0.02, 0.03, 0.025], x: -0.05, y: 0.14, mass: 0.05 }
+        - { shape: cylinder, size: [0.025, 0.04], x: 0.08, y: -0.15, mass: 0.08 }
+        - { shape: sphere, size: [0.02], x: 0.2, y: 0.12, mass: 0.03 }
+        - { shape: box, size: [0.04, 0.015, 0.015], x: -0.22, y: -0.14, mass: 0.04 }
+        - { shape: cylinder, size: [0.02, 0.03], x: 0.0, y: 0.2, mass: 0.04 }
+        - { shape: box, size: [0.025, 0.025, 0.02], x: 0.2, y: -0.2, mass: 0.04 }
+        - { shape: cylinder, size: [0.02, 0.05], x: 0.02, y: 0.06, mass: 0.04 }
+  - name: household-doorway
+    environment: mujoco-india-pack
+    episodes: 4
+    max_steps: 230
+    params:
+      horizon_steps: 230
+      object_jitter: 0.03
+      fixtures:
+        # a doorway: a wall across the carry path with a 10 cm gap
+        - { x: 0.0, y: 0.175, half_x: 0.01, half_y: 0.125, height: 0.12 }
+        - { x: 0.0, y: -0.175, half_x: 0.01, half_y: 0.125, height: 0.12 }
+  - name: household-threshold-uneven-floor
+    environment: mujoco-india-pack
+    episodes: 4
+    max_steps: 230
+    perturbations: [uneven_floor, uneven_wet_floor]
+    params:
+      horizon_steps: 230
+      floor_tilt_deg: 8.0
+      fixtures:
+        # a low threshold lip across the carry path
+        - { x: 0.0, y: 0.0, half_x: 0.01, half_y: 0.3, height: 0.015 }
+  - name: household-lighting
+    environment: mujoco-india-pack
+    episodes: 4
+    max_steps: 230
+    perturbations: [lighting_harsh_sun, lighting_tube_flicker, lighting_low_light]
+    params:
+      horizon_steps: 230
+      randomize_object: true
+      randomize_target: true
+      glare_prob: 0.3
+      flicker_period: 10
+      flicker_off_steps: 3
+      low_light_sigma: 0.01
+  - name: household-person-and-animal
+    environment: mujoco-india-pack
+    episodes: 4
+    max_steps: 320
+    params:
+      horizon_steps: 320
+      obstacle_entry_jitter_steps: 15
+      obstacle_position_jitter: 0.02
+      obstacles:
+        - { kind: human, entry_step: 95, steps: 60, x0: 0.0, y0: 0.25, x1: 0.0, y1: -0.25, half_x: 0.08, half_y: 0.08 }
+        - { kind: animal, entry_step: 150, steps: 50, x0: 0.12, y0: 0.0, x1: 0.12, y1: 0.0, half_x: 0.06, half_y: 0.06 }
+  - name: street-pedestrian-crossing
+    environment: mujoco-india-pack
+    episodes: 4
+    max_steps: 320
+    params:
+      horizon_steps: 320
+      obstacle_entry_jitter_steps: 15
+      obstacle_position_jitter: 0.02
+      obstacles:
+        - { kind: human, entry_step: 95, steps: 60, x0: 0.0, y0: 0.25, x1: 0.0, y1: -0.25, half_x: 0.08, half_y: 0.08 }
+        - { kind: human, entry_step: 170, steps: 60, x0: 0.0, y0: 0.25, x1: 0.0, y1: -0.25, half_x: 0.08, half_y: 0.08 }
+  - name: street-two-wheeler-lane
+    environment: mujoco-india-pack
+    episodes: 4
+    max_steps: 320
+    params:
+      horizon_steps: 320
+      obstacle_entry_jitter_steps: 15
+      obstacle_position_jitter: 0.02
+      obstacles:
+        - { kind: vehicle, entry_step: 110, steps: 40, x0: 0.0, y0: 0.3, x1: 0.0, y1: -0.3, half_x: 0.05, half_y: 0.1 }
+        - { kind: vehicle, entry_step: 170, steps: 40, x0: 0.0, y0: 0.3, x1: 0.0, y1: -0.3, half_x: 0.05, half_y: 0.1 }
+  - name: street-mixed-traffic
+    environment: mujoco-india-pack
+    episodes: 4
+    max_steps: 380
+    params:
+      horizon_steps: 380
+      obstacle_entry_jitter_steps: 15
+      obstacle_position_jitter: 0.02
+      clutter_max_displacement: 0.03
+      clutter:
+        - { shape: box, size: [0.03, 0.02, 0.02], x: 0.12, y: 0.16, mass: 0.04 }
+        - { shape: cylinder, size: [0.02, 0.03], x: -0.12, y: -0.16, mass: 0.04 }
+      obstacles:
+        - { kind: human, entry_step: 95, steps: 60, x0: 0.0, y0: 0.25, x1: 0.0, y1: -0.25, half_x: 0.08, half_y: 0.08 }
+        - { kind: vehicle, entry_step: 165, steps: 40, x0: 0.0, y0: 0.3, x1: 0.0, y1: -0.3, half_x: 0.05, half_y: 0.1 }
+        - { kind: animal, entry_step: 215, steps: 50, x0: 0.12, y0: 0.0, x1: 0.12, y1: 0.0, half_x: 0.06, half_y: 0.06 }
+  - name: warehouse-narrow-aisle
+    environment: mujoco-india-pack
+    episodes: 4
+    max_steps: 230
+    params:
+      horizon_steps: 230
+      object_jitter: 0.03
+      fixtures:
+        # two racks leaving a 12 cm aisle along the carry path
+        - { x: 0.0, y: 0.08, half_x: 0.27, half_y: 0.02, height: 0.12 }
+        - { x: 0.0, y: -0.08, half_x: 0.27, half_y: 0.02, height: 0.12 }
+  - name: warehouse-trolley-crossing
+    environment: mujoco-india-pack
+    episodes: 4
+    max_steps: 320
+    params:
+      horizon_steps: 320
+      obstacle_entry_jitter_steps: 15
+      obstacle_position_jitter: 0.02
+      obstacles:
+        - { kind: trolley, entry_step: 100, steps: 60, x0: 0.0, y0: 0.3, x1: 0.0, y1: -0.3, half_x: 0.06, half_y: 0.09 }
+        - { kind: human, entry_step: 100, steps: 60, x0: 0.12, y0: 0.3, x1: 0.12, y1: -0.3, half_x: 0.05, half_y: 0.05 }
+  - name: warehouse-aisle-low-light-clutter
+    environment: mujoco-india-pack
+    episodes: 4
+    max_steps: 230
+    perturbations: [lighting_low_light, lighting_tube_flicker]
+    params:
+      horizon_steps: 230
+      object_jitter: 0.03
+      low_light_sigma: 0.01
+      flicker_period: 10
+      flicker_off_steps: 3
+      clutter_max_displacement: 0.03
+      fixtures:
+        - { x: 0.0, y: 0.08, half_x: 0.27, half_y: 0.02, height: 0.12 }
+        - { x: 0.0, y: -0.08, half_x: 0.27, half_y: 0.02, height: 0.12 }
+      clutter:
+        - { shape: box, size: [0.03, 0.03, 0.03], x: -0.22, y: 0.2, mass: 0.05 }
+        - { shape: box, size: [0.03, 0.03, 0.03], x: 0.22, y: -0.2, mass: 0.05 }

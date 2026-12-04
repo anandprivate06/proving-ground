@@ -48,6 +48,10 @@ jobs:
           uv run pg validate /tmp/manip.json
           uv run pg validate /tmp/pp.json
           uv run pg validate /tmp/loco.json
+          uv run pg run india-pack --agent examples/india_pack_agent.py --out /tmp/india.json --no-trace
+          uv run pg validate /tmp/india.json
+          uv run pg realtosim run examples/real_to_sim/sample_kitchen --agent examples/pick_place_agent.py --out /tmp/r2s --perturbation low_friction
+          uv run pg validate /tmp/r2s/scorecard.json
   docs:
     runs-on: ubuntu-latest
     steps:
