@@ -211,15 +211,25 @@ def cmd_run(args: argparse.Namespace) -> int:
             + (f", {args.html}" if args.html else "")
             + (f", {trace_path}" if trace_path else "")
         )
-    if HARDWARE_LATCH.persist_error is not None:
-        print(
-            "error: the hardware latch file could not be written "
-            f"({HARDWARE_LATCH.persist_error}); a new run would NOT be blocked by it. Do not "
-            "restart until the operator has re-armed the robot [VALIDATE]",
-            file=sys.stderr,
-        )
+    if _latch_persist_alert():
         return 1
     return 0
+
+
+def _latch_persist_alert() -> bool:
+    """Print the operator alert if the hardware latch file could not be written; True if so.
+
+    Called at the end of ``pg run`` and from :func:`main`'s exception handlers (issue #52), so a
+    run that raises after the latch write failed still alerts the operator."""
+    if HARDWARE_LATCH.persist_error is None:
+        return False
+    print(
+        "error: the hardware latch file could not be written "
+        f"({HARDWARE_LATCH.persist_error}); a new run would NOT be blocked by it. Do not "
+        "restart until the operator has re-armed the robot [VALIDATE]",
+        file=sys.stderr,
+    )
+    return True
 
 
 def _scoring_line(sc: dict[str, Any]) -> str:
@@ -879,10 +889,17 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: invalid Scorecard: {_short(exc.message)}", file=sys.stderr)
         else:
             print(f"error: {_short(str(exc))}", file=sys.stderr)
+        _latch_persist_alert()
         return 1
     except jsonschema.ValidationError as exc:
         print(f"error: invalid Scorecard: {_short(exc.message)}", file=sys.stderr)
+        _latch_persist_alert()
         return 1
+    except BaseException:
+        # Any other exception (including KeyboardInterrupt) still propagates, but never
+        # without the operator alert when the latch file could not be written (issue #52).
+        _latch_persist_alert()
+        raise
 
 
 def _short(message: str, limit: int = 500) -> str:

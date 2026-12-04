@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### HardwareBridge latch follow-ups (issue #52, from the #46 final review; additive)
+- Fixed: the end-of-run report of an unreported latch persistence failure ran before the shift-ladder episodes, so an S5-only trip whose latch write failed made `pg run` exit 1 but was missing from the Scorecard. It now runs after the ladder and records a critical `latch_persist_failed` in `results` (a run-level operator-safety record, so it reaches the hard safety floor even when S5 caused it).
+- Fixed: if `pg run` failed with an error after the latch write had failed (outside the paths that already name it), `main` printed only the error, without the operator alert. Every error path now prints the alert; an unexpected exception is re-raised after it.
+- Docs: `latch_file`: every ancestor directory must be root- or operator-owned and not group- or world-writable [VALIDATE] (the checks cover only the immediate parent); POSIX ACL write grants show as the group-write mask, untested [verify] with `setfacl`.
+
 ## [0.4.1] - 2026-12-04
 
 Highlights: a hardening release on top of 0.4.0 (additive). The **gated runtime** (ADR-0021, experimental): every agent action goes through a policy gate, with gate metrics in Scorecard 1.1.0; the shift ladder records **where its blinding nonce came from** (`manifest.shift_ladder.nonce_source`, issue #55), and host-bound runs (`Runner(host_bound=True)`) record the host's own nonce; `pg run --backend docker` now honours `--shift-nonce`; more determinism regression tests (issue #53). Every number is still a placeholder **[VALIDATE]**; Scorecards and tiers are evidence, not certification.
