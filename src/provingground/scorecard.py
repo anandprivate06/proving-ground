@@ -48,6 +48,10 @@ def validate(scorecard: Mapping[str, Any]) -> None:
         scorecard
     )
     _check_embodiment(scorecard)
+    if "subsystem" in scorecard:
+        from provingground.embodiment.subsystem import check_subsystem
+
+        check_subsystem(scorecard)
 
 
 def _check_embodiment(scorecard: Mapping[str, Any]) -> None:

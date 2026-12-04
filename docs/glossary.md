@@ -49,7 +49,8 @@ and the conditions it is run in (physics parameters, sensing, embodiment, scene)
 that the harness can use for fault injection and per-subsystem scoring
 ([ADR-0016](adr/0016-embodiment-manifest-and-fault-injection.md)). Format, import and
 run-manifest hashing are implemented as v0 (see [Embodiment manifest](embodiment.md));
-fault injection and subsystem scoring are not yet.
+fault injection and subsystem scoring are not yet. *(Update: component fault injection and
+subsystem scoring are now implemented, see [Fault injection](fault-injection.md).)*
 
 **Overconfidence under shift.** Confidence that stays high while competence falls as the shift
 level rises; a form of calibration drift.

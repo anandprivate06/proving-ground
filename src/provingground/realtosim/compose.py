@@ -54,7 +54,12 @@ _CWD_LOCK = threading.Lock()
 
 @contextlib.contextmanager
 def empty_cwd() -> Iterator[None]:
-    """Run the body with the working directory set to a fresh empty directory."""
+    """Run the body with the working directory set to a fresh empty directory.
+
+    **Not thread-safe for host applications**: the working directory is process-wide, so every
+    other thread of the process sees the temporary directory while this is active (a lock only
+    serialises this package's own callers). A host that embeds the library and relies on its
+    cwd from other threads should run builds in a separate process."""
     with _CWD_LOCK, tempfile.TemporaryDirectory(prefix="pg-r2s-") as empty:
         previous = os.getcwd()
         os.chdir(empty)
