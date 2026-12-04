@@ -33,6 +33,7 @@ from provingground.adapters.gymnasium_policy import GymnasiumPolicyAgent
 from provingground.adapters.hardware_bridge import HardwareBridgeEnv
 from provingground.adapters.http_agent import HTTPAgent
 from provingground.adapters.llm_tool_agent import LLMToolAgent
+from provingground.adapters.world_model import WorldModelFileAdapter
 from provingground.core import Environment, Judge, Metric
 from provingground.domains import ENTRY_POINT_GROUP as DOMAIN_ENTRY_POINT_GROUP
 from provingground.domains import DomainSuite, bind_env, declared_env_rules
@@ -198,6 +199,7 @@ def _register_builtins(reg: Registry) -> None:
     reg.add_adapter("gymnasium-policy", GymnasiumPolicyAgent)
     reg.add_adapter("http-agent", HTTPAgent)
     reg.add_adapter("llm-tool-agent", LLMToolAgent)
+    reg.add_adapter("world-model", WorldModelFileAdapter)
     reg.add_judge("rule", RuleJudge)
     from provingground.metrics import DEFAULT_METRICS
 

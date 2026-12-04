@@ -27,6 +27,7 @@ nav:
   - Concepts: concepts.md
   - Writing a suite: writing-a-suite.md
   - Writing a plugin: writing-a-plugin.md
+  - World-model agents: world-model-agents.md
   - Domains:
       - Contract: domains.md
       - Finance (outline): domains/finance.md
@@ -50,6 +51,7 @@ nav:
       - Vendor conformance kit: sai/conformance-kit.md
       - Domains: sai/domains.md
       - Traces and hash chains: sai/traces.md
+      - "v0.2 world-model extension (SAI-WM)": sai/world-model-extension.md
   - Trust layer:
       - Overview: trust/index.md
       - Credentials: trust/credentials.md
@@ -63,6 +65,7 @@ nav:
       - Scorecard v1 schema: reference/scorecard-v1.md
       - Scorecard v1.1 schema: reference/scorecard-v1-1.md
       - Suite v1 schema: reference/suite-v1.md
+      - Suite v1.1 schema: reference/suite-v1.1.md
       - Scorecard credential v1 schema: reference/scorecard-credential-v1.md
       - Embodiment manifest schema: reference/embodiment.md
       - Releasing: releasing.md

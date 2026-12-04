@@ -1,5 +1,7 @@
 """``http-agent``: POST ``{"observation": obs}`` to a URL; the response JSON is
-``{"action": ...}`` (optionally ``"usage": {"tokens_in": n, "tokens_out": n}``).
+``{"action": ...}`` (optionally ``"usage": {"tokens_in": n, "tokens_out": n}`` and the SAI v0.2
+agent fields ``"world_model": {...}`` and ``"escalation_flag": bool``, which the runner checks
+and records in the trace; a ``"shift_context"`` in the reply is rejected).
 ``reset`` POSTs ``{"reset": seed}`` to the same URL if ``send_reset`` is enabled."""
 
 from __future__ import annotations
@@ -50,4 +52,5 @@ class HTTPAgent(AgentAdapter):
             for key in ("tokens_in", "tokens_out"):
                 if isinstance(usage.get(key), int) and usage[key] >= 0:
                     self._usage[key] = usage[key]
+        self._set_sai_extension(resp)
         return resp["action"]

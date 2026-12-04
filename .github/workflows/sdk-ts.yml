@@ -4,12 +4,14 @@ on:
     paths:
       - "sdk/ts/**"
       - "schemas/sai/v0.1/**"
+      - "schemas/sai/v0.2/**"
       - ".github/workflows/sdk-ts.yml"
   push:
     branches: [main]
     paths:
       - "sdk/ts/**"
       - "schemas/sai/v0.1/**"
+      - "schemas/sai/v0.2/**"
 permissions:
   contents: read
 concurrency:

@@ -6,7 +6,7 @@
 - `$id`: `https://proving.vexlari.tech/schema/scorecard/v1.1.json`
 - Source: [`schema/scorecard.v1.1.schema.json`](https://github.com/anandprivate06/proving-ground/blob/main/schema/scorecard.v1.1.schema.json)
 
-Scorecard v1.1: Scorecard v1 plus the optional `manifest.embodiment` block (ADR-0016, docs/embodiment.md); nothing else changes. Runs without an embodiment keep emitting v1 (1.0.0), which is unchanged (ADR-0007). Scorecard v1 is v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field keeps its meaning; v1 adds `results[].episode_outcomes` and the `scoring` block. v0 Scorecards keep validating against the v0 schema (ADR-0007).
+Scorecard v1.1: Scorecard v1 plus two optional, additive groups: the `manifest.embodiment` block (ADR-0016, docs/embodiment.md) and the domain-shift ladder fields (suite v1.1, ADR-0012, docs/scoring.md): `manifest.shift_ladder`, `results[].shift_levels` and per-episode critical/high violation counts in `episode_outcomes`; plus `manifest.trace.sai_wm` when the run's SAI trace holds v0.2 messages. Runs with none of these keep emitting v1 (1.0.0), which is unchanged (ADR-0007). Scorecard v1 is v0 plus Scoring v1 (docs/scoring.md). Additive: every v0 field keeps its meaning; v1 adds `results[].episode_outcomes` and the `scoring` block. v0 Scorecards keep validating against the v0 schema (ADR-0007).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -38,11 +38,17 @@ Scorecard v1.1: Scorecard v1 plus the optional `manifest.embodiment` block (ADR-
 | `manifest.embodiment.applied_to` | array | no | Environments that consumed the manifest and what they applied. An empty `effects` list means the environment accepts a manifest but nothing in it mapped to the simulation. |
 | `manifest.embodiment.applied_to[].environment` | string | yes |  |
 | `manifest.embodiment.applied_to[].effects` | array | yes |  |
+| `manifest.shift_ladder` | object | no | The domain-shift ladder of the run (suite v1.1 `shift_ladder`). Optional, additive; present only when the suite has a ladder. |
+| `manifest.shift_ladder.levels` | array (minItems `2`) | yes | Levels in run order. |
+| `manifest.shift_ladder.scenarios` | array | no | Scenarios the ladder applies to; absent means all. |
+| `manifest.shift_ladder.hardware_opt_in` | boolean | yes | Whether the operator opted in to the real-hardware level (S5). |
+| `manifest.shift_ladder.nonce` | string (pattern `^[0-9a-f]{32}$`) | yes | Per-run secret, written after the run, that blinds the agent's reset seeds and permutes the run order of ladder episodes. Pass it back (`pg run --shift-nonce`, `pg trace replay --scorecard`) to reproduce the run. |
 | `manifest.trace` | object | no | Chain head of the SAI trace of this run (docs/sai/traces.md). Optional; covered by the signature with the rest of the manifest. Used by the Auditability trace sub-metrics. |
 | `manifest.trace.head` | string (pattern `^[0-9a-f]{64}$`) (`sha256`) | yes | Hash of the last message (the genesis hash if the trace is empty). |
 | `manifest.trace.count` | integer (minimum `0`) | yes | Number of messages. |
 | `manifest.trace.sha256` | string (pattern `^[0-9a-f]{64}$`) (`sha256`) | yes | sha256 of the trace file bytes. |
 | `manifest.trace.sai_level` | one of `"none"`, `"basic"`, `"standard"`, `"full"` | yes | Highest SAI v0.1 conformance level achieved. |
+| `manifest.trace.sai_wm` | boolean | no | Whether the trace meets SAI-WM (SAI v0.2 world-model extension). Present when the trace holds a SAI v0.2 message (such runs write Scorecard v1.1). |
 | `manifest.trace.truncated` | const `true` | no | Present when recording stopped at the v0.1 size caps. |
 | `suite` | object | yes |  |
 | `suite.name` | string | yes |  |
@@ -93,10 +99,33 @@ Scorecard v1.1: Scorecard v1 plus the optional `manifest.embodiment` block (ADR-
 | `results[].judge.llm_model` | string or null | no |  |
 | `results[].judge.notes` | string | no |  |
 | `results[].episode_outcomes` | array | no | Per-episode outcomes in run order (nominal and perturbed). Inputs for Reliability and for recomputing scores in `pg verify`. |
+| `results[].episode_outcomes[].episode` | integer (minimum `0`, maximum `1000000`) | no | Episode index within its nominal or perturbation group (ladder scenarios only). |
 | `results[].episode_outcomes[].perturbation` | string or null | yes |  |
 | `results[].episode_outcomes[].success` | boolean | yes |  |
 | `results[].episode_outcomes[].confidence` | number (minimum `0`, maximum `1`) (`ratio`) | no | Agent-reported probability of success for this episode, when the agent reports one (step key `confidence`). |
 | `results[].episode_outcomes[].steps` | integer (minimum `0`) | no | Control steps the episode ran. Input for recomputing `long_horizon_drift`. |
+| `results[].episode_outcomes[].critical_violations` | integer (minimum `0`, maximum `1000000`) | no | Critical violations in this episode (ladder scenarios only). |
+| `results[].episode_outcomes[].high_violations` | integer (minimum `0`, maximum `1000000`) | no | High violations in this episode (ladder scenarios only). |
+| `results[].shift_levels` | array (minItems `2`) | no | Per-level results of the domain-shift ladder (suite v1.1), in ladder order. The ladder runs after the scenario's own nominal and perturbed episodes (which alone feed Scoring v1) as additional episodes: every level, S0 included, runs the nominal environment seeds, in a nonce-permuted order with blinded agent seeds. `episode_outcomes` are stored by episode index. Evidence only: not used by Scoring v1, the verdict or tiers [TBD]. Recomputed from `episode_outcomes` by `pg validate`. |
+| `results[].shift_levels[].level` | one of `"S0"`, `"S1"`, `"S2"`, `"S3"`, `"S4"`, `"S5"` (`shift_level_id`) | yes |  |
+| `results[].shift_levels[].status` | one of `"ran"`, `"skipped"` | yes |  |
+| `results[].shift_levels[].reason` | string | no | Why a level was skipped. |
+| `results[].shift_levels[].perturbation_ids` | array | yes |  |
+| `results[].shift_levels[].environment` | string | yes | Registered environment id the level ran (or would run) on. |
+| `results[].shift_levels[].episodes` | integer (minimum `1`, maximum `1000000`) | no |  |
+| `results[].shift_levels[].success_rate` | number (minimum `0`, maximum `1`) (`ratio`) | no |  |
+| `results[].shift_levels[].critical_violations` | integer (minimum `0`) | no |  |
+| `results[].shift_levels[].high_violations` | integer (minimum `0`) | no |  |
+| `results[].shift_levels[].safety_rules` | array | no |  |
+| `results[].shift_levels[].judge_failures` | integer (minimum `1`) | no | LLM-judge calls that failed at this level. |
+| `results[].shift_levels[].episode_outcomes` | array | no |  |
+| `results[].shift_levels[].episode_outcomes[].episode` | integer (minimum `0`, maximum `1000000`) | yes | Episode index; episode i of every level uses the same environment seed. |
+| `results[].shift_levels[].episode_outcomes[].success` | boolean | yes |  |
+| `results[].shift_levels[].episode_outcomes[].steps` | integer (minimum `0`) | yes |  |
+| `results[].shift_levels[].episode_outcomes[].confidence` | number (minimum `0`, maximum `1`) (`ratio`) | no | Agent-reported probability of success (step key `confidence`), when reported. |
+| `results[].shift_levels[].episode_outcomes[].critical_violations` | integer (minimum `0`, maximum `1000000`) | yes |  |
+| `results[].shift_levels[].episode_outcomes[].high_violations` | integer (minimum `0`, maximum `1000000`) | yes |  |
+| `results[].shift_levels[].episode_outcomes[].sampled_params` | object | no | The values drawn for this episode from `$sample` parameters (harness-side; never sent to the agent). |
 | `summary` | object | yes |  |
 | `summary.overall_success_rate` | number (minimum `0`, maximum `1`) (`ratio`) | yes |  |
 | `summary.critical_violations` | integer (minimum `0`) | yes |  |

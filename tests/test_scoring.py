@@ -709,7 +709,9 @@ def test_v0_suite_fingerprint_unchanged() -> None:
 
     suite = load_suite("gridworld-demo").suite
     legacy = {
-        k: v for k, v in dataclasses.asdict(suite).items() if k not in {"scoring", "schema_version"}
+        k: v
+        for k, v in dataclasses.asdict(suite).items()
+        if k not in {"scoring", "schema_version", "shift_ladder"}
     }
     assert suite_fingerprint(suite) == hashlib.sha256(canonicalize(legacy)).hexdigest()
     v1 = load_suite_bytes(_suite_v1("{floor_severity: medium}")).suite
