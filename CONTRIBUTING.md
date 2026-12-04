@@ -5,7 +5,7 @@ Thanks for helping. By participating you agree to the [Code of Conduct](CODE_OF_
 ## Setup
 ```bash
 git clone https://github.com/anandprivate06/proving-ground && cd proving-ground
-uv sync                       # Python 3.12+, installs dev tools
+uv sync --extra gate          # Python 3.12+, installs dev tools (+ RE2 for the gate tests)
 uv run pre-commit install
 ```
 

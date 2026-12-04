@@ -1,5 +1,5 @@
-"""Issue #55: the shift-ladder nonce records where it came from, and host-bound runs refuse a
-supplied one."""
+"""Issue #55: the shift-ladder nonce records where it came from; host-bound runs (the hosted
+service, which draws its own nonce) record ``host``."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import pytest
 from provingground.adapters.gymnasium_policy import GymnasiumPolicyAgent
 from provingground.backends import docker as dk
 from provingground.backends.local import LocalBackend
-from provingground.cli import main
+from provingground.cli import _nonce_note, main
 from provingground.runner import Runner, deterministic_view
 from provingground.scorecard import validate
 from provingground.scoring.compute import compute_scoring
@@ -58,15 +58,23 @@ def test_runs_without_a_ladder_record_no_nonce() -> None:
     assert "shift_ladder" not in sc["manifest"]
 
 
-def test_host_bound_runs_refuse_a_supplied_nonce() -> None:
-    with pytest.raises(ValueError, match=r"host-bound .* refused"):
-        Runner(suite(), GymnasiumPolicyAgent(GREEDY), shift_nonce=NONCE, host_bound=True)
-    # Through a backend too (the hosted service's path passes options on to the Runner).
-    with pytest.raises(ValueError, match="host-bound"):
-        LocalBackend().run(
-            GymnasiumPolicyAgent(GREEDY), suite(), shift_nonce=NONCE, host_bound=True
-        )
-    # The format check still comes first.
+def test_host_bound_runs_record_the_hosts_nonce() -> None:
+    """The hosted service draws its own nonce and passes it in (it checks the recorded nonce
+    against its job spec afterwards), so a host-bound run accepts it and records ``host``."""
+    host_nonce = "a" * 32
+    agent = GymnasiumPolicyAgent(GREEDY)
+    sc = Runner(suite(), agent, shift_nonce=host_nonce, host_bound=True).run()
+    assert sc["manifest"]["shift_ladder"]["nonce"] == host_nonce and _source(sc) == "host"
+    validate(sc)
+    # Through a backend too (the hosted path passes options on to the Runner).
+    via = LocalBackend().run(
+        GymnasiumPolicyAgent(GREEDY), suite(), shift_nonce=host_nonce, host_bound=True
+    )
+    assert _source(via) == "host" and via["manifest"]["shift_ladder"]["nonce"] == host_nonce
+    # Same nonce, same results, whatever the source.
+    _, supplied = run(shift_nonce=host_nonce, trace=False)
+    assert deterministic_view(supplied) == deterministic_view(sc)
+    # The format check still applies.
     with pytest.raises(ValueError, match="32 lower-case hex"):
         Runner(suite(), GymnasiumPolicyAgent(GREEDY), shift_nonce="xyz", host_bound=True)
 
@@ -101,16 +109,25 @@ def _as_verified(sc: Mapping[str, Any]) -> dict[str, Any]:
     return doc
 
 
-def test_verified_scorecards_need_a_host_nonce(host: dict[str, Any]) -> None:
+def test_verified_scorecards_must_not_record_a_non_host_nonce(host: dict[str, Any]) -> None:
     validate(_as_verified(host))
-    for source in ("supplied", "generated", None):
+    for source in ("supplied", "generated"):
         doc = _as_verified(host)
-        if source is None:
-            del doc["manifest"]["shift_ladder"]["nonce_source"]
-        else:
-            doc["manifest"]["shift_ladder"]["nonce_source"] = source
+        doc["manifest"]["shift_ladder"]["nonce_source"] = source
         with pytest.raises(jsonschema.ValidationError, match="must be 'host'"):
             validate(doc)
+
+
+def test_a_0_4_0_verified_scorecard_without_nonce_source_stays_valid(
+    host: dict[str, Any],
+) -> None:
+    """Regression: Scorecards issued by 0.4.0 (verified ones included) have no nonce_source;
+    absent means unknown, a note and never an error."""
+    legacy = _as_verified(host)
+    del legacy["manifest"]["shift_ladder"]["nonce_source"]
+    validate(legacy)
+    assert "unknown" in _nonce_note(legacy)
+    assert _nonce_note(_as_verified(host)) == ""  # verified + host: nothing to flag
 
 
 def test_reproducing_a_generated_run_keeps_the_deterministic_view(
@@ -131,7 +148,7 @@ def test_cli_records_and_flags_a_supplied_nonce(tmp_path: Path, capsys: Any) -> 
     assert _source(json.loads(supplied.read_text())) == "supplied"
     capsys.readouterr()
     assert main(["validate", str(fresh)]) == 0
-    assert "note:" not in capsys.readouterr().out
+    assert "self-reported" in capsys.readouterr().out  # not verified
     assert main(["validate", str(supplied)]) == 0
     assert "nonce was supplied" in capsys.readouterr().out
     legacy = json.loads(fresh.read_text())

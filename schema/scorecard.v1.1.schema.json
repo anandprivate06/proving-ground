@@ -204,7 +204,7 @@
                 "supplied",
                 "host"
               ],
-              "description": "Where `nonce` came from (issue #55). `generated`: drawn fresh by the runner for this run. `supplied`: chosen by whoever started the run (`pg run --shift-nonce`); they could have precomputed the blinded seeds, so the levels were not hidden from them. `host`: drawn by a host-bound run (the hosted service's certified or cloud path), which refuses a supplied nonce. Optional, additive (absent in Scorecards from 0.4.0 and earlier, where the source is unknown); `pg validate` requires `host` on a `vexlari-verified` Scorecard with a ladder."
+              "description": "Where `nonce` came from (issue #55). `generated`: drawn fresh by the runner for this run. `supplied`: chosen by whoever started the run (`pg run --shift-nonce`); they could have precomputed the blinded seeds, so the levels were not hidden from them. `host`: drawn by the host of a host-bound run (the hosted service's certified or cloud path), which never forwards a user-chosen nonce. Self-reported unless the Scorecard is `vexlari-verified`. Optional, additive: absent in Scorecards from 0.4.0 and earlier, where the source is unknown (still valid). `pg validate` rejects a `vexlari-verified` ladder Scorecard that records a source other than `host`."
             },
             "adaptation_config_sha256": {
               "type": "string",

@@ -283,7 +283,13 @@ def _nonce_note(sc: Mapping[str, Any]) -> str:
             "hidden from whoever chose it; use it to reproduce a run, not as blinded evidence"
         )
     if source is None:
-        return "the Scorecard does not record where its shift-ladder nonce came from"
+        return "the Scorecard does not record where its shift-ladder nonce came from (unknown)"
+    scoring = sc.get("scoring")
+    if not (isinstance(scoring, Mapping) and scoring.get("assessment") == "vexlari-verified"):
+        return (
+            f"shift-ladder nonce_source {source!r} is self-reported: only a VEXLARI-verified "
+            "Scorecard attests where the nonce came from"
+        )
     return ""
 
 

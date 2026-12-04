@@ -378,16 +378,13 @@ class Runner:
         self.shift_hardware = shift_hardware
         # Blinds agent reset seeds and permutes ladder episodes; recorded in the manifest only
         # after the run. Pass a recorded nonce back to reproduce a run. Where the nonce came
-        # from is recorded too (``manifest.shift_ladder.nonce_source``, issue #55): a supplied
-        # nonce lets whoever chose it precompute the blinded seeds, so a host-bound run (the
-        # hosted service's certified or cloud path) refuses one and always draws its own.
+        # from is recorded too (``manifest.shift_ladder.nonce_source``, issue #55): a nonce
+        # chosen by whoever starts the run lets them precompute the blinded seeds (``supplied``).
+        # ``host_bound=True`` is the hosted service's certified or cloud path: the host attests
+        # that ``shift_nonce`` is its own fresh secret (or lets the runner draw one) and never
+        # forwards a user-chosen value; the run records ``host``.
         if shift_nonce is not None and not _NONCE.match(shift_nonce):
             raise ValueError("shift_nonce must be 32 lower-case hex characters")
-        if host_bound and shift_nonce is not None:
-            raise ValueError(
-                "a host-bound (certified or cloud) run draws its own shift nonce; a supplied "
-                "shift_nonce is refused"
-            )
         self.host_bound = host_bound
         self.shift_nonce = shift_nonce or secrets.token_hex(16)
         self.shift_nonce_source = (

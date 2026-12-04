@@ -343,9 +343,11 @@ How it runs:
   --scorecard` reuse it to reproduce a run. `manifest.shift_ladder.nonce_source` records where
   the nonce came from: `generated` (drawn by the run), `supplied` (`--shift-nonce`; whoever
   chose it could precompute the blinded seeds, so `pg validate` prints a note and the run is
-  for reproduction, not blinded evidence) or `host` (drawn by a host-bound run, the hosted
-  service's certified or cloud path, which refuses a supplied nonce). A `vexlari-verified`
-  Scorecard with a ladder must record `host` (issue #55). Legacy `perturbations` of a ladder scenario run
+  for reproduction, not blinded evidence) or `host` (drawn by the host of a host-bound run,
+  the hosted service's certified or cloud path, which never forwards a user-chosen nonce).
+  The source is self-reported unless the Scorecard is `vexlari-verified`; a verified ladder
+  Scorecard that records a source must record `host`, and an absent source (0.4.0 and
+  earlier) is unknown, not an error (issue #55). Legacy `perturbations` of a ladder scenario run
   after the ladder, also with blinded agent seeds.
 - **Harness-only shift context.** The harness writes `shift_context` (`level`,
   `perturbation_ids` and, when drawn, `sampled_params`) into the results and the SAI trace

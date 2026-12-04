@@ -7,10 +7,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Shift-ladder nonce source (issue #55; additive)
-- Added: optional `manifest.shift_ladder.nonce_source` in Scorecard 1.1.0 (`generated`, `supplied` or `host`); no `schema_version` bump, older 1.1.0 Scorecards stay valid (amendment to ADR-0012). The runner records it on every ladder run.
-- Added: `Runner(host_bound=True)` for the hosted service's certified and cloud runs: it refuses a supplied `shift_nonce` and records `host`. `pg validate` rejects a `vexlari-verified` ladder Scorecard whose nonce source is not `host`, and notes a `supplied` or unrecorded source.
+- Added: optional `manifest.shift_ladder.nonce_source` in Scorecard 1.1.0 (`generated`, `supplied` or `host`); no `schema_version` bump, older 1.1.0 Scorecards (verified ones included) stay valid and an absent source means unknown (amendment to ADR-0012). The runner records it on every ladder run.
+- Added: `Runner(host_bound=True)` for the hosted service's certified and cloud runs: it accepts the host's own `shift_nonce` (or draws one) and records `host`; the host must never forward a user-chosen nonce. `pg validate` rejects a `vexlari-verified` ladder Scorecard that records a source other than `host`, and notes a `supplied` or unknown source and a self-reported `generated`/`host` source on an unverified Scorecard.
+- Hosted service, before bumping its pin: add `nonce_source` to the holdout rebuild allow-list of ladder keys and pass `host_bound=True` in ladder jobs.
 - Fixed: `pg run --backend docker` silently ignored `--shift-nonce` (a fresh nonce was drawn); it is now passed on.
 - Changed: `deterministic_view` drops `nonce_source`, so a reproduction with `--shift-nonce` compares equal to the original run.
+- Docs: CONTRIBUTING's setup uses `uv sync --extra gate` (the gate tests need RE2).
+
 ### Determinism of the example agents (issue #53; tests only)
 - Finding (re-checked): no hidden nondeterminism. With a fixed `--shift-nonce`, every example agent on its suite (toy world-model agent with both adapters on gridworld-demo, gridworld-shift, humanoid-adaptation and manipulation-basic; greedy, random, humanoid-adaptation, pick-and-place, ant and India-pack agents) gave identical Scorecards across two in-process runs and a fresh process with a different `PYTHONHASHSEED`. The run-to-run differences come only from the per-run shift-ladder nonce (by design, ADR-0012); the toy agent's per-level success depends on it because it seeds its planner from the blinded reset seed and adapts online across nonce-ordered episodes.
 - Added: regression tests in `tests/test_determinism.py`: fresh-process runs use a different `PYTHONHASHSEED`; the toy agent through the `gymnasium-policy` wrapper (the R3.5 demo path); two-run checks for the other example agents; and two interleaved toy agents (every adaptation mode) with Python's and NumPy's global RNGs disturbed between steps, which catches module-level or global RNG use that the runner's per-episode re-seeding would hide.
