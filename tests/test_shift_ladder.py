@@ -221,6 +221,8 @@ def test_suite_v1_1_is_v1_plus_the_ladder() -> None:
             ("$defs", "shift_ladder"),
             ("$defs", "shift_level"),
             ("$defs", "shift_perturbation"),
+            ("$defs", "sample_value"),
+            ("$defs", "sample_spec"),
         ],
     )
     anyof = rest["allOf"][0]["then"]["not"]["anyOf"]

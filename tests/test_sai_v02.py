@@ -499,7 +499,8 @@ def test_unhashable_kind_or_level_never_crashes(tmp_path: Path, capsys: Any) -> 
     path = SAI / "v02_unhashable_fields.jsonl"
     report = _check("v02_unhashable_fields")
     assert report.level is None
-    assert sum(e.code == "envelope" for e in report.errors) == 3
+    assert sum(e.code == "envelope" for e in report.errors) >= 5
+    assert report.messages == 5
     assert main(["sai", "check", str(path)]) == 1
     rep = kit.build_report(path.read_bytes())
     assert not rep["passed"]
@@ -669,3 +670,87 @@ def test_trace_verify_requires_the_sai_wm_claim_in_v1_1() -> None:
     assert "wm-claim-missing" in codes
     v1 = {"schema_version": "1.0.0", "manifest": {"trace": summary}}
     assert verify_trace(io.BytesIO(rec.to_bytes()), v1).ok
+
+
+def test_unhashable_kind_with_agent_fields_never_crashes(capsys: Any) -> None:
+    """Full-schema fallback path: a list/object kind together with escalation_flag or
+    world_model must give envelope errors, not a TypeError."""
+    from provingground.sai.schemas import validate_envelope as ve
+
+    lines = (SAI / "v02_unhashable_fields.jsonl").read_text().splitlines()[3:]
+    for line in lines:
+        msg = json.loads(line)
+        assert "escalation_flag" in msg or "world_model" in msg
+        assert ve(msg)  # errors, no exception
+    assert main(["sai", "check", str(SAI / "v02_unhashable_fields.jsonl"), "--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["level"] is None
+
+
+SAMPLE_SUITE = """
+suite_schema_version: "1.1.0"
+name: sample-bounds
+version: "0.1.0"
+seed: 1
+scenarios:
+  - {name: grid, environment: gridworld, episodes: 2, max_steps: 20, params: {size: 4}}
+shift_ladder:
+  levels:
+    - level: S0
+    - level: S4
+      perturbations:
+        - id: layout
+          kind: params
+          params: {hazards: {"$sample": {choice: CHOICE}}}
+"""
+
+
+@pytest.mark.parametrize(
+    "choice",
+    ['[{"a": 1}]', '["' + "x" * 300 + '"]', "[[[[1, 1]]]]", "[" + ",".join(["1"] * 65) + "]"],
+)
+def test_suite_choice_values_use_the_shared_sample_value_bounds(choice: str) -> None:
+    from provingground.suite import SuiteError
+
+    with pytest.raises(SuiteError, match=r"sample|choice|shift_ladder"):
+        load_suite_bytes(SAMPLE_SUITE.replace("CHOICE", choice).encode())
+
+
+def test_shift_parser_rejects_bad_choice_items_with_a_clear_error() -> None:
+    from provingground.shift import ShiftLadderError, parse_shift_ladder
+
+    data = {
+        "levels": [
+            {"level": "S0"},
+            {
+                "level": "S1",
+                "perturbations": [
+                    {"id": "p", "params": {"k": {"$sample": {"choice": [{"a": 1}]}}}}
+                ],
+            },
+        ]
+    }
+    with pytest.raises(ShiftLadderError, match=r"choice\[0\] must be a scalar"):
+        parse_shift_ladder(data)
+
+
+def test_one_shared_sample_value_definition() -> None:
+    from provingground.schemas import load_json_schema
+
+    suite = load_json_schema("suite.v1.1.schema.json")["$defs"]["sample_value"]
+    assert suite == load_message_schema("0.2")["$defs"]["sample_value"]
+
+
+def test_a_valid_choice_ladder_trace_stays_standard() -> None:
+    raw = SAMPLE_SUITE.replace("CHOICE", "[[[1, 1]], [[2, 2], [1, 2]]]").encode()
+    runner = Runner(load_suite_bytes(raw).suite, GymnasiumPolicyAgent(GREEDY), trace=True)
+    sc = runner.run()
+    assert runner.trace is not None
+    report = check_stream(runner.trace.messages)
+    assert report.level in {"standard", "full"} and not report.errors
+    assert sc["manifest"]["trace"]["sai_level"] in {"standard", "full"}
+    sampled = [
+        m["shift_context"]["sampled_params"]
+        for m in runner.trace.messages
+        if "sampled_params" in m.get("shift_context", {})
+    ]
+    assert sampled and all(s["hazards"] in ([[1, 1]], [[2, 2], [1, 2]]) for s in sampled)

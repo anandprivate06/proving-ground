@@ -369,7 +369,8 @@ def validate_envelope(message: object) -> list[str]:
 def _fmt_v02(err: jsonschema.ValidationError, message: Mapping[str, Any]) -> str:
     """Readable text for the v0.2 placement rules (the raw ``not`` error dumps the message)."""
     if err.validator == "not" and not err.absolute_path:
-        if message.get("kind") in AGENT_KINDS:
+        kind = message.get("kind")
+        if isinstance(kind, str) and kind in AGENT_KINDS:
             return "shift_context: harness-only, not allowed on action or tool_call messages"
         return (
             "world_model / escalation_flag: agent fields, allowed only on action or "
