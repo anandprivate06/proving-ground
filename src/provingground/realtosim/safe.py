@@ -18,11 +18,12 @@ import hashlib
 import os
 import re
 import stat
-import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Any
 
 from defusedxml import ElementTree as DET
 
+Element = Any  # a parsed element (defusedxml returns standard library elements)
 MAX_XML_BYTES = 2 * 1024 * 1024
 MAX_XML_ELEMENTS = 50_000
 MAX_ASSET_BYTES = 64 * 1024 * 1024
@@ -118,7 +119,7 @@ def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def parse_xml(raw: bytes, *, max_bytes: int = MAX_XML_BYTES) -> ET.Element:
+def parse_xml(raw: bytes, *, max_bytes: int = MAX_XML_BYTES) -> Element:
     """Parse untrusted XML after the pre-screen described in the module docstring."""
     if len(raw) > max_bytes:
         raise BundleError(f"XML file exceeds {max_bytes} bytes")
@@ -135,7 +136,7 @@ def parse_xml(raw: bytes, *, max_bytes: int = MAX_XML_BYTES) -> ET.Element:
         )
     try:
         root = DET.fromstring(data, forbid_dtd=True)
-    except ET.ParseError as exc:
+    except DET.ParseError as exc:
         raise BundleError(f"malformed XML: {str(exc)[:200]}") from exc
     except ValueError as exc:  # defusedxml's DTD / entity / external reference errors
         raise BundleError(f"unsafe XML rejected: {type(exc).__name__}") from exc

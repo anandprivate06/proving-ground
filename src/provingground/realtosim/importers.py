@@ -28,7 +28,6 @@ from __future__ import annotations
 import importlib
 import importlib.metadata
 import posixpath
-import xml.etree.ElementTree as ET
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
@@ -37,6 +36,7 @@ from provingground.envs.gym import _require
 from provingground.realtosim.bundle import CaptureBundle
 from provingground.realtosim.safe import (
     BundleError,
+    Element,
     check_relpath,
     parse_xml,
     sha256_hex,
@@ -54,7 +54,7 @@ class UsdNotInstalledError(RuntimeError):
     """USD import was requested but the optional ``usd-core`` package is not installed."""
 
 
-def file_references(root: ET.Element, fmt: str) -> list[str]:
+def file_references(root: Element, fmt: str) -> list[str]:
     """Validated relative paths of every file a scene file refers to; refuse unsafe constructs."""
     refs: list[str] = []
     for el in root.iter():

@@ -15,9 +15,10 @@ ladder module yet.
 from __future__ import annotations
 
 import importlib.metadata
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from typing import Any
+
+from defusedxml import ElementTree as DET
 
 from provingground.envs.gym import _require
 from provingground.realtosim.safe import BundleError, parse_xml
@@ -144,16 +145,18 @@ def compose_mjcf(
             raise BundleError(f"scene uses the reserved name prefix {PREFIX!r}")
     world = root.find("worldbody")
     if world is None:
-        world = ET.SubElement(root, "worldbody")
+        world = parse_xml(b"<worldbody/>")
+        root.append(world)
     body_xml, act_xml = _robot_xml(origin, workspace)
     wrap = parse_xml(f"<r>{body_xml}<a>{act_xml.format(gain=_n(suction_gain))}</a></r>".encode())
     body = wrap[0]
     world.append(body)
     actuator = root.find("actuator")
     if actuator is None:
-        actuator = ET.SubElement(root, "actuator")
+        actuator = parse_xml(b"<actuator/>")
+        root.append(actuator)
     actuator.extend(list(wrap[1]))
-    return ET.tostring(root, encoding="unicode") + "\n"
+    return DET.tostring(root, encoding="unicode") + "\n"
 
 
 def mujoco_version() -> str:
