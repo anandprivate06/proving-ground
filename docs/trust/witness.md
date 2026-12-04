@@ -29,8 +29,11 @@ machine) strengthen it.
       (RFC 9162 section 2.1.4.2); a failed proof is a **fork**;
     - same size and root: nothing to check.
 4. Fetch each configured status list credential (`<base>/credentials/status/<n>`), verify it
-   against the pinned keyset (`credential` purpose, not expired) and record its SHA-256
-   (of the bytes served) and `validUntil`.
+   against the pinned keyset (`credential` purpose, not expired), require its `id` to be
+   `<status-id-base>/credentials/status/<n>` (and `credentialSubject.id` that plus `#list`,
+   when present), so list 2 cannot be passed off as list 1, and record its SHA-256 (of the
+   bytes served) and `validUntil`. `--status-id-base` is the public origin carried in the ids
+   (the workflow uses `https://proving.vexlari.tech`; default: `--base-url`).
 5. Write the record and update `latest`, only after every check passed.
 
 A fork, or any verification failure, exits 2, writes nothing, fails the job and opens (or
@@ -40,12 +43,14 @@ status list answering 404, a 5xx) exit 1 and fail the job without an issue.
 ## Not live yet
 While the pinned keyset is empty (it is today), or the log answers 404 for the STH, the
 command prints `log not live yet`, writes nothing and exits **0** (a GitHub `::notice`). This
-is the only soft case: once the log answers, every failure is hard.
+is the only soft case, and only **before anything was witnessed** (no `trust/sth/latest`).
+Once a record exists, an empty keyset or a 404 is a hard failure (exit 2, issue): a log that
+was witnessed must not be able to vanish quietly. Once the log answers, every failure is hard.
 
 ## Command
 ```
 pg trust witness [--base-url https://proving-api.vexlari.tech] [--state-dir trust/sth]
-                 [--log-path log/1] [--status-list N ...]
+                 [--log-path log/1] [--status-list N ...] [--status-id-base URL]
 ```
 Exit codes: 0 witnessed, unchanged or not live yet; 1 error; 2 fork or verification failure.
 
@@ -56,6 +61,10 @@ the package.
 
 **Status list discovery [TBD].** The hosted service documents no index of status lists yet;
 the ids come from `--status-list` (default `1`, the first list).
+
+Messages quote server-supplied strings, so everything printed (including GitHub `::error`
+commands) is reduced to printable ASCII with `%`, CR and LF escaped: a hostile log cannot
+inject workflow commands.
 
 ## Record format (`trust/sth/<tree_size>-<STH timestamp>.json`)
 ```json

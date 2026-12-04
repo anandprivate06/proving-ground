@@ -312,7 +312,7 @@ def verify_sth(
     allowed = {"format", "log", "origin", "tree_size", "root_hash", "timestamp", "signature"}
     extra = set(doc) - allowed
     if extra:
-        raise LogError(f"unknown STH members: {', '.join(sorted(extra))[:200]}")
+        raise LogError(f"unknown STH members: {sorted(extra)!r:.200}")
     log, origin = doc.get("log"), doc.get("origin")
     for name, value in (("log", log), ("origin", origin)):
         if not isinstance(value, str) or not 0 < len(value) <= MAX_LOG_NAME:

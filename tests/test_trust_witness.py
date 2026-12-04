@@ -68,6 +68,7 @@ _TOKENS: dict[str, bytes] = {}
 
 
 def status_token(**kw: Any) -> bytes:
+    kw.setdefault("url", f"{BASE}/credentials/status/1")
     # ECDSA/PSS signatures are randomised: sign each distinct list once so that two fetches
     # of "the same" document are byte-identical, as from a real server.
     key = json.dumps(kw, sort_keys=True)
@@ -268,7 +269,9 @@ def test_scorecard_purpose_key_rejected_for_sth(tmp_path: Path) -> None:
 
 def test_bad_status_list_is_hard(tmp_path: Path) -> None:
     r = routes(5)
-    r[f"{BASE}/credentials/status/1"] = other_signer().jws(status_list()).encode()
+    r[f"{BASE}/credentials/status/1"] = (
+        other_signer().jws(status_list(url=f"{BASE}/credentials/status/1")).encode()
+    )
     with pytest.raises(w.WitnessFork, match="status list 1"):
         run(tmp_path / "s", Net(r))
     r[f"{BASE}/credentials/status/1"] = status_token(validUntil="2026-12-01T00:00:00Z")
@@ -470,5 +473,95 @@ def test_cli_witness_fork_and_ok(
     assert main([*argv, "--status-list", "1"]) == w.EXIT_ERROR
     assert "ERROR" in capsys.readouterr().out
     monkeypatch.setattr(w, "default_fetch", Net({}))
-    assert main(argv) == 0
+    assert main(argv) == w.EXIT_FORK  # 404 after a witness is hard
+    assert "witnessed before" in capsys.readouterr().out
+    assert main([*argv[:-1], str(tmp_path / "fresh")]) == 0  # 404 with no state is soft
     assert "not live" in capsys.readouterr().out
+
+
+# --- status list binding, fail-open, output escaping ------------------------------------
+
+
+def test_status_list_must_be_the_requested_list(tmp_path: Path) -> None:
+    r = routes(5)
+    r[f"{BASE}/credentials/status/1"] = status_token(url=f"{BASE}/credentials/status/2")
+    with pytest.raises(w.WitnessFork, match="expected"):
+        run(tmp_path / "s", Net(r))
+    r[f"{BASE}/credentials/status/1"] = status_token(
+        credentialSubject={
+            "id": "x#list",
+            "type": "BitstringStatusList",
+            "statusPurpose": "revocation",
+            "encodedList": status_list()["credentialSubject"]["encodedList"],
+        }
+    )
+    with pytest.raises(w.WitnessFork, match="subject id"):
+        run(tmp_path / "s", Net(r))
+    assert not (tmp_path / "s").exists()
+
+
+def test_status_id_base_is_the_public_origin(tmp_path: Path) -> None:
+    public = "https://public.example.test"
+    r = routes(5)
+    r[f"{BASE}/credentials/status/1"] = status_token(url=f"{public}/credentials/status/1")
+    with pytest.raises(w.WitnessFork, match="expected"):
+        run(tmp_path / "s", Net(r))
+    assert run(tmp_path / "s", Net(r), status_id_base=public).status == "witnessed"
+    with pytest.raises(w.WitnessError, match="base URL"):
+        run(tmp_path / "t", Net(r), status_id_base="http://public.example.test")
+
+
+def test_not_live_is_hard_once_witnessed(tmp_path: Path) -> None:
+    state = tmp_path / "sth"
+    run(state, Net(routes(5)))
+    before = snapshot(state)
+    with pytest.raises(w.WitnessFork, match="witnessed before"):
+        run(state, Net({}))
+    with pytest.raises(w.WitnessFork, match="witnessed before"):
+        run(state, Net(routes(5)), {})
+    assert snapshot(state) == before
+
+
+def test_cli_not_live_after_witness_is_exit_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import provingground.trust as trust
+
+    monkeypatch.setattr(trust, "pinned_keys", lambda: KEYSET)
+    monkeypatch.setattr(w, "default_fetch", Net(routes(5)))
+    argv = ["trust", "witness", "--base-url", BASE, "--state-dir", str(tmp_path / "s")]
+    assert main(argv) == 0
+    monkeypatch.setattr(w, "default_fetch", Net({}))
+    assert main(argv) == w.EXIT_FORK
+    monkeypatch.setattr(trust, "pinned_keys", lambda: {})
+    assert main(argv) == w.EXIT_FORK
+    capsys.readouterr()
+
+
+def test_clean_escapes_workflow_commands() -> None:
+    evil = "x\r\n::error::pwned 100%\x1b[31m\u00e9"
+    out = w.clean(evil)
+    assert "\n" not in out and "\r" not in out and "\x1b" not in out
+    assert out.isascii() and "%25" in out and "\\n" in out
+    assert len(w.clean("a" * 5000)) == 2000
+
+
+def test_cli_output_never_carries_server_newlines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import provingground.trust as trust
+
+    monkeypatch.setattr(trust, "pinned_keys", lambda: KEYSET)
+    monkeypatch.setattr(w, "default_fetch", Net(routes(5, signer=other_signer())))
+    doc = sth_doc(5)
+    bad = {**doc, "log": "evil\n::error::injected"}
+    monkeypatch.setattr(
+        w,
+        "default_fetch",
+        Net({f"{BASE}/log/1/sth": json.dumps(bad).encode()}),
+    )
+    argv = ["trust", "witness", "--base-url", BASE, "--state-dir", str(tmp_path / "s")]
+    assert main(argv) == w.EXIT_FORK
+    lines = capsys.readouterr().out.splitlines()
+    assert not any(line.startswith("::error::injected") for line in lines)
+    assert all(not line.startswith("::") or line.startswith("::error title=") for line in lines)

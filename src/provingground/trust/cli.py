@@ -317,4 +317,9 @@ def add_trust_commands(sub: Any) -> None:
         metavar="N",
         help="status list id to record (repeatable; default 1) [TBD: discovery]",
     )
+    tw.add_argument(
+        "--status-id-base",
+        help="https origin that status list credentials carry in their id "
+        "(default: --base-url); each id must be <origin>/credentials/status/<n>",
+    )
     tw.set_defaults(func=cmd_trust_witness)

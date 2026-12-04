@@ -30,7 +30,8 @@ jobs:
         # 1: other error. The exit code is kept for the final step; nothing is committed unless 0.
         run: |
           set +e
-          uv run --no-dev pg trust witness --state-dir trust/sth
+          uv run --no-dev pg trust witness --state-dir trust/sth \
+            --status-id-base https://proving.vexlari.tech
           code=$?
           echo "code=$code" >> "$GITHUB_OUTPUT"
           exit 0

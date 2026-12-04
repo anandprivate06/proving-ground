@@ -187,7 +187,7 @@ def _check_extends(
     old: SignedTreeHead, new: SignedTreeHead, base: str, log_path: str, fetch: Fetcher
 ) -> None:
     if new.log != old.log:
-        raise WitnessFork(f"log name changed from {old.log!r} to {new.log!r}")
+        raise WitnessFork(f"log name changed from {old.log!r:.200} to {new.log!r:.200}")
     if new.tree_size < old.tree_size:
         raise WitnessFork(
             f"FORK: tree size decreased from {old.tree_size} to {new.tree_size} (not append-only)"
@@ -220,7 +220,7 @@ def _check_extends(
 
 
 def _witness_status_list(
-    list_id: int, base: str, keyset: Keyset, fetch: Fetcher, now: datetime
+    list_id: int, base: str, id_base: str, keyset: Keyset, fetch: Fetcher, now: datetime
 ) -> dict[str, Any]:
     import hashlib
 
@@ -233,6 +233,14 @@ def _witness_status_list(
         cred = verify_status_list_credential(raw, keyset=keyset, now=now)
     except CredentialError as exc:
         raise WitnessFork(f"status list {list_id} does not verify: {exc}") from None
+    expected = f"{id_base}/credentials/status/{list_id}"
+    if cred.get("id") != expected:
+        raise WitnessFork(
+            f"status list {list_id} is for {cred.get('id')!r:.200}, expected {expected!r}"
+        )
+    subject_id = cred["credentialSubject"].get("id")
+    if subject_id is not None and subject_id != f"{expected}#list":
+        raise WitnessFork(f"status list {list_id} subject id is {subject_id!r:.200}, not the list")
     return {
         "id": list_id,
         "sha256": hashlib.sha256(raw).hexdigest(),
@@ -247,20 +255,33 @@ def witness(
     *,
     status_lists: Sequence[int] = DEFAULT_STATUS_LISTS,
     log_path: str = DEFAULT_LOG_PATH,
+    status_id_base: str | None = None,
     fetch: Fetcher | None = None,
     now: datetime | None = None,
 ) -> WitnessResult:
     """Run one witness cycle. Raises :class:`WitnessFork` or :class:`WitnessError`.
 
     Writes nothing unless every check passed. With an empty keyset or a 404 for the STH the
-    log is "not live yet": the result has status ``not-live`` and nothing is written.
+    log is "not live yet": the result has status ``not-live`` and nothing is written. That soft
+    case applies **only before anything was witnessed**: once ``latest`` exists, an empty
+    keyset or a 404 is a failure (the log or its keys must not silently disappear).
+
+    ``status_id_base`` is the public origin the status list credentials carry in their ``id``
+    (default: ``base_url``); list ``n`` must have id ``<status_id_base>/credentials/status/<n>``.
     """
     base = _check_base_url(base_url)
     path = _check_log_path(log_path)
     ids = sorted(set(status_lists))
+    id_base = _check_base_url(status_id_base) if status_id_base else base
     if len(ids) > MAX_STATUS_LISTS or any(i < 0 for i in ids):
         raise WitnessError(f"status list ids must be non-negative, at most {MAX_STATUS_LISTS}")
+    witnessed_before = (state_dir / LATEST).exists()
     if not keyset:
+        if witnessed_before:
+            raise WitnessFork(
+                f"the pinned keyset is empty but {state_dir / LATEST} exists: the log was "
+                "witnessed before, refusing to treat it as not live"
+            )
         return WitnessResult("not-live", detail="the pinned keyset is empty")
     get = fetch or default_fetch
     when = now or utcnow()
@@ -268,6 +289,10 @@ def witness(
     try:
         raw = get(f"{base}/{path}/sth", MAX_STH_BYTES)
     except LogNotLive as exc:
+        if witnessed_before:
+            raise WitnessFork(
+                f"the STH endpoint answered 404 but the log was witnessed before: {exc}"
+            ) from None
         return WitnessResult("not-live", detail=str(exc))
     doc = _json_object(raw, MAX_STH_BYTES, "signed tree head")
     try:
@@ -279,7 +304,7 @@ def witness(
     if last is not None:
         _check_extends(last[0], sth, base, path, get)
 
-    lists = [_witness_status_list(i, base, keyset, get, when) for i in ids]
+    lists = [_witness_status_list(i, base, id_base, keyset, get, when) for i in ids]
     record = {"format": WITNESS_FORMAT, "sth": doc, "status_lists": lists}
     data = _dump(record)
 
@@ -299,6 +324,18 @@ def witness(
     return WitnessResult("witnessed", sth.tree_size, target, f"witnessed tree size {sth.tree_size}")
 
 
+def clean(text: str) -> str:
+    """Printable ASCII only, escaped for GitHub workflow commands (no ``::`` injection).
+
+    Messages may quote server-supplied strings. Non-printable and non-ASCII characters are
+    backslash-escaped (so no CR, LF or ESC survives) and ``%`` becomes ``%25``.
+    """
+    out = "".join(
+        c if 32 <= ord(c) < 127 else c.encode("unicode_escape").decode("ascii") for c in text
+    )
+    return out.replace("%", "%25")[:2000]
+
+
 def run(args: Any) -> int:
     """``pg trust witness``: exit 0 ok or not live, 2 fork/verification failure, 1 other."""
     from provingground.trust import pinned_keys
@@ -310,18 +347,20 @@ def run(args: Any) -> int:
             pinned_keys(),
             status_lists=args.status_list or DEFAULT_STATUS_LISTS,
             log_path=args.log_path,
+            status_id_base=args.status_id_base,
         )
     except (WitnessFork, TrustError) as exc:
-        print(f"::error title=STH witness::{exc}")
-        print(f"witness: FAILED: {exc}\nnothing was written; do not commit.")
+        print(f"::error title=STH witness::{clean(str(exc))}")
+        print(f"witness: FAILED: {clean(str(exc))}")
+        print("witness: nothing was written; do not commit.")
         return EXIT_FORK
     except WitnessError as exc:
-        print(f"::error title=STH witness::{exc}")
-        print(f"witness: ERROR: {exc}")
+        print(f"::error title=STH witness::{clean(str(exc))}")
+        print(f"witness: ERROR: {clean(str(exc))}")
         return EXIT_ERROR
     if result.status == "not-live":
-        print(f"::notice title=STH witness::log not live yet ({result.detail})")
-        print(f"witness: log not live yet ({result.detail}); nothing written")
+        print(f"::notice title=STH witness::log not live yet ({clean(result.detail)})")
+        print(f"witness: log not live yet ({clean(result.detail)}); nothing written")
         return EXIT_OK
-    print(f"witness: {result.status}: {result.detail} ({result.path})")
+    print(f"witness: {result.status}: {clean(result.detail)} ({clean(str(result.path))})")
     return EXIT_OK
