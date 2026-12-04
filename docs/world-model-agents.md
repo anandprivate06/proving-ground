@@ -74,17 +74,41 @@ scorecard = Runner(suite, adapter).run()
 ```
 
 From the CLI, put a `make_agent()` function in a Python file and use the `world-model`
-adapter. **This adapter is in-process only.** It imports and runs the file with your
-privileges (like `gymnasium-policy` on the local backend), so only run agents you trust. The
-docker backend does not support it: it runs `gymnasium-policy` agents only, and its worker
-protocol carries the action but not world-model metadata, so `--adapter world-model` with
-`--backend docker` is rejected. Until the worker protocol is extended, run untrusted
-world-model agents as plain `gymnasium-policy` agents (no metadata, no prediction log) or
-not at all.
+adapter. **On the local backend this runs in-process**: it imports and runs the file with your
+privileges (like `gymnasium-policy`), so only run agents you trust. For untrusted agents use
+the docker backend (next section).
 
 ```bash
 pg run gridworld-demo --adapter world-model --agent my_agent.py
 ```
+
+## Running an untrusted world-model agent in docker
+
+```bash
+docker build --build-arg EXTRAS='[gym]' -f docker/Dockerfile -t provingground:gym .
+pg run gridworld-demo --backend docker --docker-image provingground:gym \
+  --adapter world-model --agent my_agent.py
+```
+
+The container runs only your agent (`python -m provingground.worker --mode world-model`), with
+the same sandbox as any docker run (no network, read-only root, dropped capabilities, resource
+limits). The runner, environment, metrics, judge and Scorecard stay on the host. The image must
+contain your agent's dependencies: the sandbox has no network at run time, so install them at
+build time (the Dockerfile takes `--build-arg EXTRAS='[gym]'`, and the toy agent needs numpy).
+The worker in the image must speak **protocol 2**; an older image fails the handshake with an
+error that says so, and `gymnasium-policy` agents keep working on any image.
+
+What crosses the boundary, per step, is the action plus a `meta` object: `confidence`,
+`escalate`, and the world-model fields (`predicted_outcome`, `model_uncertainty`,
+`adaptation_state`, the same names as the in-process API). The host validates it against a strict
+schema (unknown keys, out-of-range or non-numeric values, vectors over 4096 elements, payloads
+over 16 KB, any other type) and then rebuilds the same validated value types. Any deviation is a
+protocol violation: the worker is killed and the episode is an `agent_error`. The agent also
+returns the predictions it scored itself, and the host collects them in `prediction_log` (the
+docker backend leaves them in `DockerBackend.last_prediction_log` after a run). **Those records
+are agent-reported**: the host does not know the agent's state space and cannot recompute the
+error, so a hostile agent can invent them. Treat them as self-assessed. The wire format and the
+compatibility rules are documented in `provingground.worker`.
 
 What the adapter does, per episode:
 

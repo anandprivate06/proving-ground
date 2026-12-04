@@ -104,8 +104,11 @@ def cmd_run(args: argparse.Namespace) -> int:
         if not args.docker_image:
             print("error: --backend docker needs --docker-image", file=sys.stderr)
             return 2
-        if args.adapter not in (None, "gymnasium-policy"):
-            print("error: the docker backend runs gymnasium-policy agents only", file=sys.stderr)
+        if args.adapter not in (None, "gymnasium-policy", "world-model"):
+            print(
+                "error: the docker backend runs gymnasium-policy and world-model agents only",
+                file=sys.stderr,
+            )
             return 2
         backend = DockerBackend(args.docker_image, DockerLimits(timeout_s=args.docker_timeout))
         sc: dict[str, Any] = dict(
@@ -114,6 +117,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 loaded.suite,
                 agent_path=args.agent,
                 agent_name=args.agent_name,
+                adapter=args.adapter or "gymnasium-policy",
                 suite_hash=loaded.sha256,
                 seed=args.seed,
                 episodes=args.episodes,

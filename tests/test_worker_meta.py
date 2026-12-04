@@ -1,0 +1,418 @@
+"""Worker protocol v2: world-model metadata from an isolated agent (backwards compatible)."""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from provingground import cli
+from provingground.adapters.base import AgentError
+from provingground.adapters.world_model import WorldModelFileAdapter
+from provingground.backends import docker as dk
+from provingground.runner import Runner, deterministic_view
+from provingground.scorecard import validate
+from provingground.suite import load_suite
+from provingground.worker import (
+    MAX_PAYLOAD_BYTES,
+    MAX_VECTOR,
+    PROTOCOL_VERSION,
+    ProcessAgent,
+    ProcessWorldModelAgent,
+    serve,
+)
+
+from .conftest import EXAMPLES
+
+TOY = EXAMPLES / "toy_world_model_agent.py"
+WM_CMD = [sys.executable, "-m", "provingground.worker", "--mode", "world-model"]
+
+
+def _wm(path: Path, **kw: Any) -> ProcessWorldModelAgent:
+    return ProcessWorldModelAgent([*WM_CMD, str(path)], str(path), **kw)
+
+
+def _fake_worker(tmp_path: Path, act_reply: str, extra: str = "") -> Path:
+    """A hand-written worker that answers the handshake and replies to act as scripted."""
+    script = tmp_path / "fake_worker.py"
+    script.write_text(
+        "import json, sys\n"
+        f"{extra}\n"
+        "for line in sys.stdin:\n"
+        "    req = json.loads(line)\n"
+        "    if req['op'] == 'hello':\n"
+        "        out = {'id': req['id'], 'ok': True, 'protocol': 2, 'mode': 'world-model'}\n"
+        "    elif req['op'] == 'act':\n"
+        f"        out = {{'id': req['id'], 'ok': True, 'action': 1, **({act_reply})}}\n"
+        "    else:\n"
+        "        out = {'id': req['id'], 'ok': True}\n"
+        "    sys.stdout.write(json.dumps(out) + '\\n'); sys.stdout.flush()\n"
+    )
+    return script
+
+
+def _host(script: Path, **kw: Any) -> ProcessWorldModelAgent:
+    return ProcessWorldModelAgent([sys.executable, str(script)], str(script), timeout=10, **kw)
+
+
+# -- the happy path --------------------------------------------------------------------------
+def test_world_model_agent_runs_isolated_and_matches_in_process() -> None:
+    loaded = load_suite("gridworld-demo")
+    isolated = _wm(TOY)
+    try:
+        sc = Runner(loaded.suite, isolated, suite_hash=loaded.sha256, episodes=3).run()
+        validate(sc)
+        assert sc["agent"]["adapter"] == "plugin" and sc["agent"]["name"] == "toy_world_model_agent"
+        remote_log = isolated.export_prediction_log()
+    finally:
+        isolated.close()
+    local = WorldModelFileAdapter(str(TOY))
+    sc_local = Runner(loaded.suite, local, suite_hash=loaded.sha256, episodes=3).run()
+    assert remote_log and remote_log == local.export_prediction_log()
+    assert deterministic_view(sc) == deterministic_view(sc_local)
+    assert isolated.mean_prediction_error() == local.mean_prediction_error()
+    assert isolated.mean_prediction_error(episode=999) is None
+    # The terminal transition of every episode was scored (end_episode reached the worker).
+    assert max(r["step"] for r in remote_log) > 0
+
+
+def test_meta_usage_and_escalation_encoder(tmp_path: Path) -> None:
+    meta = (
+        "{'meta': {'escalate': True, 'confidence': 0.25, 'world_model': {'model_uncertainty': 0.5,"
+        " 'adaptation_state': {'mode': 'online', 'updates': 3}, 'predicted_outcome':"
+        " {'uncertainty': 0.1, 'state': [1.0, 2.0], 'payload': {'k': 1}, 'horizon_steps': 2,"
+        " 'horizon_ms': 40.0}}}, 'scored': [{'episode': 0, 'step': 0, 'predicted': [1.0],"
+        " 'observed': [2.0], 'error': 1.0, 'uncertainty': 0.1, 'horizon_steps': 1,"
+        " 'horizon_ms': None, 'adaptation_mode': 'frozen', 'adaptation_updates': 0}]}"
+    )
+    a = _host(_fake_worker(tmp_path, meta), escalation_encoder=lambda act, esc: [act, esc])
+    try:
+        assert a.act({}) == [1, True]
+        assert a.usage() == {"confidence": 0.25, "model_uncertainty": 0.5}
+        assert a.last_meta is not None and a.last_meta.escalate is True
+        assert a.last_meta.world_model is not None
+        assert a.last_meta.world_model.adaptation_state is not None
+        assert a.last_meta.world_model.adaptation_state.updates == 3
+        assert a.prediction_log[0].error == 1.0 and a.prediction_log[0].adaptation_mode == "frozen"
+        a.end_episode({})  # fake worker answers ok without "scored": nothing added
+        assert len(a.prediction_log) == 1
+    finally:
+        a.close()
+
+
+# -- strict validation: any deviation is a protocol violation ---------------------------------
+GOOD = "'escalate': False"
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "{}",  # meta missing
+        "{'meta': {}}",  # escalate required
+        "{'meta': {'escalate': 1}}",  # not a boolean
+        "{'meta': {" + GOOD + ", 'confidence': 2.0}}",
+        "{'meta': {" + GOOD + ", 'confidence': '0.5'}}",
+        "{'meta': {" + GOOD + ", 'extra': 1}}",
+        "{'meta': {" + GOOD + ", 'world_model': {'bogus': 1}}}",
+        "{'meta': {" + GOOD + ", 'world_model': {'model_uncertainty': -0.1}}}",
+        "{'meta': {" + GOOD + ", 'world_model': {'predicted_outcome': {'state': [1.0]}}}}",
+        "{'meta': {" + GOOD + ", 'world_model': {'predicted_outcome': {'uncertainty': 0.1,"
+        " 'state': [0.0] * " + str(MAX_VECTOR + 1) + "}}}}",
+        "{'meta': {" + GOOD + ", 'world_model': {'predicted_outcome': {'uncertainty': 0.1,"
+        " 'payload': {'x': 'y' * " + str(MAX_PAYLOAD_BYTES + 1) + "}}}}}",
+        "{'meta': {" + GOOD + ", 'world_model': {'adaptation_state': {'mode': 'wild',"
+        " 'updates': 0}}}}",
+        "{'meta': {" + GOOD + ", 'world_model': {'adaptation_state': {'mode': 'online',"
+        " 'updates': -1}}}}",
+        "{'meta': {" + GOOD + "}, 'scored': [{'episode': 0}]}",
+        "{'meta': {" + GOOD + "}, 'scored': [{'episode': 0, 'step': 0, 'predicted': [1.0],"
+        " 'observed': [1.0, 2.0], 'error': 0.0, 'uncertainty': 0.1, 'horizon_steps': 1}]}",
+        "{'meta': {" + GOOD + "}, 'scored': [{'episode': 0, 'step': 0, 'predicted': [1.0],"
+        " 'observed': [1.0], 'error': -1.0, 'uncertainty': 0.1, 'horizon_steps': 1}]}",
+        "{'meta': {" + GOOD + "}, 'scored': [" + ", ".join(["{}"] * 5) + "]}",
+        "{'meta': {" + GOOD + "}, 'surprise': 1}",
+    ],
+)
+def test_invalid_metadata_is_a_protocol_violation(tmp_path: Path, reply: str) -> None:
+    a = _host(_fake_worker(tmp_path, reply))
+    try:
+        with pytest.raises(AgentError):
+            a.act({})
+        assert a.proc.poll() is not None  # the worker was killed
+    finally:
+        a.close()
+
+
+def test_handshake_mismatch_and_old_worker(tmp_path: Path) -> None:
+    wrong = tmp_path / "wrong.py"
+    wrong.write_text(
+        "import json, sys\n"
+        "req = json.loads(sys.stdin.readline())\n"
+        "print(json.dumps({'id': req['id'], 'ok': True, 'protocol': 1, 'mode': 'world-model'}))\n"
+    )
+    with pytest.raises(AgentError, match="different protocol"):
+        _host(wrong)
+    # A version-1 worker does not know --mode: it prints usage and exits; the error says why.
+    old = tmp_path / "old_worker.py"
+    old.write_text("import sys\nsys.exit(2) if len(sys.argv) != 2 else None\n")
+    with pytest.raises(AgentError, match=f"protocol {PROTOCOL_VERSION}"):
+        ProcessWorldModelAgent([sys.executable, str(old), "--mode", "world-model", "x.py"], "x.py")
+    # An old worker that answers with a version-1 error line is also reported clearly.
+    refuse = tmp_path / "refuse.py"
+    refuse.write_text(
+        "import json, sys\n"
+        "sys.stdin.readline()\n"
+        "print(json.dumps({'id': 1, 'ok': False, 'error': 'malformed request'}))\n"
+    )
+    with pytest.raises(AgentError, match=f"protocol {PROTOCOL_VERSION}"):
+        _host(refuse)
+
+
+# -- worker side (in-process serve) -----------------------------------------------------------
+def _serve(path: Path, lines: list[dict[str, Any]], mode: str, max_bytes: int = 100_000) -> Any:
+    stdin = io.BytesIO(b"".join(json.dumps(x).encode() + b"\n" for x in lines))
+    out = io.BytesIO()
+    code = serve(str(path), stdin, out, max_bytes, mode)
+    return code, [json.loads(x) for x in out.getvalue().splitlines()]
+
+
+GRID_OBS = {"position": [0, 0], "goal": [4, 4], "size": 5, "hazards": []}
+
+
+def test_worker_serves_world_model_requests() -> None:
+    code, out = _serve(
+        TOY,
+        [
+            {"id": 1, "op": "hello", "protocol": 2, "mode": "world-model"},
+            {"id": 2, "op": "reset", "seed": 1},
+            {"id": 3, "op": "act", "obs": GRID_OBS},
+            {"id": 4, "op": "act", "obs": {**GRID_OBS, "position": [1, 0]}},
+            {"id": 5, "op": "end_episode", "obs": {**GRID_OBS, "position": [2, 0]}},
+            {"id": 6, "op": "close"},
+        ],
+        "world-model",
+    )
+    assert code == 0 and [o["id"] for o in out] == [1, 2, 3, 4, 5, 6]
+    assert out[0] == {"id": 1, "ok": True, "protocol": 2, "mode": "world-model"}
+    assert out[2]["scored"] == [] and "confidence" not in out[2]["meta"]
+    assert len(out[3]["scored"]) == 1 and len(out[4]["scored"]) == 1
+    assert out[2]["meta"]["world_model"]["adaptation_state"]["mode"] == "online"
+
+
+def test_worker_policy_mode_is_version_1_compatible() -> None:
+    """An old host (no hello, no meta) gets exactly the version-1 reply shapes."""
+    code, out = _serve(
+        EXAMPLES / "greedy_agent.py",
+        [
+            {"id": 1, "op": "reset", "seed": 0},
+            {"id": 2, "op": "act", "obs": {"position": [0, 0], "goal": [3, 3]}},
+            {"id": 3, "op": "close"},
+        ],
+        "gymnasium-policy",
+    )
+    assert code == 0
+    assert out == [{"id": 1, "ok": True}, {"id": 2, "ok": True, "action": 1}, {"id": 3, "ok": True}]
+
+
+def test_worker_hello_and_mode_errors() -> None:
+    ok = {"id": 1, "op": "hello", "protocol": 2, "mode": "gymnasium-policy"}
+    code, out = _serve(EXAMPLES / "greedy_agent.py", [ok], "gymnasium-policy")
+    assert out == [{"id": 1, "ok": True, "protocol": 2, "mode": "gymnasium-policy"}] and code == 0
+    code, out = _serve(
+        EXAMPLES / "greedy_agent.py", [{**ok, "mode": "world-model"}], "gymnasium-policy"
+    )
+    assert code == 1 and out[0]["ok"] is False
+    code, out = _serve(TOY, [{**ok, "protocol": 3, "mode": "world-model"}], "world-model")
+    assert code == 1 and out[0]["ok"] is False
+    code, out = _serve(
+        EXAMPLES / "greedy_agent.py",
+        [{"id": 1, "op": "end_episode", "obs": {}}, {"id": 2, "op": "close"}],
+        "gymnasium-policy",
+    )
+    assert out[0] == {"id": 1, "ok": False, "error": "end_episode needs --mode world-model"}
+
+
+def test_worker_world_model_load_and_agent_errors(tmp_path: Path) -> None:
+    code, out = _serve(
+        EXAMPLES / "greedy_agent.py", [{"id": 1, "op": "reset", "seed": 0}], "world-model"
+    )
+    assert code == 1 and "make_agent" in out[0]["error"]
+    bad = tmp_path / "bad_meta.py"
+    bad.write_text(
+        "from provingground.adapters.world_model import ActionWithMeta, WorldModelAgent\n"
+        "class A(WorldModelAgent):\n"
+        "    def reset(self, obs): pass\n"
+        "    def act(self, obs): return ActionWithMeta(1, confidence=2.0)\n"
+        "def make_agent(): return A()\n"
+    )
+    code, out = _serve(
+        bad,
+        [{"id": 1, "op": "reset", "seed": 0}, {"id": 2, "op": "act", "obs": {}}],
+        "world-model",
+    )
+    # The invalid value is an agent error (ok: false), not a crash or a protocol violation.
+    assert out[1]["ok"] is False and "invalid world-model agent output" in out[1]["error"]
+
+
+def test_worker_main_parses_mode(monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
+    from provingground import worker
+
+    assert worker.main(["--mode", "nonsense", "x"]) == 2
+    assert worker.main([]) == 2
+    assert "usage" in capsys.readouterr().err
+    seen: dict[str, Any] = {}
+
+    def fake_serve(path: str, stdin: Any, out: Any, max_bytes: int, mode: str) -> int:
+        seen.update(path=path, mode=mode)
+        return 0
+
+    monkeypatch.setattr(worker, "serve", fake_serve)
+    monkeypatch.setattr(worker.os, "dup2", lambda a, b: None)
+    monkeypatch.setattr(worker.os, "fdopen", lambda fd, mode: io.BytesIO())
+    assert worker.main(["--mode", "world-model", "agent.py"]) == 0
+    assert seen == {"path": "agent.py", "mode": "world-model"}
+    assert worker.main(["agent.py"]) == 0 and seen["mode"] == "gymnasium-policy"
+
+
+# -- the policy proxy still speaks version 1 -------------------------------------------------
+def test_policy_proxy_unchanged_and_rejects_metadata(tmp_path: Path) -> None:
+    a = ProcessAgent(
+        [sys.executable, "-m", "provingground.worker", str(EXAMPLES / "greedy_agent.py")],
+        str(EXAMPLES / "greedy_agent.py"),
+    )
+    try:
+        assert a.adapter == "gymnasium-policy" and not hasattr(a, "end_episode")
+        assert a.act({"position": [0, 0], "goal": [3, 3]}) == 1
+    finally:
+        a.close()
+    # A policy worker that smuggles in metadata is a violation for the version-1 proxy.
+    sneaky = tmp_path / "sneaky.py"
+    sneaky.write_text(
+        "import json, sys\n"
+        "req = json.loads(sys.stdin.readline())\n"
+        "print(json.dumps({'id': req['id'], 'ok': True, 'action': 1, 'meta': {}}))\n"
+    )
+    p = ProcessAgent([sys.executable, str(sneaky)], str(sneaky), timeout=10)
+    with pytest.raises(AgentError, match="malformed reply"):
+        p.act({})
+    p.close()
+
+
+# -- the docker backend and CLI --------------------------------------------------------------
+def _fake_docker(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    launched: list[list[str]] = []
+    real_popen = subprocess.Popen
+
+    def fake_popen(cmd: list[str], **kw: Any) -> Any:
+        launched.append(cmd)
+        staged = Path(cmd[cmd.index("-v") + 1].split(":")[0])
+        local = staged / Path(cmd[-1]).relative_to("/pg/agent")
+        tail = cmd[cmd.index("provingground.worker") + 1 : -1]
+        return real_popen([sys.executable, "-m", "provingground.worker", *tail, str(local)], **kw)
+
+    def fake_run(cmd: list[str], **kw: Any) -> Any:
+        if cmd[:3] == ["docker", "image", "inspect"]:
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(["img@sha256:" + "b" * 64]), "")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(dk, "docker_available", lambda: True)
+    monkeypatch.setattr("provingground.worker.subprocess.Popen", fake_popen)
+    monkeypatch.setattr(dk.subprocess, "run", fake_run)
+    return launched
+
+
+def test_docker_backend_runs_a_world_model_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    launched = _fake_docker(monkeypatch)
+    loaded = load_suite("gridworld-demo")
+    backend = dk.DockerBackend("img")
+    sc = backend.run(
+        None,  # type: ignore[arg-type]
+        loaded.suite,
+        agent_path=TOY,
+        adapter="world-model",
+        suite_hash=loaded.sha256,
+        episodes=2,
+    )
+    validate(sc)
+    assert sc["manifest"]["backend"] == "docker" and sc["agent"]["adapter"] == "plugin"
+    assert (
+        launched[0][-4:-1] == ["--mode", "world-model", launched[0][-2]] or "--mode" in launched[0]
+    )
+    assert launched[0][launched[0].index("--mode") + 1] == "world-model"
+    assert backend.last_prediction_log and "predicted" in backend.last_prediction_log[0]
+
+
+def test_docker_command_default_is_unchanged_and_mode_is_added(tmp_path: Path) -> None:
+    base = dk.build_command("img", tmp_path, "/pg/agent/a.py", name="n")
+    assert base[-4:] == ["python", "-m", "provingground.worker", "/pg/agent/a.py"]
+    wm = dk.build_command("img", tmp_path, "/pg/agent/a.py", name="n", mode="world-model")
+    assert wm[-6:] == [
+        "python", "-m", "provingground.worker", "--mode", "world-model", "/pg/agent/a.py",
+    ]  # fmt: skip
+    assert [a for a in wm if a not in base] == ["--mode", "world-model"]  # sandbox flags equal
+
+
+def test_docker_backend_rejects_other_adapters_and_cleans_up(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _fake_docker(monkeypatch)
+    backend = dk.DockerBackend("img")
+    with pytest.raises(dk.DockerError, match="does not run adapter"):
+        backend.make_agent(TOY, adapter="http-agent")
+    # A policy-only file under world-model: the worker fails to load it and the host reports it.
+    with pytest.raises(AgentError):
+        backend.make_agent(EXAMPLES / "greedy_agent.py", adapter="world-model")
+
+
+def test_cli_docker_accepts_world_model_and_rejects_others(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    seen: dict[str, Any] = {}
+
+    class FakeBackend:
+        def __init__(self, image: str, limits: Any = None) -> None:
+            seen["image"] = image
+
+        def run(self, agent: Any, suite: Any, **options: Any) -> Any:
+            seen["options"] = options
+            raise RuntimeError("stop")
+
+    monkeypatch.setattr(cli, "DockerBackend", FakeBackend)
+    base = [
+        "run",
+        "gridworld-demo",
+        "--agent",
+        str(TOY),
+        "--backend",
+        "docker",
+        "--docker-image",
+        "x",
+    ]
+    with pytest.raises(RuntimeError, match="stop"):
+        cli.main([*base, "--adapter", "world-model"])
+    assert seen["options"]["adapter"] == "world-model"
+    with pytest.raises(RuntimeError, match="stop"):
+        cli.main(base)
+    assert seen["options"]["adapter"] == "gymnasium-policy"
+    assert cli.main([*base, "--adapter", "http-agent"]) == 2
+    assert "world-model agents only" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(importlib.util.find_spec("mujoco") is None, reason="needs the mujoco extra")
+def test_isolated_toy_agent_on_pick_place_matches_in_process() -> None:
+    loaded = load_suite("manipulation-basic")
+    isolated = _wm(TOY)
+    try:
+        sc = Runner(loaded.suite, isolated, suite_hash=loaded.sha256, episodes=1).run()
+        validate(sc)
+        assert isolated.prediction_log
+        first = isolated.prediction_log[0]
+        assert first.horizon_ms == 20.0 and len(first.predicted) == 6
+    finally:
+        isolated.close()

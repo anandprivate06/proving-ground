@@ -30,7 +30,7 @@ from typing import Any
 from provingground.core import Agent, Backend, Suite
 from provingground.runner import Runner
 from provingground.suite import refuse_holdout
-from provingground.worker import ProcessAgent
+from provingground.worker import ProcessAgent, ProcessWorldModelAgent
 
 
 class DockerError(RuntimeError):
@@ -96,8 +96,14 @@ def build_command(
     *,
     limits: DockerLimits = DockerLimits(),
     name: str | None = None,
+    mode: str | None = None,
 ) -> list[str]:
-    """The exact ``docker run`` argument list (no shell involved)."""
+    """The exact ``docker run`` argument list (no shell involved).
+
+    ``mode`` is ``None`` (the default, the version-1 command) or ``"world-model"``, which adds
+    ``--mode world-model`` for the version-2 worker protocol.
+    """
+    worker = ["--mode", mode] if mode else []
     return [
         "docker", "run", "--rm", "-i",
         "--name", name or f"pg-{uuid.uuid4().hex[:12]}",
@@ -114,7 +120,7 @@ def build_command(
         "-e", "PYTHONDONTWRITEBYTECODE=1",
         "-v", f"{staged_dir.resolve()}:/pg/agent:ro",
         image,
-        "python", "-m", "provingground.worker", agent_in_container,
+        "python", "-m", "provingground.worker", *worker, agent_in_container,
     ]  # fmt: skip
 
 
@@ -139,31 +145,64 @@ class DockerBackend(Backend):
     def __init__(self, image: str, limits: DockerLimits | None = None) -> None:
         self.image = image
         self.limits = limits or DockerLimits()
+        self.last_prediction_log: list[dict[str, Any]] = []
 
-    def make_agent(self, agent_path: Path, name: str | None = None) -> ProcessAgent:
-        """Start the sandboxed worker container and return the host-side proxy."""
+    def make_agent(
+        self, agent_path: Path, name: str | None = None, adapter: str = "gymnasium-policy"
+    ) -> ProcessAgent:
+        """Start the sandboxed worker container and return the host-side proxy.
+
+        ``adapter`` is ``gymnasium-policy`` (an ``act``/``reset`` file, protocol 1) or
+        ``world-model`` (a ``make_agent()`` file, protocol 2, needs an image whose worker
+        speaks it).
+        """
+        if adapter not in {"gymnasium-policy", "world-model"}:
+            raise DockerError(f"the docker backend does not run adapter {adapter!r}")
         if not docker_available():
             raise DockerError("docker is not available")
         staged = Path(tempfile.mkdtemp(prefix="pg-agent-"))
         container = f"pg-{uuid.uuid4().hex[:12]}"
         inner = stage_agent(Path(agent_path), staged)
-        cmd = build_command(self.image, staged, inner, limits=self.limits, name=container)
+        world_model = adapter == "world-model"
+        cmd = build_command(
+            self.image,
+            staged,
+            inner,
+            limits=self.limits,
+            name=container,
+            mode="world-model" if world_model else None,
+        )
 
         def cleanup() -> None:
             subprocess.run(["docker", "rm", "-f", container], capture_output=True, check=False)
             shutil.rmtree(staged, ignore_errors=True)
 
-        return ProcessAgent(
-            cmd, str(agent_path), name=name, timeout=self.limits.call_timeout_s, on_close=cleanup
-        )
+        cls = ProcessWorldModelAgent if world_model else ProcessAgent
+        try:
+            return cls(
+                cmd,
+                str(agent_path),
+                name=name,
+                timeout=self.limits.call_timeout_s,
+                on_close=cleanup,
+            )
+        except BaseException:
+            cleanup()
+            raise
 
     def run(self, agent: Agent, suite: Suite, **options: Any) -> Mapping[str, Any]:
-        """Options: ``agent_path`` (required), ``agent_name``; the rest go to the Runner.
+        """Options: ``agent_path`` (required), ``agent_name``, ``adapter`` (``gymnasium-policy``,
+        the default, or ``world-model``); the rest go to the Runner. After a world-model run
+        the agent-reported prediction log is in :attr:`last_prediction_log`.
 
         The ``agent`` argument is ignored: the agent is loaded inside the container.
         """
         refuse_holdout(suite)
-        proxy = self.make_agent(Path(options.pop("agent_path")), options.pop("agent_name", None))
+        proxy = self.make_agent(
+            Path(options.pop("agent_path")),
+            options.pop("agent_name", None),
+            options.pop("adapter", "gymnasium-policy"),
+        )
         timer = threading.Timer(self.limits.timeout_s, proxy.close)
         timer.start()
         try:
@@ -176,4 +215,6 @@ class DockerBackend(Backend):
             ).run()
         finally:
             timer.cancel()
+            if isinstance(proxy, ProcessWorldModelAgent):
+                self.last_prediction_log = proxy.export_prediction_log()
             proxy.close()
