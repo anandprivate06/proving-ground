@@ -605,3 +605,138 @@ def test_staged_copy_must_match_the_source(monkeypatch: pytest.MonkeyPatch, tmp_
     monkeypatch.setattr(dk, "stage_agent", tampering_stage)
     with pytest.raises(dk.DockerError, match="differs from the source"):
         dk.DockerBackend("img").make_agent(TOY, adapter="world-model")
+
+
+def _sai_view(runner: Runner) -> list[tuple[Any, Any, Any]]:
+    assert runner.trace is not None
+    return [
+        (m.get("sai_version"), m.get("world_model"), m.get("escalation_flag"))
+        for m in runner.trace.messages
+    ]
+
+
+def test_isolated_world_model_run_keeps_sai_fields_like_in_process() -> None:
+    """Regression: the host proxy dropped world_model / escalation_flag, so isolated runs traced
+    sai_version 0.1 and left the adaptation prediction/escalation fields null."""
+    loaded = load_suite("humanoid-adaptation")
+
+    def run(agent: Any) -> tuple[dict[str, Any], Runner]:
+        r = Runner(
+            loaded.suite,
+            agent,
+            suite_hash=loaded.sha256,
+            episodes=1,
+            trace=True,
+            shift_nonce="a" * 32,  # the ladder draws its shifts from the nonce
+        )
+        return r.run(), r
+
+    local_sc, local_r = run(WorldModelFileAdapter(str(TOY)))
+    isolated = _wm(TOY)
+    try:
+        iso_sc, iso_r = run(isolated)
+    finally:
+        isolated.close()
+    validate(iso_sc)
+    iso_view, local_view = _sai_view(iso_r), _sai_view(local_r)
+    assert iso_view == local_view
+    assert any(v[0] == "0.2" and v[1] is not None for v in iso_view)
+    assert any(v[2] is not None for v in iso_view)
+    iso_overall = iso_sc["adaptation"]["overall"]
+    levels = iso_overall["levels"]
+    for key in ("prediction_error", "escalation_on_failure", "escalation_on_success"):
+        assert any(lv.get(key) is not None for lv in levels), key
+    assert iso_overall == local_sc["adaptation"]["overall"]
+    assert iso_sc["manifest"]["trace"]["sai_level"] == local_sc["manifest"]["trace"]["sai_level"]
+    assert iso_sc["manifest"]["trace"].get("sai_wm") == local_sc["manifest"]["trace"].get("sai_wm")
+
+
+def test_scorecard_agent_hash_is_the_verified_staged_hash(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Editing the source file mid-run must not change the fingerprint the Scorecard records."""
+    _fake_docker(monkeypatch)
+    src = tmp_path / "toy_world_model_agent.py"
+    src.write_text(TOY.read_text())
+    original = dk.hash_path(src)
+    proxy = dk.DockerBackend("img").make_agent(src, adapter="world-model")
+    try:
+        src.write_text(src.read_text() + "\n# edited mid-run\n")
+        assert dk.hash_path(src) != original
+        assert proxy.fingerprint() == original
+    finally:
+        proxy.close()
+
+
+def test_staging_dir_is_removed_on_early_failures(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _fake_docker(monkeypatch)
+    made: list[Path] = []
+    real_mkdtemp = dk.tempfile.mkdtemp
+
+    def spy(*a: Any, **kw: Any) -> str:
+        d = real_mkdtemp(*a, **kw)
+        made.append(Path(d))
+        return d
+
+    monkeypatch.setattr(dk.tempfile, "mkdtemp", spy)
+    backend = dk.DockerBackend("img")
+    # a missing agent
+    with pytest.raises(dk.DockerError, match="not found"):
+        backend.make_agent(tmp_path / "missing.py", adapter="world-model")
+    # a symlink is refused before anything is hashed
+    link = tmp_path / "link.py"
+    link.symlink_to(TOY)
+    hashed: list[Path] = []
+    real_hash = dk.hash_path
+    monkeypatch.setattr(dk, "hash_path", lambda p: (hashed.append(p), real_hash(p))[1])
+    with pytest.raises(dk.DockerError, match="symlink"):
+        backend.make_agent(link, adapter="world-model")
+    assert not hashed
+
+    # a failure while making the copy readable
+    def boom(_staged: Path) -> None:
+        raise OSError("chmod failed")
+
+    monkeypatch.setattr(dk, "make_readable_in_container", boom)
+    with pytest.raises(OSError, match="chmod failed"):
+        backend.make_agent(TOY, adapter="world-model")
+    assert len(made) == 3 and not any(d.exists() for d in made)
+
+
+def test_hash_path_raises_on_a_missing_path(tmp_path: Path) -> None:
+    from provingground.adapters.base import hash_path
+
+    with pytest.raises(FileNotFoundError):
+        hash_path(tmp_path / "nope")
+
+
+def test_make_readable_sanitises_subdirectories_before_opening_the_root(tmp_path: Path) -> None:
+    import os
+    import stat
+
+    root = tmp_path / "r"
+    (root / "a" / "b").mkdir(parents=True)
+    for d in (root, root / "a", root / "a" / "b"):
+        os.chmod(d, 0o777 | stat.S_ISVTX)
+    order: list[str] = []
+    real_chmod = os.chmod
+    monkey = pytest.MonkeyPatch()
+    monkey.setattr(os, "chmod", lambda p, m, **kw: (order.append(str(p)), real_chmod(p, m))[1])
+    try:
+        dk.make_readable_in_container(root)
+    finally:
+        monkey.undo()
+    assert order == [str(root / "a" / "b"), str(root / "a"), str(root)]
+
+
+def test_world_model_replies_may_not_carry_v1_sai_or_usage_keys(tmp_path: Path) -> None:
+    import jsonschema
+
+    from provingground.worker import WORLD_MODEL_RESPONSE_SCHEMA
+
+    v = jsonschema.Draft202012Validator(WORLD_MODEL_RESPONSE_SCHEMA)
+    assert not v.is_valid({"id": 1, "ok": True, "sai": {}})
+    assert not v.is_valid({"id": 1, "ok": True, "usage": {"x": 1}})
+    assert v.is_valid({"id": 1, "ok": True})

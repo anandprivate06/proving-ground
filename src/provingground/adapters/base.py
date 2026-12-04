@@ -20,6 +20,8 @@ class AgentError(RuntimeError):
 def hash_path(path: Path) -> str:
     """sha256 of a file, or of a directory (sorted relative paths + contents)."""
     h = hashlib.sha256()
+    if not path.exists():
+        raise FileNotFoundError(f"cannot hash a missing path: {path}")
     if path.is_file():
         h.update(path.read_bytes())
         return h.hexdigest()

@@ -139,6 +139,8 @@ def test_stage_agent_rejects_symlinks(tmp_path: Path) -> None:
     assert list(dest.iterdir()) == []
 
 
+# Note: tests/test_worker_meta.py has smaller tests of the same two behaviours (mode stripping and
+# the staged-hash check); these are the fuller regression versions. Both are kept on purpose.
 def _modes(root: Path) -> dict[str, int]:
     import os
     import stat

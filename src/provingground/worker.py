@@ -71,6 +71,7 @@ from provingground.adapters.world_model import (
     PredictionRecord,
     WorldModelAdapter,
     rms_error,
+    to_sai_v02,
 )
 from provingground.core import Action, Observation
 
@@ -223,7 +224,9 @@ RESPONSE_SCHEMA: dict[str, Any] = {
 WORLD_MODEL_RESPONSE_SCHEMA = {
     **RESPONSE_SCHEMA,
     "properties": {
-        **RESPONSE_SCHEMA["properties"],
+        # Version-2 replies carry ``meta``/``scored`` instead of the version-1 ``sai``/``usage``
+        # keys, so those two are refused here rather than silently ignored.
+        **{k: v for k, v in RESPONSE_SCHEMA["properties"].items() if k not in ("sai", "usage")},
         "protocol": {"type": "integer"},
         "mode": {"enum": list(MODES)},
         "meta": META_SCHEMA,
@@ -299,11 +302,12 @@ def serve(
     def new_scored() -> list[dict[str, Any]]:
         nonlocal sent_scored
         assert wm is not None
-        fresh = wm.export_prediction_log()[sent_scored:]
+        fresh = wm.prediction_log[sent_scored:]  # a slice of the records, not a copy of the log
         sent_scored += len(fresh)
         # The host stamps episode and step itself.
-        return [{k: v for k, v in r.items() if k not in ("episode", "step")} for r in fresh][
-            -MAX_SCORED:
+        return [
+            {k: v for k, v in r.to_dict().items() if k not in ("episode", "step")}
+            for r in fresh[-MAX_SCORED:]
         ]
 
     validator = jsonschema.Draft202012Validator(REQUEST_SCHEMA)
@@ -418,6 +422,7 @@ class ProcessAgent(AgentAdapter):
         timeout: float = 30.0,
         max_bytes: int = DEFAULT_MAX_BYTES,
         on_close: Any = None,
+        source_hash: str | None = None,
     ) -> None:
         from pathlib import Path
 
@@ -427,6 +432,7 @@ class ProcessAgent(AgentAdapter):
         self.max_bytes = max_bytes
         self._validator = jsonschema.Draft202012Validator(RESPONSE_SCHEMA)
         self._on_close = on_close
+        self._source_hash = source_hash
         self.proc = subprocess.Popen(  # noqa: S603 - argument list, no shell
             list(command),
             stdin=subprocess.PIPE,
@@ -468,7 +474,9 @@ class ProcessAgent(AgentAdapter):
                 return
 
     def fingerprint(self) -> str:
-        return hash_path(self.agent_path)
+        """The verified hash given at construction (the bytes that were staged and run); only
+        without one is the source re-hashed, which a later edit could change."""
+        return self._source_hash or hash_path(self.agent_path)
 
     def _kill(self) -> None:
         if self.proc.poll() is None:
@@ -722,6 +730,13 @@ class ProcessWorldModelAgent(ProcessAgent):
         if mu is not None:
             usage["model_uncertainty"] = mu
         self._usage.update(usage)
+        # SAI v0.2, as the in-process adapter does: the runner validates and traces these.
+        sai: dict[str, Any] = {"escalation_flag": bool(meta.escalate)}
+        if wm is not None:
+            block = to_sai_v02(wm)
+            if block:
+                sai["world_model"] = block
+        self._set_sai_extension(sai)
         if self.escalation_encoder is not None:
             return self.escalation_encoder(meta.action, meta.escalate)
         return meta.action

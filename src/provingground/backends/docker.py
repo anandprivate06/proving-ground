@@ -103,7 +103,8 @@ def make_readable_in_container(staged: Path) -> None:
     lasts (see docs/security-model.md): use a single-tenant host.
     """
     no_write = ~(stat.S_IWGRP | stat.S_IWOTH | stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX)
-    for root, _dirs, files in os.walk(staged, followlinks=False):
+    # Bottom-up: a directory's contents are sanitised before the directory itself is opened up.
+    for root, _dirs, files in os.walk(staged, followlinks=False, topdown=False):
         mode = stat.S_IMODE(os.stat(root).st_mode)
         os.chmod(root, (mode | stat.S_IROTH | stat.S_IXOTH) & no_write)
         for name in files:
@@ -185,14 +186,18 @@ class DockerBackend(Backend):
             raise DockerError("docker is not available")
         staged = Path(tempfile.mkdtemp(prefix="pg-agent-"))
         container = f"pg-{uuid.uuid4().hex[:12]}"
-        source_hash = hash_path(Path(agent_path))
-        inner = stage_agent(Path(agent_path), staged)
-        make_readable_in_container(staged)
-        # The fingerprint recorded in the Scorecard is of the source; the container runs the
-        # staged copy, so check they are the same bytes before anything starts.
-        if hash_path(staged / Path(agent_path).name) != source_hash:
+        try:
+            # stage_agent rejects symlinks before anything is hashed or read.
+            inner = stage_agent(Path(agent_path), staged)
+            source_hash = hash_path(Path(agent_path))
+            make_readable_in_container(staged)
+            # The fingerprint recorded in the Scorecard is of the source; the container runs
+            # the staged copy, so check they are the same bytes before anything starts.
+            if hash_path(staged / Path(agent_path).name) != source_hash:
+                raise DockerError("the staged agent copy differs from the source")
+        except BaseException:
             shutil.rmtree(staged, ignore_errors=True)
-            raise DockerError("the staged agent copy differs from the source")
+            raise
         world_model = adapter == "world-model"
         cmd = build_command(
             self.image,
@@ -215,6 +220,7 @@ class DockerBackend(Backend):
                 name=name,
                 timeout=self.limits.call_timeout_s,
                 on_close=cleanup,
+                source_hash=source_hash,
             )
         except BaseException:
             cleanup()
