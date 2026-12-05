@@ -27,6 +27,11 @@ jobs:
       - run: uv run mypy src
       - run: uv run pytest --cov-fail-under=85
       - run: uv run python scripts/gen_schema_docs.py --check
+      - name: Re-certification demo (two policies on one suite, ADR-0024)
+        run: |
+          uv run pg run gridworld-shift --agent examples/random_agent.py --out /tmp/v1.json --no-trace
+          uv run pg run gridworld-shift --agent examples/greedy_agent.py --out /tmp/v2.json --no-trace
+          uv run pg recert /tmp/v1.json /tmp/v2.json --json /tmp/recert.json --md /tmp/recert.md --html /tmp/recert.html
   mujoco:
     # Robotics suites (manipulation-basic, locomotion-robustness) with the mujoco extra:
     # the full test suite plus one CLI run of each suite with its reference agent.

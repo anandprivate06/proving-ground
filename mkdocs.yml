@@ -51,6 +51,7 @@ nav:
   - Pilot playbook: pilots/playbook.md
   - Real-to-sim: real-to-sim.md
   - Sim-to-real loop (gap analysis): sim-to-real-loop.md
+  - Re-certification report: recert.md
   - Architecture: architecture.md
   - SAI v0.1:
       - Overview: sai/index.md
@@ -78,6 +79,7 @@ nav:
       - ROS 2 bridge config schema: reference/bridge.md
       - Capture bundle schema: reference/capture.md
       - Fault spec schema: reference/faults.md
+      - Re-certification report schema: reference/recert-report.md
       - Releasing: releasing.md
   - Project:
       - Roadmap: roadmap.md
