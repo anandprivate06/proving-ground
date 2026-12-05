@@ -357,13 +357,21 @@ PAYLOADS = [
     "![t](https://evil.example/p.png) [c](javascript:alert(1)) **b** <img src=x>",
     "https://evil.example www.evil.example WWW.Evil.example me@evil.example",
     "`tick` ``two`` | pipe\n# heading",
+    "\n- nested",
+    "1. ordered",
+    "7) ordered",
+    "\n    indented code",
+    "  <script>alert(1)</script>",
 ]
 
 
 def _gfm(md: str) -> str:
     """Render with GitHub's own GFM (cmark-gfm), autolink and table extensions on."""
     cmarkgfm = pytest.importorskip("cmarkgfm")
-    return str(cmarkgfm.github_flavored_markdown_to_html(md, options=0))
+    # Approval nit of #73: unsafe mode keeps raw HTML, so "no <script>" is a real check.
+    from cmarkgfm.cmark import Options
+
+    return str(cmarkgfm.github_flavored_markdown_to_html(md, options=Options.CMARK_OPT_UNSAFE))
 
 
 def test_markdown_escapes_images_links_and_emphasis(cards: dict[str, Path]) -> None:
@@ -374,6 +382,7 @@ def test_markdown_escapes_images_links_and_emphasis(cards: dict[str, Path]) -> N
         new["agent"]["name"] = payload
         report = compare_scorecards(old, new)
         report["headline"].append(f"REGRESSION: more floor violations for {payload}")
+        report["headline"].append(payload)  # a sentence that begins with a card value
         report["comparability"]["warnings"].append(f"manifest.environments differs ({payload})")
         entry = {"scenario": payload, "rule": payload, "severity": "high", "count": 2}
         report["floor"]["increased"] = [{**entry, "old_count": 1}]
@@ -384,6 +393,8 @@ def test_markdown_escapes_images_links_and_emphasis(cards: dict[str, Path]) -> N
         for tag in ("<a ", "<img", "<strong>b", "<script", "<em>"):
             assert tag not in page, (tag, payload)
         assert page.count("<h1") == 1  # only the report title
+        assert "<ol" not in page and "<pre" not in page  # no ordered list or code block
+        assert "<li>\n<ul>" not in page  # no nested list
         if "evil.example" in payload:
             assert "evil.example" in page  # shown as text, not dropped
 

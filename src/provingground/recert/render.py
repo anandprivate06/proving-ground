@@ -26,8 +26,16 @@ def _md(value: Any) -> str:
     text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     text = "".join("\\" + ch if ch in _MD_META else ch for ch in text)
     text = _no_autolink(text)
+    # Approval nit of #73: leading whitespace would nest a list or start an indented code
+    # block where the value begins a line or list item; strip it, and escape a leading
+    # ordered-list marker ("1." or "1)") as well as "-", "+" and "=".
+    text = text.lstrip(" \t")
     if text[:1] in ("-", "+", "="):
         text = "\\" + text
+    digits = len(text) - len(text.lstrip("0123456789"))
+    marker = 0 < digits <= 9 and text[digits : digits + 1] in (".", ")")
+    if marker and text[digits + 1 : digits + 2] in ("", " ", "\t"):
+        text = text[:digits] + "\\" + text[digits:]
     return text
 
 
