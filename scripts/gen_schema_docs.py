@@ -28,6 +28,10 @@ TARGETS = {
     ),
     "capture.v0.schema.json": ("reference/capture.md", "Capture bundle schema reference"),
     "faults.v0.schema.json": ("reference/faults.md", "Fault spec schema reference"),
+    "recert-report.v0.schema.json": (
+        "reference/recert-report.md",
+        "Re-certification report schema reference",
+    ),
     "vc/scorecard-credential.v1.schema.json": (
         "reference/scorecard-credential-v1.md",
         "Scorecard credential v1 schema reference",

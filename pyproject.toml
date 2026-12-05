@@ -68,6 +68,7 @@ dev = [
     "pre-commit>=3.7",
     "hypothesis>=6.170.27",
     "opentimestamps>=0.5,<0.6",
+    "cmarkgfm>=2025.10.22",
 ]
 docs = ["mkdocs-material>=9.5"]
 
@@ -87,6 +88,7 @@ packages = ["src/provingground"]
 "schema/bridge.v0.schema.json" = "provingground/schema/bridge.v0.schema.json"
 "schema/capture.v0.schema.json" = "provingground/schema/capture.v0.schema.json"
 "schema/faults.v0.schema.json" = "provingground/schema/faults.v0.schema.json"
+"schema/recert-report.v0.schema.json" = "provingground/schema/recert-report.v0.schema.json"
 
 [tool.ruff]
 line-length = 100
