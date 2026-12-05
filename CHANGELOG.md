@@ -12,6 +12,23 @@ All notable changes to this project are documented here. The format follows
 - ADR-0024 (Proposed): Scorecard diff / re-certification report: a comparability rule (suite, seed policy, embodiment, scene, faults, scoring and adaptation config, gate), per-dimension and per-level deltas (retention, calibration, safety and hard floor, tier), mixed Scorecard versions, signature status, JSON plus Markdown and HTML. Evidence, not certification.
 - Nothing was removed; no code, schema or Scorecard change.
 
+### Reference policies (ADR-0025; additive)
+- ADR-0025 records the licence and technical check of a candidate reference robot. Its code,
+  robot model and published weights are Apache-2.0, but its 3D meshes, which the collision
+  model needs, are CC BY-NC-SA 4.0. Decision: ship a mock until the conditions in the ADR are
+  met **[verify]**.
+- New `provingground.adapters.reference_policy`:
+  - `ReferencePolicySpec`: the observation length, action length and control rate. A real
+    policy must also give a pinned source, the sha256 of its weights and its licence.
+  - The `ReferencePolicy` protocol.
+  - `ReferencePolicyAgent`: the SAI wrapper. It checks shapes, falls back to a zero action
+    and sets `escalation_flag` on non-finite values, and reports no world model.
+  - `MockReferencePolicy`, a PD posture hold, with mocks for `Humanoid-v5`
+    (`humanoid-adaptation`) and `Ant-v5` (`locomotion-robustness`).
+- New `examples/reference_policy_agent.py` and docs page `docs/reference-policies.md`.
+- No new dependency; nothing changes for existing runs. The mock's gains are demo values
+  **[VALIDATE]**.
+
 ## [0.4.2] - 2026-12-04
 
 Highlights: a fixes release on top of 0.4.1 (additive). The fault-injection `subsystem` block's calibration uses only the confidence reported with the agent's first action, before the first `env.step` (issue #50, ADR-0016 amendment); HardwareBridge latch follow-ups from the #46 and #63 reviews (issues #52, #67); docs and tests cleanups (issues #51, #56, #58); the CI `mujoco` job timeout was raised. Every number is still a placeholder **[VALIDATE]**; Scorecards and tiers are evidence, not certification.

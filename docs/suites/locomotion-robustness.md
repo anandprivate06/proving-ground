@@ -59,3 +59,7 @@ gymnasium 1.4.0 / mujoco 4.1.0 on Linux x86-64 CPU (about 2.5 s wall time):
 Pooled perturbed success 0.76, ratio 0.76, verdict `pass`. Because the agent is open loop,
 `obs_noise` and `action_delay` mostly change the episode's start state rather than its
 decisions; a closed-loop agent will be affected differently.
+
+## Reference policy (mock)
+
+`pg run locomotion-robustness --agent examples/reference_policy_agent.py` runs the mock reference policy, a PD posture hold with no trained weights. See [Reference policies](../reference-policies.md). No real trained reference policy is included yet ([ADR-0025](../adr/0025-reference-robot-candidate-microduck.md)).
