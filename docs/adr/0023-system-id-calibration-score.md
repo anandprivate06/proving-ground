@@ -195,3 +195,18 @@ envelope per range; `suite_ref` values are used as given; signing reuses the `pg
 through a new `provingground.verify.sign_json_document`. Validated only on synthetic logs; no
 real-robot validation is claimed **[VALIDATE]**.
 
+## Amendment (5 Dec 2026): review of #72 (additive; the text above is kept)
+- **§2 intervals.** Wald intervals use the Student t quantile on `n - 3` degrees of freedom
+  instead of `z`; delta-method and profile-likelihood intervals are asymptotic. The delay
+  interval is quantised to whole samples, so the report widens it by half a sample on each side
+  (`delay.ci`) and keeps the grid set as `delay.grid_ci`.
+- **§2 friction.** `sgn(y)` means Coulomb friction only for velocity- or torque-like responses,
+  not for positions (`rad`, `deg`, `m`, `mm`; the report notes it). Friction is reported only
+  when the response is positive and negative in at least `MIN_ROWS` (5) rows each, otherwise the
+  constant `sgn(y)` column absorbs any offset; a negative `c` is flagged non-physical. The
+  "a outside (0, 1)" rule is unchanged.
+- **§4 zero-width envelope.** An envelope of zero width gives no width judgement: the status is
+  `contains`, whatever `over_wide_ratio` is.
+- **§6 limits.** Besides the caps listed, at most 50,000,000 rows x candidate delays per joint and
+  200,000,000 per report **[VALIDATE]**; a joint over a cap, or with a numerical overflow, is reported without a fit
+  and the rest of the report still builds.

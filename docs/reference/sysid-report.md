@@ -57,7 +57,7 @@ Output of `pg sysid fit` (ADR-0023, docs/system-id.md): per-joint actuator fits 
 | `components[].fit` | object | yes |  |
 | `components[].fit.available` | boolean | yes |  |
 | `components[].fit.reason` | string or null | yes |  |
-| `components[].fit.physical` | boolean or null | yes | true when 0 < a < 1; derived parameters are null otherwise. |
+| `components[].fit.physical` | boolean or null | yes | true when 0 < a < 1 and friction is not negative. With a outside (0, 1) every derived parameter is null; with negative friction only friction is null. |
 | `components[].fit.raw` | object or null | yes |  |
 | `components[].fit.raw.a` | number | yes |  |
 | `components[].fit.raw.b` | number | yes |  |
@@ -70,21 +70,26 @@ Output of `pg sysid fit` (ADR-0023, docs/system-id.md): per-joint actuator fits 
 | `components[].fit.parameters.strength.ci` | array (minItems `2`) | yes | Two-sided interval at `settings.confidence_level` (Wald / delta method; profile likelihood for the delay). |
 | `components[].fit.parameters.strength.unit` | string | no |  |
 | `components[].fit.parameters.strength.steps` | integer (minimum `0`) | no | Delay only: the delay in whole samples. |
+| `components[].fit.parameters.strength.grid_ci` | array (minItems `2`) | no | Delay only: the profile-likelihood interval on the whole-sample grid, before `ci` widens it by half a sample on each side. |
 | `components[].fit.parameters.friction` | object or null | no |  |
 | `components[].fit.parameters.friction.value` | number | yes | Fitted value. |
 | `components[].fit.parameters.friction.ci` | array (minItems `2`) | yes | Two-sided interval at `settings.confidence_level` (Wald / delta method; profile likelihood for the delay). |
 | `components[].fit.parameters.friction.unit` | string | no |  |
 | `components[].fit.parameters.friction.steps` | integer (minimum `0`) | no | Delay only: the delay in whole samples. |
+| `components[].fit.parameters.friction.grid_ci` | array (minItems `2`) | no | Delay only: the profile-likelihood interval on the whole-sample grid, before `ci` widens it by half a sample on each side. |
 | `components[].fit.parameters.delay` | object or null | yes |  |
 | `components[].fit.parameters.delay.value` | number | yes | Fitted value. |
 | `components[].fit.parameters.delay.ci` | array (minItems `2`) | yes | Two-sided interval at `settings.confidence_level` (Wald / delta method; profile likelihood for the delay). |
 | `components[].fit.parameters.delay.unit` | string | no |  |
 | `components[].fit.parameters.delay.steps` | integer (minimum `0`) | no | Delay only: the delay in whole samples. |
+| `components[].fit.parameters.delay.grid_ci` | array (minItems `2`) | no | Delay only: the profile-likelihood interval on the whole-sample grid, before `ci` widens it by half a sample on each side. |
 | `components[].fit.parameters.time_constant` | object or null | no |  |
 | `components[].fit.parameters.time_constant.value` | number | yes | Fitted value. |
 | `components[].fit.parameters.time_constant.ci` | array (minItems `2`) | yes | Two-sided interval at `settings.confidence_level` (Wald / delta method; profile likelihood for the delay). |
 | `components[].fit.parameters.time_constant.unit` | string | no |  |
 | `components[].fit.parameters.time_constant.steps` | integer (minimum `0`) | no | Delay only: the delay in whole samples. |
+| `components[].fit.parameters.time_constant.grid_ci` | array (minItems `2`) | no | Delay only: the profile-likelihood interval on the whole-sample grid, before `ci` widens it by half a sample on each side. |
+| `components[].fit.notes` | array | no | Why a parameter is null (friction not identifiable or negative) and model caveats (position units). |
 | `components[].errors` | object or null | yes | Fit error of the fitted model. |
 | `components[].errors.one_step_rmse` | number or null | yes |  |
 | `components[].errors.one_step_nrmse` | number or null | yes | RMSE / population std of the measured window. |

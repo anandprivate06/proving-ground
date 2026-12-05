@@ -101,7 +101,10 @@ def _short(value: object) -> str:
 def _number(value: object, what: str) -> float:
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise ActuatorLogError(f"{what} must be a number, got {_short(value)}")
-    out = float(value)
+    try:
+        out = float(value)
+    except OverflowError:
+        raise ActuatorLogError(f"{what} is too large") from None
     if not math.isfinite(out):
         raise ActuatorLogError(f"{what} must be finite")
     return out
@@ -254,6 +257,7 @@ def _parse_csv(raw: bytes) -> ActuatorLog:
     lines = _lines(raw)
     if not lines:
         raise ActuatorLogError("empty log")
+    # csv.field_size_limit is process-wide: it is set for this parse and restored after it.
     old_limit = csv.field_size_limit()
     csv.field_size_limit(MAX_LINE_BYTES)
     try:
@@ -262,7 +266,7 @@ def _parse_csv(raw: bytes) -> ActuatorLog:
         raise ActuatorLogError(f"malformed CSV: {exc}") from None
     finally:
         csv.field_size_limit(old_limit)
-    if tuple(rows[0]) != CSV_HEADER:
+    if not rows or tuple(rows[0]) != CSV_HEADER:
         raise ActuatorLogError(f"CSV header must be exactly {','.join(CSV_HEADER)}")
     b = _Builder()
     for i, row in enumerate(rows[1:], 2):
