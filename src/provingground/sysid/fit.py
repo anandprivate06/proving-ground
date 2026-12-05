@@ -40,7 +40,8 @@ MAX_DELAY_STEPS = 1000
 engineering limit [VALIDATE]."""
 MAX_FIT_WORK = 50_000_000
 """Largest ``rows x candidate delays`` per joint (about 15 s at the roughly 0.3 us each
-measured on an 8-vCPU Azure VM), a cost cap on top of :data:`MAX_DELAY_STEPS`; a joint over it is
+measured on an 8-vCPU Azure VM: one machine-specific local measurement, not a benchmark
+[VALIDATE]), a cost cap on top of :data:`MAX_DELAY_STEPS`; a joint over it is
 reported without a fit. An engineering limit [VALIDATE]."""
 MAX_REPORT_WORK = 200_000_000
 """Largest estimated ``rows x candidate delays`` over all joints of one report; a larger job
