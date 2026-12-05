@@ -24,6 +24,9 @@ MODEL_VERSION = "0.1.0"
 EQUATION = "y[k+1] = a*y[k] + b*u[k-d] - c*sgn(y[k]) + e[k]"
 PARAMETERS = ("strength", "friction", "delay", "time_constant")
 MIN_ROWS = 5
+MAX_DELAY_STEPS = 1000
+"""Most delays searched per joint (``max_delay_s / dt``), a cost cap: every candidate delay is
+one least-squares pass over the series. An engineering limit [VALIDATE]."""
 """A fit needs more rows than its 3 coefficients plus 1 for the residual variance (n - 3 > 1)."""
 
 
@@ -135,9 +138,13 @@ def _fit_delay(y: Sequence[float], u: Sequence[float], d: int, start: int) -> _D
     if solved is None:
         return None
     theta, inv = solved
+    if not all(math.isfinite(v) for v in theta):
+        return None
     sse = math.fsum(
         (t - (theta[0] * x[0] + theta[1] * x[1] + theta[2] * x[2])) ** 2 for x, t in rows
     )
+    if not math.isfinite(sse):
+        return None
     return _DelayFit(d, theta, inv, sse)
 
 
@@ -192,6 +199,11 @@ def fit_joint(
     """Fit one joint and return the report entry's ``fit``, ``errors`` and ``sim`` parts."""
     dt = sample_period(t_s, settings.max_jitter_fraction)
     max_d = int(settings.max_delay_s / dt + 1e-9)
+    if max_d > MAX_DELAY_STEPS:
+        raise FitError(
+            f"max_delay_s / sample period = {max_d} delay steps, more than {MAX_DELAY_STEPS}: "
+            "lower max_delay_s"
+        )
     n_rows = len(measured) - 1 - max_d
     out: dict[str, Any] = {
         "samples": len(measured),

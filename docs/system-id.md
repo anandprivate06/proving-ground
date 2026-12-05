@@ -146,7 +146,7 @@ Defaults live in `src/provingground/sysid/sysid_defaults.json` (**[VALIDATE]**):
 ## Security
 
 Logs, configs, specs and reports are untrusted. Caps before parsing (log 64 MiB, line 4 KiB,
-2,000,000 samples, 64 joints, config 256 KiB, report 16 MiB; engineering limits
+2,000,000 samples, 64 joints, 1,000 delays searched per joint, config 256 KiB, report 16 MiB; engineering limits
 **[VALIDATE]**); strict JSON (no `NaN`/`Infinity`, no duplicate members, bounded nesting,
 overflowing numbers rejected); CSV through the `csv` module with a field-size cap; only
 `.jsonl`, `.ndjson` and `.csv` are read, nothing is unpickled, evaluated or fetched; no network.

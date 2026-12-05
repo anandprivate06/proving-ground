@@ -27,7 +27,7 @@ from provingground.sysid import (
     verify_report,
 )
 from provingground.sysid import log as log_mod
-from provingground.sysid.fit import FitSettings
+from provingground.sysid.fit import FitError, FitSettings
 
 from .conftest import EXAMPLES, ROOT
 from .signing_helpers import es256
@@ -375,6 +375,17 @@ def test_non_physical_fit_has_null_derived_parameters() -> None:
     assert out["fit"]["available"] and out["fit"]["physical"] is False
     assert out["fit"]["parameters"]["strength"] is None
     assert "outside (0, 1)" in out["fit"]["reason"]
+
+
+def test_delay_search_cap_and_overflow_are_reported() -> None:
+    t = [i * 0.001 for i in range(50)]
+    many = FitSettings(confidence_level=0.95, max_delay_s=2.0, max_jitter_fraction=0.05)
+    with pytest.raises(FitError, match="delay steps"):
+        fit_joint(t, [1.0] * 50, [0.0] * 50, many)
+    huge = [1e200 * (i % 3 - 1) for i in range(50)]
+    out = fit_joint(t, huge, huge, SETTINGS)
+    assert out["fit"]["available"] is False
+    json.dumps(out, allow_nan=False)
 
 
 def test_irregular_sampling_is_reported_not_interpolated() -> None:
