@@ -848,3 +848,36 @@ def test_report_schema_and_settings_defaults_are_marked() -> None:
     assert "Evidence, not certification" in report["notice"]
     assert report["summary"]["grade"] is None
     assert report["model"]["name"] == "first-order-dead-time-coulomb"
+
+
+# --- Re-review of #72 (additive) ---------------------------------------------------------------
+
+
+def test_cli_summary_with_null_friction(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The +1.0-offset, no-friction log: physical fit, friction null; the CLI must not crash."""
+    n = 2000
+    u = [1.0 + 0.5 * math.sin(k / 15.0) for k in range(n)]
+    y = [0.0]
+    for k in range(n - 1):
+        y.append(0.9 * y[k] + 0.1 * u[k] + 1.0)
+    rows = [
+        {"t_s": k * 0.002, "joint": "j1", "command": c, "measured": m}
+        for k, (c, m) in enumerate(zip(u, y, strict=True))
+    ]
+    log = tmp_path / "offset.jsonl"
+    log.write_bytes(jsonl(header(), *rows))
+    out = tmp_path / "r.json"
+    assert main(["sysid", "fit", str(log), "--out", str(out)]) == 0
+    assert "friction null (see notes)" in capsys.readouterr().err
+    fit = json.loads(out.read_text())["components"][0]["fit"]
+    assert fit["physical"] is True and fit["parameters"]["friction"] is None
+
+
+def test_command_overflow_is_reported_as_overflow() -> None:
+    n = 200
+    t = [k * 0.01 for k in range(n)]
+    u = [1e200 * (1 if (k // 20) % 2 else -1) for k in range(n)]
+    y = [0.1 * math.sin(k / 7.0) for k in range(n)]
+    fit = fit_joint(t, u, y, SETTINGS)["fit"]
+    assert fit["available"] is False
+    assert fit["reason"].startswith("numerical overflow")

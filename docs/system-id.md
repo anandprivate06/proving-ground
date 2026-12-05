@@ -106,6 +106,19 @@ refinements:
 - One joint that cannot be fitted (for example a sample period so small that the delay search
   overflows) is reported without a fit; the other joints still fit.
 
+**Re-review of #72 (5 Dec 2026).** Two points made explicit:
+
+- **The two compute caps act differently.** Over 200,000,000 rows x candidate delays for the
+  whole report, `pg sysid fit` refuses the report before fitting anything (`SysidReportError`:
+  split the logs or lower `max_delay_s`). Over 50,000,000 for one joint, only that joint is
+  reported without a fit (with the reason); the other joints still fit. Sums that overflow (for
+  example commands near 1e200) give the reason "numerical overflow", not "singular regressors".
+- **`physical: false` does not always mean "no parameters".** This changes the earlier rule
+  (non-physical meant every derived parameter `null`, which still holds for `a` outside
+  `(0, 1)`): with negative friction (`c < 0`) the fit is `physical: false` and friction is
+  `null`, but strength and time constant are still reported and still feed the range flags.
+  The CLI summary prints friction as `null (see notes)` when it is not reported.
+
 ## Fit error per component
 
 - `errors`: one-step and free-run RMSE and NRMSE (RMSE over the population standard deviation

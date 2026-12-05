@@ -357,7 +357,13 @@ def fit_joint(
         "yt": _dot(y_now, target),
         "st": _dot(neg, target),
     }
-    if not all(math.isfinite(v) for v in shared.values()):
+    # Re-review of #72: every delay's command sums are bounded by the sum of squares over the
+    # whole command window (Cauchy-Schwarz), so a finite total means no delay overflows and a
+    # non-finite one is reported as overflow, not as singular regressors.
+    window = command[: len(measured) - 1]
+    if not all(math.isfinite(v) for v in shared.values()) or not math.isfinite(
+        _dot(window, window)
+    ):
         out["fit"] = {**unavailable, "reason": "numerical overflow: values too large to fit"}
         out["errors"] = None
         out["sim"] = _sim_unavailable("no fit")

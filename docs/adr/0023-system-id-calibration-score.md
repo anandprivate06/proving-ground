@@ -210,3 +210,16 @@ real-robot validation is claimed **[VALIDATE]**.
 - **§6 limits.** Besides the caps listed, at most 50,000,000 rows x candidate delays per joint and
   200,000,000 per report **[VALIDATE]**; a joint over a cap, or with a numerical overflow, is reported without a fit
   and the rest of the report still builds.
+
+### Re-review of #72 (5 Dec 2026, additive; the amendment above is kept)
+- **§6 limits, precisely.** The two caps act differently. The 200,000,000 per-report cap is
+  checked before any fit: the whole report is refused with `SysidReportError` (split the logs or
+  lower `max_delay_s`). The 50,000,000 per-joint cap only affects that joint: it is reported
+  without a fit, with the reason, and the other joints still fit. A numerical overflow in the
+  sums (for example commands near 1e200) is reported as "numerical overflow", not as singular
+  regressors.
+- **Negative friction, a change from the rule above.** Before the review, `physical: false`
+  meant `a` outside `(0, 1)` and every derived parameter `null`. Now a stable fit with `c < 0`
+  is also `physical: false`, but only friction is `null`: strength and time constant are still
+  reported and still feed the randomisation range flags. A reader must not take
+  `physical: false` to mean "no parameters".

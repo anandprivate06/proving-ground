@@ -69,9 +69,12 @@ def _summary(report: dict[str, Any]) -> str:
             if sim["free_run_nrmse"] is not None
             else ""
         )
+        # Re-review of #72: friction is null when it is not identifiable (see the notes).
+        fr = p.get("friction")
+        friction = "null (see notes)" if fr is None else f"{fr['value']} {fr['ci']}"
         lines.append(
             f"  {name}: strength {p['strength']['value']} {p['strength']['ci']}, friction "
-            f"{p['friction']['value']} {p['friction']['ci']}, delay {p['delay']['value']} s "
+            f"{friction}, delay {p['delay']['value']} s "
             f"{p['delay']['ci']}; free-run NRMSE {err['free_run_nrmse']}{sim_txt}"
         )
     for r in report["randomisation"]:
