@@ -4,7 +4,7 @@
 - Date: 2026-12-05
 
 ## Context
-ADR-0025 (PR #71) found that the first candidate reference robot cannot be used in our
+[ADR-0025](0025-reference-robot-candidate-microduck.md) found that the first candidate reference robot cannot be used in our
 Apache-2.0 repository or the commercial hosted service, because its collision meshes are
 CC BY-NC-SA 4.0. Only a mock reference policy ships. The founder approved evaluating other
 openly licensed biped or humanoid robots that come with a trained locomotion policy. The rule
@@ -21,6 +21,11 @@ What was checked on 5 Dec 2026:
 [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie) at
 `526cc497b73413ecd990200b926be9357c6e6b26` (2026-12-03) gives each model its own `LICENSE`,
 and these differ. The policies themselves come from separate projects.
+
+"MuJoCo 4.1" below means the MuJoCo version our CI resolves today. `pyproject.toml` on main
+does not pin MuJoCo; it only requires `gymnasium[mujoco]>=1.0`. CI installs from `uv.lock`
+(`uv sync`), which locks `mujoco` 4.1.0 and `gymnasium` 1.4.0 as of 5 Dec 2026. A lock
+update, or a pip install without the lock, may resolve a different version.
 
 ### Candidate A: Booster T1 (Booster Robotics)
 
@@ -41,7 +46,7 @@ Technical fit:
 - **Robot model:** the MuJoCo test in `booster_gym` uses `T1_locomotion.xml` (`envs/T1.yaml`),
   not the Menagerie `T1_serial`-based model. Which body the policy needs is **[verify]**.
 - **MuJoCo version:** `booster_gym` does not pin MuJoCo. Whether the model loads on MuJoCo
-  4.1 is **[verify]**.
+  4.1 (the CI-resolved version, see Context) is **[verify]**.
 
 ### Candidate B: Unitree G1, 12-DoF legs (Unitree Robotics)
 
@@ -59,7 +64,8 @@ Technical fit:
 - **Weights format:** the archive names a module `policy_lstm_1`, so it looks recurrent. The
   wrapper's `reset(seed)` would have to clear its hidden state. It is TorchScript and needs
   `torch`, with the same sandbox caveat as candidate A.
-- **MuJoCo version:** `setup.py` pins `mujoco==3.2.3`. MuJoCo 4.1 compatibility is
+- **MuJoCo version:** `setup.py` pins `mujoco==3.2.3`. Compatibility with MuJoCo 4.1 (the
+  CI-resolved version, see Context) is
   **[verify]**.
 - **Licence:** BSD-3-Clause clause 3 forbids using Unitree's name to endorse or promote
   derived products.
@@ -77,7 +83,8 @@ Technical fit:
   `policy_dt` 0.02 (50 Hz) and `action_scale` 0.25.
 - **Weights format:** ONNX, which needs only `onnxruntime`. It is the safest format of the
   three: a graph, not pickled code.
-- **MuJoCo version:** not pinned (`requirements.txt`). MuJoCo 4.1 compatibility is
+- **MuJoCo version:** not pinned (`requirements.txt`). Compatibility with MuJoCo 4.1 (the
+  CI-resolved version, see Context) is
   **[verify]**.
 - **Licence:** CC BY-SA 4.0 allows commercial use but requires attribution and ShareAlike for
   adaptations. We could not relicense the assets into this Apache-2.0 package. Downloading
@@ -96,14 +103,14 @@ Technical fit:
 |---|---|---|---|
 | Model and mesh licence | Apache-2.0 (Menagerie and `booster_gym`) | BSD-3-Clause | CC BY-SA 4.0 |
 | Weights licence | Apache-2.0 (repository) [verify] | BSD-3-Clause (repository) [verify] | MIT or CC BY-SA 4.0 [verify] |
-| Vendoring in our Apache-2.0 repo | allowed with licence and NOTICE | allowed with notice | assets: no (ShareAlike); runtime download only |
+| Vendoring in our Apache-2.0 repo | allowed with licence and attribution (and any NOTICE; `booster_gym` has none) | allowed with notice | assets: no (ShareAlike); runtime download only |
 | Hosted commercial use | allowed [verify] | allowed [verify] | allowed with attribution [verify] |
 | Observations / actions / rate | 47 / 12 / 50 Hz | 47 / 12 / 50 Hz | 45 / 12 / 50 Hz |
 | Fits `ReferencePolicySpec` | yes | yes (recurrent, so state is cleared in `reset`) | yes |
 | Weights format | TorchScript | TorchScript (LSTM) | ONNX |
 | Runtime dependencies | `mujoco`, `torch` (or a sandboxed ONNX export [verify]) | `mujoco`, `torch` (or a sandboxed ONNX export [verify]) | `mujoco`, `onnxruntime` |
 | Upstream MuJoCo pin | none | 3.2.3 | none |
-| MuJoCo 4.1 | [verify] | [verify] | [verify] |
+| MuJoCo 4.1 (CI-resolved, see Context) | [verify] | [verify] | [verify] |
 | Main open question | which MJCF the policy was trained on | the `torch` dependency, and the endorsement clause | the weights licence, and ShareAlike assets |
 
 None of the policies was run, so whether any of them walks in our MuJoCo build is unknown
@@ -111,10 +118,11 @@ None of the policies was run, so whether any of them walks in our MuJoCo build i
 
 ## Decision (proposed)
 1. **Recommend candidate A (Booster T1) for a spike.** It is the only shortlisted option where
-   the model, the meshes and the weights are all published under Apache-2.0, the same licence
-   as this repository. Before any code, the spike must:
+   the model, the meshes and the weights are under the repository's Apache-2.0 licence, the
+   same licence as this repository (there is no separate mesh or weights licence)
+   **[verify]**. Before any code, the spike must:
    - confirm which MJCF the policy was trained on;
-   - load that MJCF on MuJoCo 4.1;
+   - load that MJCF on MuJoCo 4.1 (the CI-resolved version);
    - export the TorchScript policy to ONNX inside a sandbox, so neither CI nor users load
      pickled code;
    - check trademark wording.
