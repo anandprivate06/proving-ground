@@ -208,7 +208,8 @@ real-robot validation is claimed **[VALIDATE]**.
 - **§4 zero-width envelope.** An envelope of zero width gives no width judgement: the status is
   `contains`, whatever `over_wide_ratio` is.
 - **§6 limits.** Besides the caps listed, at most 50,000,000 rows x candidate delays per joint and
-  200,000,000 per report **[VALIDATE]**; a joint over a cap, or with a numerical overflow, is reported without a fit
+  200,000,000 per report **[VALIDATE]**; a joint over a cap (superseded; see the re-review section: the per-report cap
+  refuses the whole report), or with a numerical overflow, is reported without a fit
   and the rest of the report still builds.
 
 ### Re-review of #72 (5 Dec 2026, additive; the amendment above is kept)
