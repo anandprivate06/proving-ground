@@ -282,3 +282,70 @@ def self_sign(
         raw = key.sign(data, pss, hashes.SHA256())
     sc["signature"]["value"] = b64url_encode(raw)
     return sc
+
+
+def sign_json_document(
+    document: Mapping[str, Any],
+    private_key_pem: bytes,
+    *,
+    key_id: str,
+    verify_url: str,
+    password: bytes | None = None,
+    keyset: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Self-sign any JSON document in the Scorecard scheme (added for ADR-0023 reports).
+
+    Same key rules as :func:`self_sign` (P-256 → ES256, RSA ≥ :data:`MIN_RSA_BITS` → PS256, no
+    VEXLARI-like key ids, never a pinned key), but nothing is recomputed: the signature covers
+    the RFC 8785 form of ``document`` without its ``signature`` member (:func:`signing_input`)
+    and is checked by :func:`verify_scorecard`. The result is self-assessed.
+    """
+    import copy
+
+    try:
+        hashes = importlib.import_module("cryptography.hazmat.primitives.hashes")
+        serialization = importlib.import_module("cryptography.hazmat.primitives.serialization")
+        ec = importlib.import_module("cryptography.hazmat.primitives.asymmetric.ec")
+        padding = importlib.import_module("cryptography.hazmat.primitives.asymmetric.padding")
+        rsa = importlib.import_module("cryptography.hazmat.primitives.asymmetric.rsa")
+        utils = importlib.import_module("cryptography.hazmat.primitives.asymmetric.utils")
+    except ImportError as exc:  # pragma: no cover - depends on installed extras
+        raise SignatureError(
+            "install the verify extra: pip install 'provingground[verify]'"
+        ) from exc
+    check_self_signing_key_id(key_id, keyset)
+    if not verify_url.startswith("https://"):
+        raise SignatureError(
+            "verify_url must be an https:// URL where your public key is published"
+        )
+    try:
+        key = serialization.load_pem_private_key(private_key_pem, password=password)
+    except (TypeError, ValueError) as exc:
+        raise SignatureError(f"cannot load the private key: {exc}") from exc
+    from provingground.trust import is_pinned_public_key
+
+    public_pem = key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    if is_pinned_public_key(public_pem, keyset):
+        raise SignatureError("this is a pinned VEXLARI key: it may not self-sign")
+    if isinstance(key, ec.EllipticCurvePrivateKey) and key.curve.name == "secp256r1":
+        alg = "ES256"
+    elif isinstance(key, rsa.RSAPrivateKey):
+        if key.key_size < MIN_RSA_BITS:
+            raise SignatureError(f"RSA keys must have at least {MIN_RSA_BITS} bits")
+        alg = "PS256"
+    else:
+        raise SignatureError("self-signing needs a P-256 EC key (ES256) or an RSA key (PS256)")
+    doc = copy.deepcopy(dict(document))
+    doc.pop("signature", None)
+    doc["signature"] = {"alg": alg, "key_id": key_id, "value": "", "verify_url": verify_url}
+    data = signing_input(doc)
+    if alg == "ES256":
+        r, s = utils.decode_dss_signature(key.sign(data, ec.ECDSA(hashes.SHA256())))
+        raw = r.to_bytes(32, "big") + s.to_bytes(32, "big")
+    else:
+        pss = padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=hashes.SHA256.digest_size)
+        raw = key.sign(data, pss, hashes.SHA256())
+    doc["signature"]["value"] = b64url_encode(raw)
+    return doc
