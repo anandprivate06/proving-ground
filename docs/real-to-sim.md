@@ -72,5 +72,6 @@ Measured on an 8-vCPU Azure VM, CPU only, MuJoCo 4.1.0: `pg realtosim build` of 
 2. Robot import: an MJCF or URDF robot (ADR-0016 embodiment manifest) composed into the scene by the same text-level merge.
 3. Real reconstruction backends behind `Reconstructor`, only after the licence of each is verified and recorded in `THIRD_PARTY_NOTICES.md` (ADR-0017 decision 4).
 4. USD conversion after the `usd-core` licence is verified.
-5. Fidelity reporting (what was defaulted, scene-to-real checks) **[TBD]**. *(Added 5 Dec 2026: actuator fidelity, meaning fitted friction, delay and strength from real logs, is proposed in [ADR-0023](adr/0023-system-id-calibration-score.md); see the [sim-to-real loop](sim-to-real-loop.md).)*
+5. Fidelity reporting (what was defaulted, scene-to-real checks) **[TBD]**.
+   *(Added 5 Dec 2026: actuator fidelity, meaning fitted friction, delay and strength from real logs, is proposed in [ADR-0023](adr/0023-system-id-calibration-score.md); see the [sim-to-real loop](sim-to-real-loop.md).)*
 6. More task types; today only `pick_place` exists.
