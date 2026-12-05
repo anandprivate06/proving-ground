@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Alternative open reference robots (docs only)
+- ADR-0026 (Proposed) compares three biped or humanoid robots that come with a trained
+  locomotion policy: Booster T1 (Apache-2.0), Unitree G1 (BSD-3-Clause) and Berkeley Humanoid
+  Lite (MIT code, CC BY-SA 4.0 assets). For each it records the licence per artefact, pinned
+  commits and weight sha256s. It recommends a spike on Booster T1, with open points marked
+  [verify]. No code, assets or dependencies are added.
+
 ### Sim-to-real loop: design (docs only; founder addendum of 5 Dec 2026, items 1 and 2)
 - Docs: [sim-to-real loop gap analysis](docs/sim-to-real-loop.md) (what exists, gaps G1 to G9, founder items).
 - ADR-0023 (Proposed): system-ID calibration score: actuator log v0 (JSON Lines or CSV, per-joint command, measured response and `t_s`, fixed units), a per-joint first-order model with dead time and Coulomb friction fitted by least squares with an exhaustive delay search (standard library only), fit error per component (one-step, free-run, and the simulator's nominal parameters against the logs), the over-wide randomisation flag (fitted intervals against the suite's ranges; the ratio is a founder decision [TBD]), and a separate hashed, optionally signed report so Scorecard 1.1.0 is untouched.

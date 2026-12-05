@@ -111,3 +111,4 @@ nav:
       - "ADR-0023 System-ID calibration score": adr/0023-system-id-calibration-score.md
       - "ADR-0024 Scorecard diff / re-certification": adr/0024-scorecard-diff-recertification-report.md
       - "ADR-0025 Reference robot candidate": adr/0025-reference-robot-candidate-microduck.md
+      - "ADR-0026 Alternative open reference robots": adr/0026-alternative-open-reference-robot-candidates.md
