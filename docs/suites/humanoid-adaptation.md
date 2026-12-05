@@ -31,3 +31,7 @@ constant-velocity world model (SAI-WM predictions and uncertainty), online noise
 a first-step confidence and an escalation flag. It is a fixture, not a good controller: it
 stays confident under mass, friction and actuator shifts it cannot sense, which the
 overconfidence metric shows.
+
+## Reference policy (mock)
+
+`pg run humanoid-adaptation --agent examples/reference_policy_agent.py` runs the mock reference policy, a PD posture hold with no trained weights. See [Reference policies](../reference-policies.md). No real trained reference policy is included yet ([ADR-0023](../adr/0023-reference-robot-candidate-microduck.md)).

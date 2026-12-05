@@ -28,6 +28,7 @@ nav:
   - Writing a suite: writing-a-suite.md
   - Writing a plugin: writing-a-plugin.md
   - World-model agents: world-model-agents.md
+  - Reference policies (mock): reference-policies.md
   - Gated runtime: gated-runtime.md
   - Domains:
       - Contract: domains.md
