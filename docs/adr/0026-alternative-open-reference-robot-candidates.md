@@ -307,3 +307,67 @@ Plugging in, under the neutral name **`open-biped-ref-a`**:
 - which gains to use in simulation **[verify]**;
 - the hosting of the ONNX file **[TBD]**;
 - counsel on the trademark wording **[verify]**.
+
+## Amendment 2 (5 Dec 2026): sandbox workflow for steps 3 and 4
+
+Founder decisions on 5 Dec 2026:
+1. The candidate A sandbox runs as a manually triggered GitHub Actions job on this public
+   repository.
+2. The exported ONNX will be hosted as a release asset of this repository and downloaded at
+   runtime against a pinned sha256, failing closed. The founder approves that release asset
+   separately.
+
+`.github/workflows/biped-ref-a-sandbox.yml` implements step 3 (ONNX export) and step 4 (the
+closed-loop check):
+- **Trigger and permissions:** `workflow_dispatch` only; `permissions: contents: read`; no
+  secrets; every action pinned by full commit SHA.
+- **Step A, on the runner host:**
+  - every hash in `scripts/sandbox/biped_ref_a/inputs.sha256` must appear in this ADR;
+  - the pinned inputs are fetched from booster_gym at
+    `da396a06d6eed99e2de72d7749c48ee8748950f9` and checked with `sha256sum --strict --check`;
+  - any mismatch, missing file or extra file fails the job.
+- **Image build:** a base image pinned by digest (`python:3.12-slim@sha256:5b5fe805…`) with
+  hash-locked wheels from `scripts/sandbox/biped_ref_a/requirements.txt`: torch 2.9.1+cpu,
+  onnx 1.22.0, onnxruntime 1.24.4, mujoco 4.1.0, numpy 2.5.5, pyyaml 6.0.4 and defusedxml
+  0.7.1, plus their pinned dependencies. Everything is installed at build time, never inside
+  the no-network container.
+- **Step B, in the container:**
+  - runs as `docker run --rm --network none --read-only --cap-drop ALL --security-opt
+    no-new-privileges --user 1000:1000`, with the inputs mounted read-only, a `noexec` tmpfs
+    at `/tmp` and one writable output directory;
+  - `sandbox_run.py` loads the TorchScript policy, which is the only place pickled code is
+    loaded, and exports it to ONNX (opset 17 requested; the opset actually written is
+    recorded);
+  - it records the largest TorchScript/ONNX output difference on seeded random inputs;
+  - it runs the closed-loop check on a mesh-free copy of `T1_locomotion.xml`. The copy is
+    parsed with defusedxml and the visual mesh geoms are removed; the script refuses to run if
+    any mesh geom could collide;
+  - the check covers seeds 0 to 4 for two scenarios, "stand" (zero command) and
+    "walk_forward" (0.5 m/s), for 10 s each;
+  - for each seed it records only observed facts: whether the trunk fell below half its
+    initial height and when, the minimum trunk height, and the forward and lateral
+    displacement;
+  - these settings are sanity-check choices **[VALIDATE]**, and the findings record them.
+- **Step C:** uploads the ONNX, its sha256, `findings.json`, the input hashes, the image ID and
+  the log as a workflow artifact kept for 7 days. It creates no release and publishes nothing.
+
+The text-only reference scripts are also pinned and hashed. They are fetched for the record
+and never run:
+
+| File | sha256 |
+|---|---|
+| `play_mujoco.py` | `69fc14a567b2977e77b416d485073d729cc5c08c1b6290d88ba1f158fa086402` |
+| `export_model.py` | `a03b3ee5956db9295ca5c3e7073e5c2baae966d16e24523b7f9059916a7207fb` |
+| `deploy/utils/policy.py` | `67398327a05267bf9e26cd8a6a34723cb60172b1b3e22a7c5b587438d31accaf` |
+| `utils/model.py` | `babcf81c4f7c23654bfa0af0455e3f600df4abdc326ae0b9b9cb85806073fec8` |
+| `LICENSE` | `e7c650725db8a696fc587cb7ec88b7685f81841f12002e2385b47d7e54e6c0d3` |
+
+**Pre-review dry run:** before review, the pipeline was run locally with the hash-locked
+packages and a randomly initialised TorchScript network of the same shape (12 outputs), which
+we generated ourselves. No third-party weights were loaded. The run shows that the pipeline
+works end to end: the export, the opset record, the mesh-free load on MuJoCo 4.1.0 (24 visual
+mesh geoms removed, none collidable), the rollouts and the findings file. It says nothing about
+the real policy.
+
+The ONNX sha256, the opset actually written and the stand/walk facts for the real policy stay
+**[TBD]** until the workflow is reviewed and run.

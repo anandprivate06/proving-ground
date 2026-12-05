@@ -13,6 +13,18 @@ All notable changes to this project are documented here. The format follows
 - Nothing was removed.
 - Review of #73 (additive): Markdown escapes link, image, emphasis and heading metacharacters and newlines; a custom keyset is honoured for VEXLARI-verified cards (a supplied public key is noted as unused); headline names the breaching side when the other card has no floor block; higher floor counts are regressions (`floor.increased` / `floor.decreased`) and per-scenario level floors are listed (`floor.scenario_levels`); environment, container image, hardware and judge differences warn; the banner names checks skipped on one side; HTML shows the per-level floor tables; public-key reads capped at 64 KiB. Re-review: `:`, `.` and `@` escaping (superseded by the delta review). Delta review of #73: card values are written as code spans and report sentences that quote card values get a zero-width space around `@`, inside `://` and after `www`, so GitHub's GFM makes no link, autolink or image from untrusted input (tests render through cmark-gfm, a new dev dependency).
 
+### Reference robot sandbox workflow (CI only; ADR-0026 amendment 2)
+- New manual-only workflow `biped-ref-a-sandbox`, with no other trigger. It runs on
+  `workflow_dispatch` with read-only permissions and SHA-pinned actions. It:
+  - fetches the pinned upstream inputs and checks their sha256, failing closed;
+  - builds a digest-pinned, hash-locked image;
+  - loads the third-party TorchScript policy only inside a network-less, read-only, non-root
+    container with no capabilities;
+  - exports the policy to ONNX and runs a seeded closed-loop MuJoCo 4.1.0 check;
+  - uploads a 7-day workflow artifact.
+
+  It never releases or publishes anything. The package gets no new runtime dependency.
+
 ### Reference robot spike, candidate A (docs only; ADR-0026 amendment 1)
 - Partial findings:
   - the policy's MuJoCo body is the 12-joint legs-only `T1_locomotion.xml`, which collides
