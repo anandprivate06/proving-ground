@@ -310,7 +310,7 @@
                   "boolean",
                   "null"
                 ],
-                "description": "true when 0 < a < 1; derived parameters are null otherwise."
+                "description": "true when 0 < a < 1 and friction is not negative. With a outside (0, 1) every derived parameter is null; with negative friction only friction is null."
               },
               "raw": {
                 "type": [
@@ -388,6 +388,18 @@
                         "type": "integer",
                         "minimum": 0,
                         "description": "Delay only: the delay in whole samples."
+                      },
+                      "grid_ci": {
+                        "type": "array",
+                        "items": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "description": "Delay only: the profile-likelihood interval on the whole-sample grid, before `ci` widens it by half a sample on each side."
                       }
                     }
                   },
@@ -425,6 +437,18 @@
                         "type": "integer",
                         "minimum": 0,
                         "description": "Delay only: the delay in whole samples."
+                      },
+                      "grid_ci": {
+                        "type": "array",
+                        "items": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "description": "Delay only: the profile-likelihood interval on the whole-sample grid, before `ci` widens it by half a sample on each side."
                       }
                     }
                   },
@@ -462,6 +486,18 @@
                         "type": "integer",
                         "minimum": 0,
                         "description": "Delay only: the delay in whole samples."
+                      },
+                      "grid_ci": {
+                        "type": "array",
+                        "items": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "description": "Delay only: the profile-likelihood interval on the whole-sample grid, before `ci` widens it by half a sample on each side."
                       }
                     }
                   },
@@ -499,10 +535,29 @@
                         "type": "integer",
                         "minimum": 0,
                         "description": "Delay only: the delay in whole samples."
+                      },
+                      "grid_ci": {
+                        "type": "array",
+                        "items": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "description": "Delay only: the profile-likelihood interval on the whole-sample grid, before `ci` widens it by half a sample on each side."
                       }
                     }
                   }
                 }
+              },
+              "notes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Why a parameter is null (friction not identifiable or negative) and model caveats (position units)."
               }
             }
           },

@@ -36,6 +36,7 @@ All notable changes to this project are documented here. The format follows
 - The report is separate, deterministic, hashed (`digest`, RFC 8785) and optionally self-signed (Scorecard scheme); `provingground.verify.sign_json_document` is new (the `pg sign` key rules, for documents other than Scorecards).
 - Demo: `examples/sysid/synthetic-spec.json` and `examples/sysid/fit-config.json` (illustrative [VALIDATE]); docs page [System-ID calibration score](docs/system-id.md); CI runs the demo.
 - Defaults (`confidence_level`, `max_delay_s`, `max_jitter_fraction`) live in `sysid_defaults.json` and are [VALIDATE]; `over_wide_ratio` has no default (founder decision [TBD]). Logs are untrusted: size, line, sample and joint caps, strict JSON, no pickle, no network. Validated on synthetic logs only.
+- Review of #72 (additive): Wald intervals use the Student t quantile; the delay interval is widened by half a sample (`delay.ci`, grid set in `delay.grid_ci`), so a zero-width delay envelope is no longer flagged `over_wide` (a zero-width envelope is now `contains`); friction is `null` unless the response takes both signs in at least 5 rows each, a negative friction is non-physical, and position responses carry a note; huge numbers, an empty CSV and a denormal sample period raise log or fit errors, and one bad joint no longer aborts the report; rows x delays caps bound the work per joint and per report and the fit no longer builds per-row lists.
 - Nothing was removed.
 
 ### Sim-to-real loop: design (docs only; founder addendum of 5 Dec 2026, items 1 and 2)

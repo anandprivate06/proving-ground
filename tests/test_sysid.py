@@ -284,27 +284,60 @@ def test_over_wide_ok_disjoint_and_unavailable() -> None:
     assert report["settings"]["over_wide_ratio"] == 2.0
 
 
-def test_zero_width_envelope() -> None:
-    cfg = demo_config(over_wide_ratio=2.0)
+def test_delay_interval_is_widened_by_half_a_sample() -> None:
+    """Review of #72: the delay is searched on whole samples, so its interval is widened by
+    dt/2 on each side and a tight range around the true delay is no longer flagged over-wide
+    whatever the ratio."""
+    cfg = demo_config(over_wide_ratio=100.0)
     cfg["randomisation"] = [
         {
-            "id": "d_exact",
+            "id": "d_tight",
             "parameter": "delay",
             "scale": "absolute",
             "joints": ["l_knee"],
-            "range": [0.004, 0.004],
+            "range": [0.0039, 0.0041],
         },
         {
-            "id": "d_wider",
+            "id": "d_grid",
             "parameter": "delay",
             "scale": "absolute",
             "joints": ["l_knee"],
-            "range": [0.0, 0.01],
+            "range": [0.003, 0.005],
+        },
+        {
+            "id": "d_wide",
+            "parameter": "delay",
+            "scale": "absolute",
+            "joints": ["l_knee"],
+            "range": [0.0, 0.5],
         },
     ]
-    r = ranges_of(demo_report(cfg))
-    assert r["d_exact"]["status"] == "ok" and r["d_exact"]["width_ratio"] is None
-    assert r["d_wider"]["status"] == "over_wide"
+    report = demo_report(cfg)
+    delay = entry(report, "l_knee")["fit"]["parameters"]["delay"]
+    assert delay["grid_ci"] == [0.004, 0.004]
+    assert delay["ci"] == [0.003, 0.005]
+    r = ranges_of(report)
+    assert r["d_tight"]["status"] == "does_not_cover"
+    assert r["d_grid"]["status"] == "ok" and r["d_grid"]["width_ratio"] == 1.0
+    assert r["d_wide"]["status"] == "over_wide"
+
+
+def test_zero_width_envelope_makes_no_width_judgement() -> None:
+    from provingground.sysid.report import evaluate_range
+
+    entries = [
+        {
+            "log": 0,
+            "joint": "j",
+            "fit": {
+                "available": True,
+                "parameters": {"strength": {"value": 1.0, "ci": [1.0, 1.0]}},
+            },
+        }
+    ]
+    spec_ = {"id": "s", "parameter": "strength", "scale": "absolute", "range": [0.5, 1.5]}
+    out = evaluate_range(spec_, entries, parse_config(demo_config(over_wide_ratio=2.0)), None)
+    assert out["status"] == "contains" and "zero width" in out["reason"]
 
 
 def test_suite_ref_ranges() -> None:
@@ -386,6 +419,151 @@ def test_delay_search_cap_and_overflow_are_reported() -> None:
     out = fit_joint(t, huge, huge, SETTINGS)
     assert out["fit"]["available"] is False
     json.dumps(out, allow_nan=False)
+
+
+def _series(
+    n: int,
+    *,
+    a: float,
+    b: float,
+    c: float,
+    d: float,
+    offset: float = 0.0,
+    seed: int = 3,
+    meas_noise: float = 0.0,
+    eq_noise: float = 0.0,
+) -> tuple[list[float], list[float], list[float]]:
+    """A first-order series; ``d`` may be fractional (the command is interpolated)."""
+    import random
+
+    rng = random.Random(seed)
+    u = []
+    for k in range(n):
+        if k % 40 == 0:
+            level = rng.uniform(-5, 5)
+        u.append(level)
+    y = [0.0]
+    lo, frac = int(d), d - int(d)
+    for k in range(n - 1):
+        u_lo = u[k - lo] if k >= lo else 0.0
+        u_hi = u[k - lo - 1] if k >= lo + 1 else 0.0
+        ud = (1 - frac) * u_lo + frac * u_hi
+        y.append(
+            a * y[k]
+            + b * ud
+            - c * (1 if y[k] > 0 else -1 if y[k] < 0 else 0)
+            + offset
+            + rng.gauss(0, eq_noise)
+        )
+    meas = [v + rng.gauss(0, meas_noise) for v in y]
+    return [k * 0.002 for k in range(n)], u, meas
+
+
+def test_offset_without_sign_changes_leaves_friction_null() -> None:
+    """Review of #72 repro: no friction, a +1.0 offset, the response never changes sign."""
+    n = 2000
+    t = [k * 0.002 for k in range(n)]
+    u = [1.0 + 0.5 * math.sin(k / 15.0) for k in range(n)]
+    y = [0.0]
+    for k in range(n - 1):
+        y.append(0.9 * y[k] + 0.1 * u[k] + 1.0)
+    out = fit_joint(t, u, y, SETTINGS)
+    fit = out["fit"]
+    assert fit["parameters"]["friction"] is None
+    assert "not identifiable" in fit["notes"][0]
+    assert fit["physical"] is True  # stable; strength and time constant are still reported
+    assert fit["parameters"]["strength"] is not None
+
+
+def test_negative_friction_is_non_physical() -> None:
+    t, u, y = _series(3000, a=0.9, b=0.1, c=-0.05, d=1, eq_noise=0.001)
+    fit = fit_joint(t, u, y, SETTINGS)["fit"]
+    assert fit["physical"] is False
+    assert fit["raw"]["c"] < 0
+    assert fit["parameters"]["friction"] is None
+    assert fit["parameters"]["strength"] is not None
+    assert "non-physical" in fit["reason"]
+
+
+def test_delay_between_grid_points_is_covered_by_the_widened_interval() -> None:
+    t, u, y = _series(3000, a=0.9, b=0.1, c=0.02, d=2.5, eq_noise=0.001)
+    delay = fit_joint(t, u, y, SETTINGS)["fit"]["parameters"]["delay"]
+    assert delay["steps"] in (2, 3)
+    assert delay["ci"][0] <= 2.5 * 0.002 <= delay["ci"][1]
+
+
+def test_measurement_noise_biases_the_equation_error_fit() -> None:
+    """A documented limit: with noise on the measurement (not in the equation) least squares
+    pulls a towards 0, so the time constant comes out short and outside its interval."""
+    t, u, y = _series(4000, a=0.95, b=0.05, c=0.01, d=1, meas_noise=0.5)
+    fit = fit_joint(t, u, y, SETTINGS)["fit"]
+    tau_true = -0.002 / math.log(0.95)
+    tc = fit["parameters"]["time_constant"]
+    assert tc["value"] < tau_true
+    assert tc["ci"][1] < tau_true
+
+
+def test_position_units_get_a_friction_caveat() -> None:
+    s = spec()
+    s["joints"][1]["measured_unit"] = "rad"
+    raw, _ = render(s)
+    report = build_report([parse_actuator_log(raw, "jsonl")], parse_config(None))
+    assert any("position (rad)" in note for note in entry(report, "l_knee")["fit"]["notes"])
+    assert entry(report, "l_hip_pitch")["fit"]["notes"] == []
+
+
+def test_t_quantile() -> None:
+    from provingground.sysid.fit import t_quantile
+
+    assert t_quantile(0.975, 1) == pytest.approx(12.7062, abs=1e-3)
+    assert t_quantile(0.975, 10) == pytest.approx(2.2281, abs=1e-3)
+    assert t_quantile(0.975, 1e6) == pytest.approx(1.95996, abs=1e-3)
+    assert t_quantile(0.5, 5) == pytest.approx(0.0, abs=1e-9)
+    with pytest.raises(ValueError):
+        t_quantile(0.2, 5)
+
+
+def test_raw_overflow_and_degenerate_inputs_raise_log_or_fit_errors() -> None:
+    big = "1" + "0" * 400
+    with pytest.raises(ActuatorLogError, match="too large"):
+        parse_actuator_log(
+            jsonl(header(), f'{{"t_s": 0, "joint": "j1", "command": {big}, "measured": 0}}'),
+            "jsonl",
+        )
+    for text in ("\n", "\r\n"):
+        with pytest.raises(ActuatorLogError, match="header"):
+            parse_actuator_log(text.encode().decode("unicode_escape").encode(), "csv")
+    tiny = [k * 5e-324 for k in range(20)]
+    with pytest.raises(FitError):
+        fit_joint(tiny, [1.0] * 20, [0.0] * 20, SETTINGS)
+    # In a report, one bad joint is reported without a fit and the others still fit.
+    h = header()
+    h["joints"].append({"id": "j2", "command_unit": "N*m", "measured_unit": "N*m"})
+    lines: list[Any] = [h]
+    lines += [
+        {"t_s": k * 5e-324, "joint": "j1", "command": 1.0, "measured": 0.0} for k in range(20)
+    ]
+    t2, u2, y2 = _series(200, a=0.9, b=0.1, c=0.02, d=0, eq_noise=0.001)
+    lines += [{"t_s": t, "joint": "j2", "command": c, "measured": m} for t, c, m in zip(t2, u2, y2)]
+    report = build_report([parse_actuator_log(jsonl(*lines), "jsonl")], parse_config(None))
+    j1, j2 = entry(report, "j1"), entry(report, "j2")
+    assert j1["fit"]["available"] is False and j2["fit"]["available"] is True
+
+
+def test_fit_work_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    from provingground.sysid import fit as fit_mod
+
+    monkeypatch.setattr(fit_mod, "MAX_FIT_WORK", 100)
+    t, u, y = _series(200, a=0.9, b=0.1, c=0.02, d=0)
+    with pytest.raises(FitError, match="rows x"):
+        fit_joint(t, u, y, SETTINGS)
+    from provingground.sysid import report as report_mod
+
+    monkeypatch.setattr(report_mod, "MAX_REPORT_WORK", 1000)
+    raw, _ = render(spec())
+    with pytest.raises(SysidReportError, match="split the logs"):
+        build_report([parse_actuator_log(raw, "jsonl")], parse_config(None))
+    assert fit_mod.estimated_work([0.0], 1.0) == 0
 
 
 def test_irregular_sampling_is_reported_not_interpolated() -> None:

@@ -22,9 +22,9 @@ $ pg sysid synth examples/sysid/synthetic-spec.json --out /tmp/leg.jsonl --truth
 $ pg sysid fit /tmp/leg.jsonl --config examples/sysid/fit-config.json \
     --embodiment examples/embodiment/humanoid_joint_control.v0.json --out /tmp/sysid-report.json
 system-ID report (3/3 joints fitted; digest ...); evidence, not certification [VALIDATE]
-  0:l_ankle_pitch: strength 0.119894806 [0.119664377, 0.120125235], friction 0.0996625023 [...], delay 0.002 s [0.002, 0.002]; free-run NRMSE 0.00816062099; sim free-run NRMSE 0.381302947
-  0:l_hip_pitch: strength 0.901228829 [0.898869535, 0.903588124], friction 0.404157938 [...], delay 0.006 s [0.006, 0.006]; free-run NRMSE 0.0114423308; sim free-run NRMSE 0.644793852
-  0:l_knee: strength 0.796406743 [...], friction 0.596174953 [...], delay 0.004 s [0.004, 0.004]; free-run NRMSE 0.0202098476; sim free-run NRMSE 1.05480413
+  0:l_ankle_pitch: strength 0.119894806 [0.119664307, 0.120125306], friction 0.0996625023 [...], delay 0.002 s [0.001, 0.003]; free-run NRMSE 0.00816062099; sim free-run NRMSE 0.381302947
+  0:l_hip_pitch: strength 0.901228829 [0.898868815, 0.903588843], friction 0.404157938 [...], delay 0.006 s [0.005, 0.007]; free-run NRMSE 0.0114423308; sim free-run NRMSE 0.644793852
+  0:l_knee: strength 0.796406743 [...], friction 0.596174953 [...], delay 0.004 s [0.003, 0.005]; free-run NRMSE 0.0202098476; sim free-run NRMSE 1.05480413
   range strength_scale (strength, relative): contains
   range actuator_delay (delay, absolute): does_not_cover
   range joint_friction (friction, absolute): contains
@@ -38,6 +38,9 @@ value lies inside its interval and within a few per cent). The demo config's nom
 simulator actuator is instantaneous with strength 1.0, so its free run reproduces the log far
 worse than the fitted model (the *sim-to-real fit error*), and the 0 to 2 ms delay range
 `does_not_cover` the measured 2 to 6 ms. The same inputs always give a byte-identical report.
+*(Output updated after the #72 review: Wald intervals now use the Student t quantile, and delay
+intervals are widened by half a sample on each side; the earlier output showed z-based
+intervals and grid-only delay intervals such as `[0.002, 0.002]`.)*
 CI runs this demo.
 
 ## Actuator log v0
@@ -81,6 +84,27 @@ joint with too few rows or regressors that do not vary has no fit and says why. 
 every report): no saturation, backlash, Stribeck or viscous term; equation-error least squares
 is biased under measurement noise; intervals assume white residuals and are optimistic
 otherwise; delays are whole samples. Whether this model suits a given robot is **[VALIDATE]**.
+
+**Additions from the #72 review (5 Dec 2026).** The table above still applies, with these
+refinements:
+
+- **Wald intervals use the Student t quantile on `n - 3` degrees of freedom**; the
+  delta-method intervals (strength, friction, time constant) and the delay's profile-likelihood
+  interval are asymptotic.
+- **The delay interval is quantised to whole samples.** `delay.grid_ci` is the
+  profile-likelihood set on the grid; `delay.ci` widens it by `dt/2` on each side (floored at 0),
+  because a true delay between two samples is fitted to one of them. Range flags use `ci`.
+- **Friction needs sign changes.** `sgn(y)` separates Coulomb friction from an offset only when
+  the response is positive in at least 5 rows and negative in at least 5 rows (an engineering
+  rule **[VALIDATE]**). Otherwise friction is `null` and `fit.notes` says why; strength and
+  time constant are still reported.
+- **Negative friction** (`c < 0`) is non-physical: `physical` is `false`, friction is `null`,
+  strength and time constant are still reported, and the reason is given.
+- **Units.** `sgn(y)` is Coulomb friction only for velocity- or torque-like responses. For a
+  position response (`rad`, `deg`, `m`, `mm`) the report adds a note: read friction as a model
+  term, not as joint friction.
+- One joint that cannot be fitted (for example a sample period so small that the delay search
+  overflows) is reported without a fit; the other joints still fit.
 
 ## Fit error per component
 
@@ -146,7 +170,7 @@ Defaults live in `src/provingground/sysid/sysid_defaults.json` (**[VALIDATE]**):
 ## Security
 
 Logs, configs, specs and reports are untrusted. Caps before parsing (log 64 MiB, line 4 KiB,
-2,000,000 samples, 64 joints, 1,000 delays searched per joint, config 256 KiB, report 16 MiB; engineering limits
+2,000,000 samples, 64 joints, delays of 0 to 1,000 samples searched per joint (so at most 1,001 candidate delays), at most 50,000,000 rows x candidate delays per joint and 200,000,000 per report, config 256 KiB, report 16 MiB; engineering limits
 **[VALIDATE]**); strict JSON (no `NaN`/`Infinity`, no duplicate members, bounded nesting,
 overflowing numbers rejected); CSV through the `csv` module with a field-size cap; only
 `.jsonl`, `.ndjson` and `.csv` are read, nothing is unpickled, evaluated or fetched; no network.

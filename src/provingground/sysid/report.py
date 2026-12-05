@@ -23,9 +23,11 @@ from provingground.suite import MAX_SUITE_BYTES, builtin_suites, load_suite_byte
 from provingground.sysid.config import SysidConfig
 from provingground.sysid.fit import (
     EQUATION,
+    MAX_REPORT_WORK,
     MODEL_NAME,
     MODEL_VERSION,
     FitError,
+    estimated_work,
     fit_joint,
     round_sig,
 )
@@ -48,6 +50,10 @@ LIMITS = (
     "intervals assume white residuals and are optimistic otherwise",
     "the delay is searched in whole samples only",
 )
+
+
+POSITION_UNITS = frozenset({"rad", "deg", "m", "mm"})
+"""Measured units for which ``sgn(y)`` is not a Coulomb friction term (review of #72)."""
 
 
 class SysidReportError(ValueError):
@@ -119,7 +125,9 @@ def _entry(log_index: int, log: ActuatorLog, joint: str, config: SysidConfig) ->
     }
     try:
         fitted = fit_joint(j.t_s, j.command, j.measured, config.settings, config.nominal(joint))
-    except FitError as exc:
+    except (FitError, ArithmeticError) as exc:
+        # One bad joint is reported without a fit; the rest of the report still builds.
+        why = str(exc) if isinstance(exc, FitError) else f"numerical error: {type(exc).__name__}"
         return {
             **base,
             "samples": len(j.t_s),
@@ -128,10 +136,11 @@ def _entry(log_index: int, log: ActuatorLog, joint: str, config: SysidConfig) ->
             "delays_searched": 0,
             "fit": {
                 "available": False,
-                "reason": str(exc)[:300],
+                "reason": why[:300],
                 "physical": None,
                 "raw": None,
                 "parameters": None,
+                "notes": [],
             },
             "errors": None,
             "sim": {
@@ -149,6 +158,12 @@ def _entry(log_index: int, log: ActuatorLog, joint: str, config: SysidConfig) ->
             params["strength"]["unit"] = f"{j.measured_unit}/{j.command_unit}"
         if params.get("friction"):
             params["friction"]["unit"] = j.measured_unit
+    if j.measured_unit in POSITION_UNITS and fitted["fit"]["available"]:
+        fitted["fit"]["notes"].append(
+            f"the response is a position ({j.measured_unit}): sgn(y) is Coulomb friction only "
+            "for velocity- or torque-like responses, so read friction as a model term, not as "
+            "joint friction"
+        )
     return {**base, **fitted}
 
 
@@ -249,9 +264,10 @@ def evaluate_range(
             "over_wide_ratio not configured [TBD]: no width judgement",
         )
     elif e_width == 0:
-        over = width > 0
-        out["status"] = "over_wide" if over else "ok"
-        out["reason"] = "the measured envelope has zero width" if over else None
+        # A zero-width envelope (for example an exact fit) gives no width to compare with:
+        # no width judgement, whatever the ratio (review of #72).
+        out["status"] = "contains"
+        out["reason"] = "the measured envelope has zero width: no width judgement"
     else:
         over = width / e_width > config.over_wide_ratio
         out["status"] = "over_wide" if over else "ok"
@@ -290,6 +306,16 @@ def build_report(
         raise SysidReportError("at least one actuator log is needed")
     if embodiment is not None:
         _check_components(logs, embodiment)
+    work = sum(
+        estimated_work(j.t_s, config.settings.max_delay_s)
+        for log in logs
+        for j in log.joints.values()
+    )
+    if work > MAX_REPORT_WORK:
+        raise SysidReportError(
+            f"about {work} rows x candidate delays in total, more than {MAX_REPORT_WORK}: "
+            "split the logs or lower max_delay_s"
+        )
     entries = [
         _entry(i, log, joint, config) for i, log in enumerate(logs) for joint in sorted(log.joints)
     ]
