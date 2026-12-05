@@ -42,7 +42,7 @@ demo.
 
 ## The loop
 
-1. Physical trials (S5 or a pilot) give logs; `pg sysid fit` (planned: PR #72, not yet merged;
+1. Physical trials (S5 or a pilot) give logs; `pg sysid fit` ([System-ID calibration score](system-id.md),
    [ADR-0023](adr/0023-system-id-calibration-score.md)) shows
    where the simulator is off.
 2. Refine the simulation: a **new suite version** with narrower or moved ranges.
@@ -107,8 +107,10 @@ card, is an error.
   metacharacters, write `<`, `>` and `&` as entities, turn newlines into spaces, and put a
   zero-width space (U+200B) around `@`, inside `://` and after `www`, so GFM makes no link,
   autolink, image, emphasis, heading or HTML from them. Copying such a value from the rendered
-  page may carry the zero-width space. The tests render through cmark-gfm (GitHub's parser).
-  HTML output is escaped as before.
+  page may carry the zero-width space. Leading spaces and tabs are stripped, and a leading `-`,
+  `+`, `=` or ordered-list marker (`1.`, `1)`) is escaped, so a sentence cannot open a nested
+  list or an indented code block. The tests render through cmark-gfm (GitHub's parser) in unsafe
+  mode, so raw HTML would show if it got through. HTML output is escaped as before.
 - A custom pinned keyset passed to `compare_scorecards(..., keyset=...)` is used both to
   validate a VEXLARI-verified card and to label it; a public key supplied for such a card is not
   used, and the signature note says so.

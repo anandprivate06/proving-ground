@@ -121,7 +121,9 @@ lists shift levels still breached and the per-level floor status; level transiti
 reported when both cards have an adaptation block; `--json`, `--md` and `--html` choose the
 outputs (Markdown on stdout otherwise); reports are unsigned in v0.1.0 (digest only). The ADR
 says `pg recert OLD NEW [--public-key-old PEM] [--public-key-new PEM] [--json OUT] [--md OUT]
-[--html OUT]`; `--created-at` was added. Links to system-ID reports remain [TBD].
+[--html OUT]`; `--created-at` was added. Links to system-ID reports remain [TBD] (superseded: the system-ID side is now in
+[System-ID calibration score](../system-id.md); a recert report does not link a system-ID
+report itself).
 
 ## Amendment (5 Dec 2026): review of #73
 Additive; the decision above is unchanged. Markdown output escapes untrusted strings; a custom keyset validates and labels VEXLARI-verified cards; the floor block adds `increased`, `decreased` and `scenario_levels`, and the headline covers a breach on one side when the other card has no floor block; environment, container image, hardware and judge differences are warnings; the banner names skipped checks. See [Re-certification report](../recert.md).

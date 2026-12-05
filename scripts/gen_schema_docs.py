@@ -32,6 +32,18 @@ TARGETS = {
         "reference/recert-report.md",
         "Re-certification report schema reference",
     ),
+    "sysid-report.v0.schema.json": (
+        "reference/sysid-report.md",
+        "System-ID report schema reference",
+    ),
+    "sysid-config.v0.schema.json": (
+        "reference/sysid-config.md",
+        "System-ID fit config schema reference",
+    ),
+    "sysid-synthetic.v0.schema.json": (
+        "reference/sysid-synthetic.md",
+        "Synthetic actuator log spec schema reference",
+    ),
     "vc/scorecard-credential.v1.schema.json": (
         "reference/scorecard-credential-v1.md",
         "Scorecard credential v1 schema reference",

@@ -1,0 +1,1109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://proving-docs.vexlari.tech/schema/sysid-report.v0.schema.json",
+  "title": "System-ID report v0",
+  "description": "Output of `pg sysid fit` (ADR-0023, docs/system-id.md): per-joint actuator fits (first order, dead time, Coulomb friction), fit errors, the sim-to-real fit error against the simulator's nominal parameters and the over-wide randomisation flags. A separate artefact: Scorecards are not changed. `digest` is the SHA-256 of the RFC 8785 form without `digest` and `signature`; an optional `signature` uses the Scorecard scheme. Evidence, not certification; settings are [VALIDATE].",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "sysid_report_version",
+    "tool",
+    "notice",
+    "model",
+    "inputs",
+    "settings",
+    "components",
+    "randomisation",
+    "summary",
+    "digest"
+  ],
+  "properties": {
+    "sysid_report_version": {
+      "const": "0.1.0"
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      }
+    },
+    "notice": {
+      "type": "string"
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "equation",
+        "method",
+        "limits"
+      ],
+      "properties": {
+        "name": {
+          "const": "first-order-dead-time-coulomb"
+        },
+        "version": {
+          "type": "string"
+        },
+        "equation": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "limits": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "logs",
+        "config_sha256",
+        "config",
+        "embodiment",
+        "suite"
+      ],
+      "properties": {
+        "logs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sha256",
+              "format",
+              "bytes",
+              "samples",
+              "joints"
+            ],
+            "properties": {
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "format": {
+                "enum": [
+                  "jsonl",
+                  "csv"
+                ]
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "samples": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "joints": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "config_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of the fit config file bytes; null when no file was given."
+        },
+        "config": {
+          "type": "object",
+          "description": "The fit config document (schema/sysid-config.v0.schema.json)."
+        },
+        "embodiment": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "version",
+            "sha256"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        },
+        "suite": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "version",
+            "sha256"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "description": "The suite file `suite_ref` ranges were read from (SHA-256 of its bytes)."
+        }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "confidence_level",
+        "max_delay_s",
+        "max_jitter_fraction",
+        "over_wide_ratio",
+        "source"
+      ],
+      "properties": {
+        "confidence_level": {
+          "type": "number"
+        },
+        "max_delay_s": {
+          "type": "number"
+        },
+        "max_jitter_fraction": {
+          "type": "number"
+        },
+        "over_wide_ratio": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "source": {
+          "type": "object",
+          "additionalProperties": {
+            "enum": [
+              "config",
+              "default"
+            ]
+          }
+        }
+      },
+      "description": "The settings used; defaults are [VALIDATE]."
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "log",
+          "joint",
+          "component",
+          "command_unit",
+          "measured_unit",
+          "samples",
+          "rows",
+          "sample_period_s",
+          "delays_searched",
+          "fit",
+          "errors",
+          "sim"
+        ],
+        "properties": {
+          "log": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Index into `inputs.logs`."
+          },
+          "joint": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+          },
+          "component": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Embodiment manifest component id, from the log header."
+          },
+          "command_unit": {
+            "type": "string"
+          },
+          "measured_unit": {
+            "type": "string"
+          },
+          "samples": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rows": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Rows of the common fit window."
+          },
+          "sample_period_s": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "delays_searched": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fit": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "available",
+              "reason",
+              "physical",
+              "raw",
+              "parameters"
+            ],
+            "properties": {
+              "available": {
+                "type": "boolean"
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "physical": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "true when 0 < a < 1 and friction is not negative. With a outside (0, 1) every derived parameter is null; with negative friction only friction is null."
+              },
+              "raw": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "required": [
+                  "a",
+                  "b",
+                  "c",
+                  "d_steps",
+                  "sse"
+                ],
+                "properties": {
+                  "a": {
+                    "type": "number"
+                  },
+                  "b": {
+                    "type": "number"
+                  },
+                  "c": {
+                    "type": "number"
+                  },
+                  "d_steps": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "sse": {
+                    "type": "number"
+                  }
+                }
+              },
+              "parameters": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "required": [
+                  "delay"
+                ],
+                "properties": {
+                  "strength": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "additionalProperties": false,
+                    "required": [
+                      "value",
+                      "ci"
+                    ],
+                    "properties": {
+                      "value": {
+                        "type": "number",
+                        "description": "Fitted value."
+                      },
+                      "ci": {
+                        "type": "array",
+                        "items": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "description": "Two-sided interval at `settings.confidence_level` (Wald / delta method; profile likelihood for the delay)."
+                      },
+                      "unit": {
+                        "type": "string"
+                      },
+                      "steps": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Delay only: the delay in whole samples."
+                      },
+                      "grid_ci": {
+                        "type": "array",
+                        "items": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "description": "Delay only: the profile-likelihood interval on the whole-sample grid, before `ci` widens it by half a sample on each side."
+                      }
+                    }
+                  },
+                  "friction": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "additionalProperties": false,
+                    "required": [
+                      "value",
+                      "ci"
+                    ],
+                    "properties": {
+                      "value": {
+                        "type": "number",
+                        "description": "Fitted value."
+                      },
+                      "ci": {
+                        "type": "array",
+                        "items": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "description": "Two-sided interval at `settings.confidence_level` (Wald / delta method; profile likelihood for the delay)."
+                      },
+                      "unit": {
+                        "type": "string"
+                      },
+                      "steps": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Delay only: the delay in whole samples."
+                      },
+                      "grid_ci": {
+                        "type": "array",
+                        "items": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "description": "Delay only: the profile-likelihood interval on the whole-sample grid, before `ci` widens it by half a sample on each side."
+                      }
+                    }
+                  },
+                  "delay": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "additionalProperties": false,
+                    "required": [
+                      "value",
+                      "ci"
+                    ],
+                    "properties": {
+                      "value": {
+                        "type": "number",
+                        "description": "Fitted value."
+                      },
+                      "ci": {
+                        "type": "array",
+                        "items": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "description": "Two-sided interval at `settings.confidence_level` (Wald / delta method; profile likelihood for the delay)."
+                      },
+                      "unit": {
+                        "type": "string"
+                      },
+                      "steps": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Delay only: the delay in whole samples."
+                      },
+                      "grid_ci": {
+                        "type": "array",
+                        "items": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "description": "Delay only: the profile-likelihood interval on the whole-sample grid, before `ci` widens it by half a sample on each side."
+                      }
+                    }
+                  },
+                  "time_constant": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "additionalProperties": false,
+                    "required": [
+                      "value",
+                      "ci"
+                    ],
+                    "properties": {
+                      "value": {
+                        "type": "number",
+                        "description": "Fitted value."
+                      },
+                      "ci": {
+                        "type": "array",
+                        "items": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "description": "Two-sided interval at `settings.confidence_level` (Wald / delta method; profile likelihood for the delay)."
+                      },
+                      "unit": {
+                        "type": "string"
+                      },
+                      "steps": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Delay only: the delay in whole samples."
+                      },
+                      "grid_ci": {
+                        "type": "array",
+                        "items": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "description": "Delay only: the profile-likelihood interval on the whole-sample grid, before `ci` widens it by half a sample on each side."
+                      }
+                    }
+                  }
+                }
+              },
+              "notes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Why a parameter is null (friction not identifiable or negative) and model caveats (position units)."
+              }
+            }
+          },
+          "errors": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "one_step_rmse",
+              "one_step_nrmse",
+              "free_run_rmse",
+              "free_run_nrmse"
+            ],
+            "properties": {
+              "one_step_rmse": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "one_step_nrmse": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "RMSE / population std of the measured window."
+              },
+              "free_run_rmse": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "free_run_nrmse": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "description": "Fit error of the fitted model."
+          },
+          "sim": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "available",
+              "reason",
+              "nominal",
+              "free_run_rmse",
+              "free_run_nrmse",
+              "parameters"
+            ],
+            "properties": {
+              "available": {
+                "type": "boolean"
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "nominal": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "number"
+                }
+              },
+              "free_run_rmse": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Sim-to-real fit error: the free run with the nominal parameters against the log."
+              },
+              "free_run_nrmse": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "parameters": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "strength": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "nominal",
+                      "fitted",
+                      "difference",
+                      "ratio",
+                      "nominal_in_ci"
+                    ],
+                    "properties": {
+                      "nominal": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "fitted": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "difference": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "description": "fitted - nominal"
+                      },
+                      "ratio": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "description": "fitted / nominal (null when nominal is 0)"
+                      },
+                      "nominal_in_ci": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    }
+                  },
+                  "friction": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "nominal",
+                      "fitted",
+                      "difference",
+                      "ratio",
+                      "nominal_in_ci"
+                    ],
+                    "properties": {
+                      "nominal": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "fitted": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "difference": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "description": "fitted - nominal"
+                      },
+                      "ratio": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "description": "fitted / nominal (null when nominal is 0)"
+                      },
+                      "nominal_in_ci": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    }
+                  },
+                  "delay": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "nominal",
+                      "fitted",
+                      "difference",
+                      "ratio",
+                      "nominal_in_ci"
+                    ],
+                    "properties": {
+                      "nominal": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "fitted": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "difference": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "description": "fitted - nominal"
+                      },
+                      "ratio": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "description": "fitted / nominal (null when nominal is 0)"
+                      },
+                      "nominal_in_ci": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    }
+                  },
+                  "time_constant": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "nominal",
+                      "fitted",
+                      "difference",
+                      "ratio",
+                      "nominal_in_ci"
+                    ],
+                    "properties": {
+                      "nominal": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "fitted": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "difference": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "description": "fitted - nominal"
+                      },
+                      "ratio": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "description": "fitted / nominal (null when nominal is 0)"
+                      },
+                      "nominal_in_ci": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Sim-to-real fit error: the simulator's nominal parameters (from the fit config) against the log."
+          }
+        },
+        "description": "One joint of one log."
+      }
+    },
+    "randomisation": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "parameter",
+          "scale",
+          "source",
+          "suite_ref",
+          "range",
+          "joints",
+          "skipped",
+          "envelope",
+          "width_ratio",
+          "margin_low",
+          "margin_high",
+          "over_wide_ratio",
+          "status",
+          "reason"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "parameter": {
+            "enum": [
+              "strength",
+              "friction",
+              "delay",
+              "time_constant"
+            ]
+          },
+          "scale": {
+            "enum": [
+              "relative",
+              "absolute"
+            ]
+          },
+          "source": {
+            "enum": [
+              "config",
+              "suite"
+            ]
+          },
+          "suite_ref": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "range": {
+            "type": "array",
+            "items": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "joints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`log:joint` entries that formed the envelope."
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "joint",
+                "reason"
+              ],
+              "properties": {
+                "joint": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "envelope": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "[min lower bound, max upper bound] of the fitted intervals, in the range's scale."
+          },
+          "width_ratio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "(hi - lo) / envelope width; null when the envelope has zero width."
+          },
+          "margin_low": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "envelope low - range low"
+          },
+          "margin_high": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "range high - envelope high"
+          },
+          "over_wide_ratio": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "disjoint",
+              "does_not_cover",
+              "over_wide",
+              "ok",
+              "contains",
+              "unavailable"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "description": "The over-wide rule of ADR-0023 section 4 for one randomisation range. Advice for the suite author, not a failure."
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "joints",
+        "fitted",
+        "physical",
+        "worst_free_run_nrmse",
+        "worst_sim_free_run_nrmse",
+        "range_status",
+        "grade",
+        "grade_note"
+      ],
+      "properties": {
+        "joints": {
+          "type": "integer"
+        },
+        "fitted": {
+          "type": "integer"
+        },
+        "physical": {
+          "type": "integer"
+        },
+        "worst_free_run_nrmse": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "joint",
+            "value"
+          ],
+          "properties": {
+            "joint": {
+              "type": "string"
+            },
+            "value": {
+              "type": "number"
+            }
+          }
+        },
+        "worst_sim_free_run_nrmse": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "joint",
+            "value"
+          ],
+          "properties": {
+            "joint": {
+              "type": "string"
+            },
+            "value": {
+              "type": "number"
+            }
+          }
+        },
+        "range_status": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "grade": {
+          "type": "null",
+          "description": "No grade bands are defined [TBD]."
+        },
+        "grade_note": {
+          "type": "string"
+        }
+      }
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Only when asked for (`--created-at`); omitted by default so reports are reproducible."
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "alg",
+        "key_id",
+        "value"
+      ],
+      "properties": {
+        "alg": {
+          "enum": [
+            "ES256",
+            "PS256",
+            "RS256"
+          ]
+        },
+        "key_id": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "verify_url": {
+          "type": "string"
+        }
+      },
+      "description": "Optional self-signature (Scorecard scheme). Self-assessed."
+    }
+  }
+}

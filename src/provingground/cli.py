@@ -42,6 +42,7 @@ from provingground.suite import (
     refuse_holdout,
     safe_load_yaml,
 )
+from provingground.sysid.cli import add_sysid_commands
 from provingground.trust import Keyset, is_pinned_public_key
 from provingground.trust.cli import add_trust_commands
 
@@ -874,6 +875,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_embodiment_commands(sub)
     add_realtosim_commands(sub)
     add_recert_commands(sub)
+    add_sysid_commands(sub)
     return p
 
 

@@ -32,6 +32,11 @@ jobs:
           uv run pg run gridworld-shift --agent examples/random_agent.py --out /tmp/v1.json --no-trace
           uv run pg run gridworld-shift --agent examples/greedy_agent.py --out /tmp/v2.json --no-trace
           uv run pg recert /tmp/v1.json /tmp/v2.json --json /tmp/recert.json --md /tmp/recert.md --html /tmp/recert.html
+      - name: System-ID demo (synthetic log, ADR-0023)
+        run: |
+          uv run pg sysid synth examples/sysid/synthetic-spec.json --out /tmp/leg.jsonl --truth /tmp/truth.json
+          uv run pg sysid fit /tmp/leg.jsonl --config examples/sysid/fit-config.json --embodiment examples/embodiment/humanoid_joint_control.v0.json --out /tmp/sysid-report.json
+          uv run pg sysid verify /tmp/sysid-report.json
   mujoco:
     # Robotics suites (manipulation-basic, locomotion-robustness) with the mujoco extra:
     # the full test suite plus one CLI run of each suite with its reference agent.

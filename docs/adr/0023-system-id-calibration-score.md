@@ -183,3 +183,43 @@ the report. `over_wide_ratio` has no default.
   model; VEXLARI-signed reports; pinning a report digest in a suite or Scorecard.
 - **[VALIDATE]** a first check on real logs from a partner pilot before any claim beyond the
   synthetic demo.
+
+## Implementation status (5 Dec 2026, additive; the decision above is unchanged)
+Implemented as `provingground.sysid` and `pg sysid synth|fit|verify|sign`, with the schemas
+`schema/sysid-report.v0.schema.json`, `schema/sysid-config.v0.schema.json` and
+`schema/sysid-synthetic.v0.schema.json` and the [System-ID calibration score](../system-id.md)
+page. As decided: standard library only, a separate report, Scorecards untouched,
+`over_wide_ratio` without a default. Details the ADR left open: the joint id pattern allows a
+leading digit (component ids keep the manifest's pattern); several logs are pooled into one
+envelope per range; `suite_ref` values are used as given; signing reuses the `pg sign` key rules
+through a new `provingground.verify.sign_json_document`. Validated only on synthetic logs; no
+real-robot validation is claimed **[VALIDATE]**.
+
+## Amendment (5 Dec 2026): review of #72 (additive; the text above is kept)
+- **§2 intervals.** Wald intervals use the Student t quantile on `n - 3` degrees of freedom
+  instead of `z`; delta-method and profile-likelihood intervals are asymptotic. The delay
+  interval is quantised to whole samples, so the report widens it by half a sample on each side
+  (`delay.ci`) and keeps the grid set as `delay.grid_ci`.
+- **§2 friction.** `sgn(y)` means Coulomb friction only for velocity- or torque-like responses,
+  not for positions (`rad`, `deg`, `m`, `mm`; the report notes it). Friction is reported only
+  when the response is positive and negative in at least `MIN_ROWS` (5) rows each, otherwise the
+  constant `sgn(y)` column absorbs any offset; a negative `c` is flagged non-physical. The
+  "a outside (0, 1)" rule is unchanged.
+- **§4 zero-width envelope.** An envelope of zero width gives no width judgement: the status is
+  `contains`, whatever `over_wide_ratio` is.
+- **§6 limits.** Besides the caps listed, at most 50,000,000 rows x candidate delays per joint and
+  200,000,000 per report **[VALIDATE]**; a joint over a cap, or with a numerical overflow, is reported without a fit
+  and the rest of the report still builds.
+
+### Re-review of #72 (5 Dec 2026, additive; the amendment above is kept)
+- **§6 limits, precisely.** The two caps act differently. The 200,000,000 per-report cap is
+  checked before any fit: the whole report is refused with `SysidReportError` (split the logs or
+  lower `max_delay_s`). The 50,000,000 per-joint cap only affects that joint: it is reported
+  without a fit, with the reason, and the other joints still fit. A numerical overflow in the
+  sums (for example commands near 1e200) is reported as "numerical overflow", not as singular
+  regressors.
+- **Negative friction, a change from the rule above.** Before the review, `physical: false`
+  meant `a` outside `(0, 1)` and every derived parameter `null`. Now a stable fit with `c < 0`
+  is also `physical: false`, but only friction is `null`: strength and time constant are still
+  reported and still feed the randomisation range flags. A reader must not take
+  `physical: false` to mean "no parameters".
