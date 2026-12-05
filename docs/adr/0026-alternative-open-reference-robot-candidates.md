@@ -208,8 +208,8 @@ Pins used: booster_gym `da396a06d6eed99e2de72d7749c48ee8748950f9` and Menagerie
 |---|---|---|
 | Joints | free joint + 12 leg hinges (`nq` 19, `nv` 18) | free joint + 23 hinges: head 2, arms 8, waist 1, legs 12 (`nq` 30, `nv` 29) |
 | Actuators | 12 `motor` (torque) actuators; PD is done in software | 23 `position` actuators |
-| Integrator | MuJoCo default (no `<option>`); timestep 0.002 | `implicitfast`; timestep 0.002 |
-| Collision geometry | primitives only (3 boxes, 4 cylinders). The 24 mesh geoms are visual only (`contype="0" conaffinity="0"`) | primitives (boxes and cylinders, `collision` class) |
+| Integrator | MuJoCo default (no `<option>`); timestep 0.002, the implicit MuJoCo default (no `timestep` attribute) | `implicitfast`; timestep 0.002, the implicit MuJoCo default (no `timestep` attribute) |
+| Collision geometry | primitives only (3 boxes, 4 cylinders), plus a ground plane. The 24 mesh geoms are visual only (`contype="0" conaffinity="0"`) | primitives (boxes and cylinders, `collision` class), plus one `collision`-class geom with no `type`, which is MuJoCo's default sphere (`size="0.08"`, `t1.xml` line 69) |
 | Total body mass after compiling | 31.6144 kg | 31.6144 kg |
 
 - The Menagerie README says its model is derived from `T1_serial.urdf`. booster_gym's
