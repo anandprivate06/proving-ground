@@ -10,7 +10,9 @@ changes) and tier, with a clear verdict on whether the two cards can be compared
     The report compares two pieces of evidence. It does not certify either policy, and
     "re-certification" here means re-running the evidence, not a certificate. Deltas are raw:
     no significance test is applied (a rule is a founder decision **[TBD]**), so a small delta on
-    a few episodes may be noise; episode counts are shown next to every rate. Every weight,
+    a few episodes may be noise; episode counts are shown next to a rate only where the card
+    records them (adaptation levels and scenarios; superseded wording: "next to every rate").
+    Every weight,
     threshold and tier rule inside the Scorecards is **[VALIDATE]**.
 
 ## Demo
@@ -40,7 +42,8 @@ demo.
 
 ## The loop
 
-1. Physical trials (S5 or a pilot) give logs; `pg sysid fit` ([ADR-0023](adr/0023-system-id-calibration-score.md)) shows
+1. Physical trials (S5 or a pilot) give logs; `pg sysid fit` (planned: PR #72, not yet merged;
+   [ADR-0023](adr/0023-system-id-calibration-score.md)) shows
    where the simulator is off.
 2. Refine the simulation: a **new suite version** with narrower or moved ranges.
 3. Retrain the policy (outside Proving Ground).
@@ -91,6 +94,26 @@ keyset; a card that claims it but does not verify is an error. `--public-key-old
 `--public-key-new` check self-signatures (still self-assessed); a signed card without a key is
 reported as "signature present, not checked"; a signature that fails, or a key for an unsigned
 card, is an error.
+
+## Additions from the #73 review
+
+- Untrusted strings (agent names, scenario names, rules) are escaped in Markdown: link, image,
+  emphasis, heading and table metacharacters are backslash-escaped and newlines become spaces,
+  so a card cannot inject links or images into the report. HTML output was already escaped.
+- A custom pinned keyset passed to `compare_scorecards(..., keyset=...)` is used both to
+  validate a VEXLARI-verified card and to label it; a public key supplied for such a card is not
+  used, and the signature note says so.
+- When one card has no floor block (a v0 card), the headline still says which side breaches the
+  floor. More violations for the same scenario, rule and severity count as a regression
+  (`floor.increased`, with `old_count`; fewer are `floor.decreased`); per-scenario level floors
+  are listed in `floor.scenario_levels` when both cards have an adaptation block.
+- Differences in `manifest.environments`, `manifest.container_image`, `manifest.hardware` and
+  `results[].judge` are warnings (not blocking).
+- The banner says "Comparable on the checked fields" and names any check that was skipped
+  because the field is present on one side only, instead of claiming identical settings.
+- The HTML report lists the per-level floor transitions and changed level floors, as the
+  Markdown does.
+- `pg recert` reads at most 64 KiB from each `--public-key-*` file.
 
 ## Report
 

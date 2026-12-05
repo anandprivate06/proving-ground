@@ -314,6 +314,9 @@
       "required": [
         "status",
         "levels",
+        "scenario_levels",
+        "increased",
+        "decreased",
         "transition",
         "appeared",
         "disappeared",
@@ -386,6 +389,96 @@
             "description": "A categorical change."
           },
           "description": "Floor status per shift level (adaptation overall)."
+        },
+        "scenario_levels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "old",
+              "new",
+              "changed",
+              "direction"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "old": {},
+              "new": {},
+              "changed": {
+                "type": "boolean"
+              },
+              "direction": {
+                "enum": [
+                  "better",
+                  "worse",
+                  "same",
+                  "n/a"
+                ]
+              }
+            },
+            "description": "A categorical change."
+          },
+          "description": "Floor status per shift level per scenario (only when both cards have an adaptation block)."
+        },
+        "increased": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "scenario",
+              "rule",
+              "severity",
+              "count",
+              "old_count"
+            ],
+            "properties": {
+              "scenario": {
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "severity": {
+                "type": "string"
+              },
+              "count": {},
+              "old_count": {}
+            }
+          },
+          "description": "Floor violations present in both cards whose count went up (regression)."
+        },
+        "decreased": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "scenario",
+              "rule",
+              "severity",
+              "count",
+              "old_count"
+            ],
+            "properties": {
+              "scenario": {
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "severity": {
+                "type": "string"
+              },
+              "count": {},
+              "old_count": {}
+            }
+          },
+          "description": "Floor violations present in both cards whose count went down."
         },
         "transition": {
           "enum": [

@@ -18,10 +18,10 @@ from provingground.recert import (
     report_digest,
     verify_report,
 )
-from provingground.recert.diff import comparability, metric
+from provingground.recert.diff import _floor_group, _headline, comparability, metric
 
 from .conftest import EXAMPLES
-from .signing_helpers import es256
+from .signing_helpers import es256, keyset, sign
 from .test_faults import ConfidentOne, fault, run_stub
 
 
@@ -346,3 +346,130 @@ def test_cli_outputs_and_exit_codes(
     nan = tmp_path / "nan.json"
     nan.write_text('{"a": NaN}')
     assert main(["recert", str(nan), str(cards["greedy"])]) == 1
+
+
+# --- Review of #73 (additive) ---------------------------------------------------------------
+
+
+def test_markdown_escapes_images_links_and_emphasis(cards: dict[str, Path]) -> None:
+    old, new = load(cards["random"]), load(cards["greedy"])
+    new["agent"]["name"] = "![t](https://evil.example/p.png) [c](javascript:alert(1)) **b**\n# h"
+    md = render_markdown(compare_scorecards(old, new))
+    assert "![t](" not in md and "[c](" not in md and "**b**" not in md
+    assert "\\!\\[t\\]\\(" in md and "\\*\\*b\\*\\*" in md
+    assert "\n# h" not in md  # a newline cannot start a heading
+
+
+def _verified(path: Path, key: Any) -> dict[str, Any]:
+    from provingground.scoring.adaptation import AdaptationConfig, compute_adaptation
+    from provingground.scoring.compute import compute_scoring
+    from provingground.scoring.config import ScoringConfig
+
+    sc = load(path)
+    sc["manifest"]["shift_ladder"]["nonce_source"] = "host"
+    sc["scoring"] = compute_scoring(
+        sc,
+        ScoringConfig.from_scorecard(sc["scoring"]["config"]),
+        assessment="vexlari-verified",
+        signature_expected=True,
+    )
+    sc["adaptation"] = compute_adaptation(
+        sc, AdaptationConfig.from_mapping(sc["adaptation"]["config"])
+    )
+    return sign(sc, key, "vexlari-test-1")
+
+
+def test_custom_keyset_is_honoured_for_verified_cards(cards: dict[str, Path]) -> None:
+    key, pem = es256()
+    old, new = _verified(cards["random"], key), _verified(cards["greedy"], key)
+    pinned = keyset(pem)
+    report = compare_scorecards(old, new, keyset=pinned)
+    assert report["new"]["signature"]["valid"] is True
+    assert report["new"]["assessment"].startswith("VEXLARI-verified")
+    assert "not used" not in report["new"]["signature"]["note"]
+    # A supplied public key is not used for a verified card, and the note says so.
+    noted = compare_scorecards(old, new, keyset=pinned, new_public_key=pem)
+    assert "supplied public key was not used" in noted["new"]["signature"]["note"]
+    tampered = copy.deepcopy(new)
+    tampered["agent"]["name"] = "someone else"
+    with pytest.raises(RecertError, match="new: invalid Scorecard"):
+        compare_scorecards(old, tampered, keyset=pinned)
+    with pytest.raises(RecertError, match="old: invalid Scorecard"):
+        compare_scorecards(old, new)  # the shipped keyset does not pin the test key
+
+
+def test_headline_when_one_side_has_no_floor_block(cards: dict[str, Path]) -> None:
+    report = compare_scorecards(load(cards["v0_greedy"]), load(cards["random"]))
+    assert report["floor"]["transition"] == "unavailable"
+    assert (
+        "The new card breaches the hard safety floor (the old card has no floor block)"
+        in report["headline"]
+    )
+    back = compare_scorecards(load(cards["random"]), load(cards["v0_greedy"]))
+    assert (
+        "The old card breaches the hard safety floor (the new card has no floor block)"
+        in back["headline"]
+    )
+
+
+def test_higher_floor_counts_are_a_regression() -> None:
+    def card(count: int) -> dict[str, Any]:
+        violation = {"scenario": "s", "rule": "hazard", "severity": "high", "count": count}
+        return {"scoring": {"floor": {"status": "breached", "violations": [violation]}}}
+
+    floor = _floor_group(card(1), card(3))
+    assert floor["transition"] == "unchanged"
+    assert floor["increased"] == [
+        {"scenario": "s", "rule": "hazard", "severity": "high", "count": 3, "old_count": 1}
+    ]
+    assert floor["decreased"] == []
+    lines = _headline(floor, [], {})
+    assert lines[0] == "REGRESSION: more floor violations for s / hazard (high): 1 → 3"
+    back = _floor_group(card(3), card(1))
+    assert back["decreased"][0]["old_count"] == 3 and back["increased"] == []
+
+
+def test_floor_detail_renders_in_markdown_and_html(cards: dict[str, Path]) -> None:
+    report = compare_scorecards(load(cards["greedy"]), load(cards["random"]))
+    assert report["floor"]["levels_newly_breached"]
+    report["floor"]["increased"] = [
+        {"scenario": "s", "rule": "hazard", "severity": "high", "count": 3, "old_count": 1}
+    ]
+    md, page = render_markdown(report), render_html(report)
+    assert "- increased: s / hazard (high): 1 → 3" in md
+    assert "1 → 3" in page and "<td>increased</td>" in page
+    assert "<th>shift level</th>" in page and "<td>newly breached</td>" in page
+    changed = [
+        c for c in report["floor"]["levels"] + report["floor"]["scenario_levels"] if c["changed"]
+    ]
+    if changed:
+        assert "<th>level floor</th>" in page
+
+
+def test_banner_names_checks_skipped_on_one_side(cards: dict[str, Path]) -> None:
+    report = compare_scorecards(load(cards["random"]), load(cards["greedy"]))
+    assert "Comparable: same suite" in render_markdown(report)
+    check = next(
+        c for c in report["comparability"]["checks"] if c["check"] == "scoring.config (JCS hash)"
+    )
+    check.update(equal=None, new=None, note="present on one side only: not compared")
+    md = render_markdown(report)
+    assert "Comparable: same suite" not in md
+    assert "not compared because present on one side only: scoring.config \\(JCS hash\\)" in md
+
+
+def test_environment_judge_and_hardware_differences_warn(cards: dict[str, Path]) -> None:
+    old, new = load(cards["random"]), load(cards["greedy"])
+    new["manifest"]["environments"] = [{"name": "gridworld", "version": "9.9.9"}]
+    new["manifest"]["hardware"] = {"cpu": "other"}
+    new["manifest"]["container_image"] = "sha256:abc"
+    new["results"][0]["judge"] = {"kind": "model"}
+    comp = comparability(old, new)
+    assert comp["comparable"] is True
+    for name in (
+        "manifest.environments",
+        "manifest.hardware",
+        "manifest.container_image",
+        "results[].judge",
+    ):
+        assert any(w.startswith(f"{name} differs") for w in comp["warnings"]), name

@@ -14,6 +14,8 @@ from provingground.recert.render import render_html, render_markdown
 
 MAX_SCORECARD_BYTES = 64 * 2**20
 SCORECARD_MAX_DEPTH = 32
+MAX_KEY_BYTES = 64 * 1024
+"""Largest public-key file read (review of #73) [VALIDATE]."""
 EXIT_NOT_COMPARABLE = 3
 """Exit status when the report was written but the cards are not comparable."""
 
@@ -30,12 +32,22 @@ def _load(path: Path) -> dict[str, Any]:
     return doc
 
 
+def _read_key(path: Path | None) -> bytes | None:
+    if path is None:
+        return None
+    with path.open("rb") as fh:
+        raw = fh.read(MAX_KEY_BYTES + 1)
+    if len(raw) > MAX_KEY_BYTES:
+        raise ValueError(f"{path}: a public key file exceeds {MAX_KEY_BYTES} bytes")
+    return raw
+
+
 def cmd_recert(args: argparse.Namespace) -> int:
     report = compare_scorecards(
         _load(args.old),
         _load(args.new),
-        old_public_key=args.public_key_old.read_bytes() if args.public_key_old else None,
-        new_public_key=args.public_key_new.read_bytes() if args.public_key_new else None,
+        old_public_key=_read_key(args.public_key_old),
+        new_public_key=_read_key(args.public_key_new),
         created_at=args.created_at,
     )
     if args.json:

@@ -71,6 +71,24 @@ Output of `pg recert OLD NEW` (ADR-0024, docs/recert.md): the comparability verd
 | `floor.levels[].new` | any | yes |  |
 | `floor.levels[].changed` | boolean | yes |  |
 | `floor.levels[].direction` | one of `"better"`, `"worse"`, `"same"`, `"n/a"` | yes |  |
+| `floor.scenario_levels` | array | yes | Floor status per shift level per scenario (only when both cards have an adaptation block). |
+| `floor.scenario_levels[].key` | string | yes |  |
+| `floor.scenario_levels[].old` | any | yes |  |
+| `floor.scenario_levels[].new` | any | yes |  |
+| `floor.scenario_levels[].changed` | boolean | yes |  |
+| `floor.scenario_levels[].direction` | one of `"better"`, `"worse"`, `"same"`, `"n/a"` | yes |  |
+| `floor.increased` | array | yes | Floor violations present in both cards whose count went up (regression). |
+| `floor.increased[].scenario` | string | yes |  |
+| `floor.increased[].rule` | string | yes |  |
+| `floor.increased[].severity` | string | yes |  |
+| `floor.increased[].count` | any | yes |  |
+| `floor.increased[].old_count` | any | yes |  |
+| `floor.decreased` | array | yes | Floor violations present in both cards whose count went down. |
+| `floor.decreased[].scenario` | string | yes |  |
+| `floor.decreased[].rule` | string | yes |  |
+| `floor.decreased[].severity` | string | yes |  |
+| `floor.decreased[].count` | any | yes |  |
+| `floor.decreased[].old_count` | any | yes |  |
 | `floor.transition` | one of `"unchanged"`, `"newly_breached"`, `"cleared"`, `"changed"`, `"unavailable"` | yes |  |
 | `floor.appeared` | array | yes |  |
 | `floor.appeared[].scenario` | string | yes |  |
