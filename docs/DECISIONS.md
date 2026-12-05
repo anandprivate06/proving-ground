@@ -20,3 +20,5 @@
 | 2026-12-04 | Proposed (not decided): Optional anchoring | ADR-0022 |
 | 2026-12-04 | Implemented for v0.4.0 (ADR still proposed): domain-shift ladder S0 to S5 (suite v1.1 `shift_ladder`, paired seeds, harness-only `shift_context`, S5 opt-in only); per-level results recorded as evidence, not scored yet [TBD] | ADR-0012, docs/scoring.md |
 | 2026-12-04 | Implemented for v0.4.0 (ADR still proposed): SAI v0.2 world-model extension (`world_model`, `escalation_flag`, harness-only `shift_context`) and the SAI-WM conformance level; v0.1 unchanged | ADR-0014, docs/sai/world-model-extension.md |
+| 2026-12-05 | Proposed (not decided): System-ID calibration score (actuator log v0, first-order fit with dead time and Coulomb friction, over-wide range flag, separate hashed report; Scorecard 1.1.0 untouched) | ADR-0023 |
+| 2026-12-05 | Proposed (not decided): Scorecard diff / re-certification report (comparability rule, per-dimension and per-level deltas, separate report) | ADR-0024 |
