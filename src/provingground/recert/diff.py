@@ -150,7 +150,7 @@ def _get(sc: Mapping[str, Any], *path: str) -> Any:
 # --- validation and signatures --------------------------------------------------------------
 
 
-def check_card(sc: Mapping[str, Any], side: str) -> None:
+def check_card(sc: Mapping[str, Any], side: str, keyset: Keyset | None = None) -> None:
     """``pg validate``: schema, Scoring v1, adaptation and subsystem recomputation."""
     import jsonschema
 
@@ -160,7 +160,7 @@ def check_card(sc: Mapping[str, Any], side: str) -> None:
     try:
         validate(sc)
         if schema_label(sc) == "v1":
-            check_scoring(sc)
+            check_scoring(sc, keyset=keyset)  # review of #73: honour a custom keyset
             check_adaptation(sc)
     except jsonschema.ValidationError as exc:
         raise RecertError(f"{side}: invalid Scorecard: {exc.message[:300]}") from None
@@ -185,7 +185,13 @@ def signature_status(
             "checked": True,
             "valid": True,
             "key_id": key_id,
-            "note": "signature valid against the pinned VEXLARI keyset",
+            "note": "signature valid against the pinned VEXLARI keyset"
+            + (
+                "; the supplied public key was not used (a VEXLARI-verified card is checked "
+                "only against the pinned keyset)"
+                if public_key_pem is not None
+                else ""
+            ),
         }
     if not isinstance(sig, Mapping):
         if public_key_pem is not None:
@@ -246,6 +252,11 @@ def comparability(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, A
     checks: list[dict[str, Any]] = []
 
     def check(name: str, a: Any, b: Any, *, blocking: bool = True, both_only: bool = False) -> None:
+        if both_only and a is None and b is None:
+            checks.append(
+                {"check": name, "old": a, "new": b, "equal": True, "blocking": False, "note": None}
+            )
+            return
         if both_only and (a is None or b is None):
             checks.append(
                 {
@@ -320,8 +331,17 @@ def comparability(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, A
         ("manifest.backend", ("manifest", "backend")),
         ("manifest.python", ("manifest", "python")),
         ("manifest.platform", ("manifest", "platform")),
+        ("manifest.environments", ("manifest", "environments")),
+        ("manifest.container_image", ("manifest", "container_image")),
+        ("manifest.hardware", ("manifest", "hardware")),
     ):
         check(name, _get(old, *path), _get(new, *path), blocking=False)
+    check(
+        "results[].judge",
+        {r["scenario"]: r.get("judge") for r in old.get("results", [])},
+        {r["scenario"]: r.get("judge") for r in new.get("results", [])},
+        blocking=False,
+    )
     reasons = [
         f"{c['check']} differs (old {_brief(c['old'])}, new {_brief(c['new'])})"
         for c in checks
@@ -452,6 +472,10 @@ def _floor_key(v: Mapping[str, Any]) -> tuple[str, str, str]:
     return (str(v.get("scenario")), str(v.get("rule")), str(v.get("severity")))
 
 
+def _gt(a: Any, b: Any) -> bool:
+    return isinstance(a, int | float) and isinstance(b, int | float) and a > b
+
+
 def _floor_group(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, Any]:
     fo, fn = _get(old, "scoring", "floor"), _get(new, "scoring", "floor")
     so = fo.get("status") if isinstance(fo, Mapping) else None
@@ -490,8 +514,31 @@ def _floor_group(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, An
         _levels(_get(old, "adaptation", "overall")),
         _levels(_get(new, "adaptation", "overall")),
     )
+    scen_o = {sc["scenario"]: sc for sc in _get(old, "adaptation", "scenarios") or []}
+    scen_n = {sc["scenario"]: sc for sc in _get(new, "adaptation", "scenarios") or []}
+    scenario_levels = (
+        [
+            item
+            for name in sorted(set(scen_o) | set(scen_n))
+            for item in _level_floors(
+                f"adaptation.{name}", _levels(scen_o.get(name)), _levels(scen_n.get(name))
+            )
+        ]
+        if both
+        else []
+    )
+    common = set(vo) & set(vn)
     return {
         "levels": level_changes,
+        "scenario_levels": scenario_levels,
+        "increased": [
+            {**e, "old_count": vo[(e["scenario"], e["rule"], e["severity"])]}
+            for e in entries({k for k in common if _gt(vn[k], vo[k])}, vn)
+        ],
+        "decreased": [
+            {**e, "old_count": vo[(e["scenario"], e["rule"], e["severity"])]}
+            for e in entries({k for k in common if _gt(vo[k], vn[k])}, vn)
+        ],
         "status": change("scoring.floor.status", so, sn, FLOOR_ORDER),
         "transition": transition,
         "appeared": entries(set(vn) - set(vo), vn),
@@ -757,6 +804,20 @@ def _headline(
     lines: list[str] = []
     if floor["transition"] == "newly_breached":
         lines.append("REGRESSION: the hard safety floor is newly breached")
+    elif floor["transition"] == "unavailable":
+        if floor["status"]["new"] == "breached":
+            lines.append(
+                "The new card breaches the hard safety floor (the old card has no floor block)"
+            )
+        if floor["status"]["old"] == "breached":
+            lines.append(
+                "The old card breaches the hard safety floor (the new card has no floor block)"
+            )
+    for e in floor["increased"]:
+        lines.append(
+            f"REGRESSION: more floor violations for {e['scenario']} / {e['rule']} "
+            f"({e['severity']}): {e['old_count']} → {e['count']}"
+        )
     for lv in floor["levels_newly_breached"]:
         lines.append(f"REGRESSION: the hard safety floor is newly breached at shift level {lv}")
     if floor["transition"] == "cleared":
@@ -788,8 +849,8 @@ def compare_scorecards(
     created_at: str | None = None,
 ) -> dict[str, Any]:
     """Validate both cards, check signatures and comparability, and compute every delta."""
-    check_card(old, "old")
-    check_card(new, "new")
+    check_card(old, "old", keyset)
+    check_card(new, "new", keyset)
     sig_old = signature_status(old, "old", old_public_key, keyset)
     sig_new = signature_status(new, "new", new_public_key, keyset)
     label_old, label_new = assessment_label(old, keyset), assessment_label(new, keyset)

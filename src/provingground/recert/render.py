@@ -11,12 +11,23 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 _MD_ESCAPE = str.maketrans({"|": "\\|", "\n": " ", "\r": " ", "`": "'", "<": "&lt;", ">": "&gt;"})
+"""Superseded (review of #73): link and image syntax went through. Kept for reference; the
+renderer now uses :func:`_md` below, which backslash-escapes every Markdown metacharacter."""
+_MD_META = "\\[]()!*_#~`|{}"
 
 
 def _md(value: Any) -> str:
+    """Untrusted text as inert Markdown: metacharacters backslash-escaped (no links, images,
+    emphasis or code spans), ``<``/``>``/``&`` as entities, newlines as spaces, and a leading
+    ``-``, ``+`` or ``=`` escaped so it cannot start a list or heading."""
     if value is None:
         return "-"
-    return str(value).translate(_MD_ESCAPE)
+    text = str(value).replace("\r", " ").replace("\n", " ")
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    text = "".join("\\" + ch if ch in _MD_META else ch for ch in text)
+    if text[:1] in ("-", "+", "="):
+        text = "\\" + text
+    return text
 
 
 def _fmt(value: Any) -> str:
@@ -86,6 +97,13 @@ METRIC_HEADER = ["metric", "old", "new", "delta", "direction", "episodes"]
 def _banner(report: Mapping[str, Any]) -> str:
     comp = report["comparability"]
     if comp["comparable"]:
+        skipped = [c["check"] for c in comp["checks"] if c.get("equal") is None]
+        if skipped:
+            # Review of #73: do not claim "same settings" when a check was skipped.
+            return (
+                "Comparable on the checked fields (suite, seed policy, embodiment, scene, faults); "
+                "not compared because present on one side only: " + ", ".join(skipped) + "."
+            )
         return "Comparable: same suite, seed policy, embodiment, scene, faults and settings."
     return "NOT COMPARABLE: " + "; ".join(comp["reasons"]) + ". " + (comp["advice"] or "")
 
@@ -107,12 +125,19 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         for v in floor[kind]:
             where = f"{_md(v['scenario'])} / {_md(v['rule'])}"
             lines.append(f"- {kind}: {where} ({_md(v['severity'])}, {_md(v['count'])})")
+    for kind in ("increased", "decreased"):
+        for v in floor[kind]:
+            where = f"{_md(v['scenario'])} / {_md(v['rule'])} ({_md(v['severity'])})"
+            lines.append(f"- {kind}: {where}: {_md(v['old_count'])} → {_md(v['count'])}")
     for lv in floor["levels_newly_breached"]:
         lines.append(f"- newly breached at {_md(lv)}")
     for lv in floor["levels_cleared"]:
         lines.append(f"- cleared at {_md(lv)}")
     for lv in floor["levels_still_breached"]:
         lines.append(f"- still breached at {_md(lv)}")
+    level_floor = [c for c in floor["levels"] + floor["scenario_levels"] if c["changed"]]
+    for c in level_floor:
+        lines.append(f"- {_md(c['key'])}: {_md(c['old'])} → {_md(c['new'])} ({c['direction']})")
     lines += [
         "",
         "## Tier and verdict",
@@ -185,8 +210,30 @@ def render_html(report: Mapping[str, Any]) -> str:
         for kind in ("appeared", "disappeared")
         for v in floor[kind]
     ]
+    floor_rows += [
+        [kind, v["scenario"], v["rule"], v["severity"], f"{v['old_count']} → {v['count']}"]
+        for kind in ("increased", "decreased")
+        for v in floor[kind]
+    ]
     if floor_rows:
         parts.append(_table(["", "scenario", "rule", "severity", "count"], floor_rows))
+    # Review of #73: the per-level floor lists the Markdown has.
+    level_rows = [[lv, "newly breached"] for lv in floor["levels_newly_breached"]]
+    level_rows += [[lv, "cleared"] for lv in floor["levels_cleared"]]
+    level_rows += [[lv, "still breached"] for lv in floor["levels_still_breached"]]
+    if level_rows:
+        parts.append(_table(["shift level", "floor"], level_rows))
+    changed_levels = [c for c in floor["levels"] + floor["scenario_levels"] if c["changed"]]
+    if changed_levels:
+        parts.append(
+            _table(
+                ["level floor", "old", "new", "direction"],
+                [
+                    [c["key"], _fmt(c["old"]), _fmt(c["new"]), c["direction"]]
+                    for c in changed_levels
+                ],
+            )
+        )
     parts.append("<h2>Tier and verdict</h2>")
     parts.append(
         _table(
