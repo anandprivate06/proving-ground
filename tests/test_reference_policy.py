@@ -1,4 +1,4 @@
-"""Mock reference policy and its SAI wrapper (ADR-0023)."""
+"""Mock reference policy and its SAI wrapper (ADR-0025)."""
 
 from __future__ import annotations
 

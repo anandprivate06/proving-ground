@@ -12,8 +12,8 @@ All notable changes to this project are documented here. The format follows
 - ADR-0024 (Proposed): Scorecard diff / re-certification report: a comparability rule (suite, seed policy, embodiment, scene, faults, scoring and adaptation config, gate), per-dimension and per-level deltas (retention, calibration, safety and hard floor, tier), mixed Scorecard versions, signature status, JSON plus Markdown and HTML. Evidence, not certification.
 - Nothing was removed; no code, schema or Scorecard change.
 
-### Reference policies (ADR-0023; additive)
-- ADR-0023 records the licence and technical check of a candidate reference robot. Its code,
+### Reference policies (ADR-0025; additive)
+- ADR-0025 records the licence and technical check of a candidate reference robot. Its code,
   robot model and published weights are Apache-2.0, but its 3D meshes, which the collision
   model needs, are CC BY-NC-SA 4.0. Decision: ship a mock until the conditions in the ADR are
   met **[verify]**.

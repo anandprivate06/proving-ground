@@ -110,4 +110,4 @@ nav:
       - "ADR-0022 Optional anchoring": adr/0022-trust-layer-optional-anchoring.md
       - "ADR-0023 System-ID calibration score": adr/0023-system-id-calibration-score.md
       - "ADR-0024 Scorecard diff / re-certification": adr/0024-scorecard-diff-recertification-report.md
-      - "ADR-0023 Reference robot candidate": adr/0023-reference-robot-candidate-microduck.md
+      - "ADR-0025 Reference robot candidate": adr/0025-reference-robot-candidate-microduck.md

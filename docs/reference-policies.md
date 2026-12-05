@@ -9,7 +9,7 @@ declared observation length, action length and control rate, and the
     `MockReferencePolicy` is a hand-written PD posture hold, `a = clip(-kp*q - kd*qd)`, with
     no trained weights. It is not a model of any robot, and its scores say nothing about any
     real robot or trained policy. Its gains are demo values **[VALIDATE]**.
-    [ADR-0023](adr/0023-reference-robot-candidate-microduck.md) records why no real trained
+    [ADR-0025](adr/0025-reference-robot-candidate-microduck.md) records why no real trained
     policy is used yet.
 
 ```bash
@@ -42,7 +42,7 @@ The example agent picks the mock that matches the observation length on its firs
 A real policy uses the same interface. Its `ReferencePolicySpec` must have `mock=False`, a
 pinned `source` URL, the `sha256` of the weights and their SPDX `licence`; the spec refuses to
 build without them. All of the following are needed before a real policy is added
-(ADR-0023 decision 3):
+(ADR-0025 decision 3):
 
 1. Every artefact the rollout needs is open or openly licensed for commercial use, read and
    recorded: code, weights, and the robot model including its collision meshes. Counsel

@@ -1,4 +1,4 @@
-# ADR-0023: Reference robot candidate: Microduck (decision: mock for now)
+# ADR-0025: Reference robot candidate: Microduck (decision: mock for now)
 
 - Status: Proposed
 - Date: 2026-12-05

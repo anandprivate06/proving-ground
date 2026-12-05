@@ -1,5 +1,5 @@
 """MOCK reference policy agent for the ``humanoid-adaptation`` and ``locomotion-robustness``
-suites (ADR-0023, docs/reference-policies.md).
+suites (ADR-0025, docs/reference-policies.md).
 
 This is a **mock**: a PD posture hold with no trained weights, wrapped by
 :class:`provingground.adapters.reference_policy.ReferencePolicyAgent`. It picks the mock that

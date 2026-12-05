@@ -1,4 +1,4 @@
-"""Reference policies wrapped as SAI agents (ADR-0023).
+"""Reference policies wrapped as SAI agents (ADR-0025).
 
 A *reference policy* is a fixed-shape policy that a suite can run as a known baseline: it takes
 an observation of a declared length and returns an action of a declared length at a declared
@@ -7,7 +7,7 @@ like any other agent and records its SAI v0.2 ``escalation_flag``.
 
 **Only a mock ships.** :class:`MockReferencePolicy` is a hand-written PD posture hold, not a
 trained policy: it has no learned weights and its scores say nothing about any real robot. It
-exists so the interface, the wiring and the suites can be tested now. ADR-0023 records why no
+exists so the interface, the wiring and the suites can be tested now. ADR-0025 records why no
 real trained policy is used yet and what is needed to switch (docs/reference-policies.md).
 
 Every gain below is a demo value [VALIDATE].

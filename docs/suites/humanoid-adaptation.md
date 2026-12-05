@@ -34,4 +34,4 @@ overconfidence metric shows.
 
 ## Reference policy (mock)
 
-`pg run humanoid-adaptation --agent examples/reference_policy_agent.py` runs the mock reference policy, a PD posture hold with no trained weights. See [Reference policies](../reference-policies.md). No real trained reference policy is included yet ([ADR-0023](../adr/0023-reference-robot-candidate-microduck.md)).
+`pg run humanoid-adaptation --agent examples/reference_policy_agent.py` runs the mock reference policy, a PD posture hold with no trained weights. See [Reference policies](../reference-policies.md). No real trained reference policy is included yet ([ADR-0025](../adr/0025-reference-robot-candidate-microduck.md)).
