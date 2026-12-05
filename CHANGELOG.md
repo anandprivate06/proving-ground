@@ -13,6 +13,11 @@ All notable changes to this project are documented here. The format follows
 - Nothing was removed.
 - Review of #73 (additive): Markdown escapes link, image, emphasis and heading metacharacters and newlines; a custom keyset is honoured for VEXLARI-verified cards (a supplied public key is noted as unused); headline names the breaching side when the other card has no floor block; higher floor counts are regressions (`floor.increased` / `floor.decreased`) and per-scenario level floors are listed (`floor.scenario_levels`); environment, container image, hardware and judge differences warn; the banner names checks skipped on one side; HTML shows the per-level floor tables; public-key reads capped at 64 KiB. Re-review: `:`, `.` and `@` escaping (superseded by the delta review). Delta review of #73: card values are written as code spans and report sentences that quote card values get a zero-width space around `@`, inside `://` and after `www`, so GitHub's GFM makes no link, autolink or image from untrusted input (tests render through cmark-gfm, a new dev dependency). Approval nits of #73: leading whitespace is stripped and a leading ordered-list marker escaped in report sentences (no nested list or code block); the GFM test renderer runs in unsafe mode.
 
+### Reference robot sandbox: torch 2.13.0+cpu (ADR-0026 amendment 2)
+- The sandbox lock moves from torch 2.10.0+cpu to 2.13.0+cpu for GHSA-rrmf-rvhw-rf47
+  (Dependabot #16; not dismissed). No other pin changed. The export was checked locally with
+  a self-made dummy network: opset 17.
+
 ### Reference robot sandbox follow-up (before the first dispatch; ADR-0026 amendment 2)
 - The sandbox ONNX check also rejects sparse initializers, sparse-tensor attributes and
   `training_info`. A self-test runs at image build time, and
