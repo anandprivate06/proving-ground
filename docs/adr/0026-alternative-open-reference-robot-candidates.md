@@ -416,6 +416,24 @@ Follow-up to #76:
   regresses. `tests/test_sandbox_check_onnx.py` runs the same self-test when the sandbox
   packages are installed; it is skipped otherwise.
 
+**Pin update (5 Dec 2026): torch 2.13.0+cpu.** Dependabot alert #16 (GHSA-rrmf-rvhw-rf47,
+low severity: memory corruption through `torch.jit.script`, fixed in 2.13.0) applies to the
+sandbox lock. The sandbox does not call `torch.jit.script`. It is still bumped rather than
+dismissed, because the sandbox exists to load untrusted TorchScript.
+- `requirements.txt` was re-locked with full hashes. The resolver changed only `torch`, from
+  2.10.0+cpu to 2.13.0+cpu.
+- onnx 1.22.0, onnxruntime 1.24.4, mujoco 4.1.0, numpy 2.5.5, pyyaml 6.0.4, defusedxml 0.7.1
+  and every transitive pin are unchanged.
+- Earlier versions in this amendment (2.9.1, then 2.10.0) are superseded.
+- Checked locally in a scratch venv built from the new lock, using a self-made dummy network
+  of the same shape. No third-party weights were loaded.
+  - The legacy TorchScript ONNX export still works on 2.13.0 and writes opset 17 (`ai.onnx`),
+    with ops `Gemm` and `Elu` and shapes `[1, 47]` to `[1, 12]`. torch warns that this
+    exporter is deprecated.
+  - `verify` passes and the ONNX self-test passes.
+  - The image build itself, with its build-time self-test, was not run locally because there
+    is no Docker on the build VM. It first runs at the reviewed dispatch **[verify]**.
+
 ### Approval checklist before any ONNX becomes a release asset
 The founder approves the release separately. Before that, the reviewer records each item
 below against the specific workflow run:
