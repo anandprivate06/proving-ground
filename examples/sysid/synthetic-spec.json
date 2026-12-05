@@ -1,0 +1,17 @@
+{
+  "x-note": "Synthetic demo for pg sysid (ADR-0023). Ground truth of a made-up three-joint leg (component ids from examples/embodiment/humanoid_joint_control.v0.json): every number is illustrative [VALIDATE], not a measurement and not a datasheet value.",
+  "seed": 2026,
+  "sample_period_s": 0.002,
+  "samples": 4000,
+  "joints": [
+    {"id": "l_hip_pitch", "component": "act_l_hip_pitch", "command_unit": "N*m", "measured_unit": "N*m",
+     "strength": 0.9, "friction": 0.4, "delay_s": 0.006, "time_constant_s": 0.02,
+     "command_amplitude": 10.0, "hold_steps": 50, "noise_std": 0.02},
+    {"id": "l_knee", "component": "act_l_knee", "command_unit": "N*m", "measured_unit": "N*m",
+     "strength": 0.8, "friction": 0.6, "delay_s": 0.004, "time_constant_s": 0.03,
+     "command_amplitude": 8.0, "hold_steps": 40, "noise_std": 0.02},
+    {"id": "l_ankle_pitch", "component": "act_l_ankle_pitch", "command_unit": "A", "measured_unit": "N*m",
+     "strength": 0.12, "friction": 0.1, "delay_s": 0.002, "time_constant_s": 0.015,
+     "command_amplitude": 20.0, "hold_steps": 60, "noise_std": 0.005}
+  ]
+}

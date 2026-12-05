@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### System-ID calibration score (ADR-0023; additive, Scorecards unchanged)
+- New `provingground.sysid` and `pg sysid synth|fit|verify|sign`: read actuator logs v0 (JSON Lines or CSV), fit per joint a first-order model with dead time and Coulomb friction (least squares with an exhaustive delay search, standard library only) and report strength, friction, delay and time constant with intervals, the fit error per component (one-step and free-run), the sim-to-real fit error against the simulator's nominal parameters, and the over-wide randomisation flag (`disjoint`, `does_not_cover`, `over_wide`, `ok`, `contains`, `unavailable`). Ranges come from the fit config or a suite v1.1 (`suite_ref`).
+- New schemas with generated reference docs: `schema/sysid-report.v0.schema.json`, `schema/sysid-config.v0.schema.json`, `schema/sysid-synthetic.v0.schema.json`; packaged in the wheel.
+- The report is separate, deterministic, hashed (`digest`, RFC 8785) and optionally self-signed (Scorecard scheme); `provingground.verify.sign_json_document` is new (the `pg sign` key rules, for documents other than Scorecards).
+- Demo: `examples/sysid/synthetic-spec.json` and `examples/sysid/fit-config.json` (illustrative [VALIDATE]); docs page [System-ID calibration score](docs/system-id.md); CI runs the demo.
+- Defaults (`confidence_level`, `max_delay_s`, `max_jitter_fraction`) live in `sysid_defaults.json` and are [VALIDATE]; `over_wide_ratio` has no default (founder decision [TBD]). Logs are untrusted: size, line, sample and joint caps, strict JSON, no pickle, no network. Validated on synthetic logs only.
+- Nothing was removed.
+
 ### Sim-to-real loop: design (docs only; founder addendum of 5 Dec 2026, items 1 and 2)
 - Docs: [sim-to-real loop gap analysis](docs/sim-to-real-loop.md) (what exists, gaps G1 to G9, founder items).
 - ADR-0023 (Proposed): system-ID calibration score: actuator log v0 (JSON Lines or CSV, per-joint command, measured response and `t_s`, fixed units), a per-joint first-order model with dead time and Coulomb friction fitted by least squares with an exhaustive delay search (standard library only), fit error per component (one-step, free-run, and the simulator's nominal parameters against the logs), the over-wide randomisation flag (fitted intervals against the suite's ranges; the ratio is a founder decision [TBD]), and a separate hashed, optionally signed report so Scorecard 1.1.0 is untouched.

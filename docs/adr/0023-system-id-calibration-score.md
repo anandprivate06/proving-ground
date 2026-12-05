@@ -183,3 +183,15 @@ the report. `over_wide_ratio` has no default.
   model; VEXLARI-signed reports; pinning a report digest in a suite or Scorecard.
 - **[VALIDATE]** a first check on real logs from a partner pilot before any claim beyond the
   synthetic demo.
+
+## Implementation status (5 Dec 2026, additive; the decision above is unchanged)
+Implemented as `provingground.sysid` and `pg sysid synth|fit|verify|sign`, with the schemas
+`schema/sysid-report.v0.schema.json`, `schema/sysid-config.v0.schema.json` and
+`schema/sysid-synthetic.v0.schema.json` and the [System-ID calibration score](../system-id.md)
+page. As decided: standard library only, a separate report, Scorecards untouched,
+`over_wide_ratio` without a default. Details the ADR left open: the joint id pattern allows a
+leading digit (component ids keep the manifest's pattern); several logs are pooled into one
+envelope per range; `suite_ref` values are used as given; signing reuses the `pg sign` key rules
+through a new `provingground.verify.sign_json_document`. Validated only on synthetic logs; no
+real-robot validation is claimed **[VALIDATE]**.
+

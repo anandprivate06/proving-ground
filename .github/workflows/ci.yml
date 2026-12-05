@@ -27,6 +27,11 @@ jobs:
       - run: uv run mypy src
       - run: uv run pytest --cov-fail-under=85
       - run: uv run python scripts/gen_schema_docs.py --check
+      - name: System-ID demo (synthetic log, ADR-0023)
+        run: |
+          uv run pg sysid synth examples/sysid/synthetic-spec.json --out /tmp/leg.jsonl --truth /tmp/truth.json
+          uv run pg sysid fit /tmp/leg.jsonl --config examples/sysid/fit-config.json --embodiment examples/embodiment/humanoid_joint_control.v0.json --out /tmp/sysid-report.json
+          uv run pg sysid verify /tmp/sysid-report.json
   mujoco:
     # Robotics suites (manipulation-basic, locomotion-robustness) with the mujoco extra:
     # the full test suite plus one CLI run of each suite with its reference agent.

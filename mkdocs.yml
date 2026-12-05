@@ -50,6 +50,7 @@ nav:
   - Pilot playbook: pilots/playbook.md
   - Real-to-sim: real-to-sim.md
   - Sim-to-real loop (gap analysis): sim-to-real-loop.md
+  - System-ID calibration score: system-id.md
   - Architecture: architecture.md
   - SAI v0.1:
       - Overview: sai/index.md
@@ -77,6 +78,9 @@ nav:
       - ROS 2 bridge config schema: reference/bridge.md
       - Capture bundle schema: reference/capture.md
       - Fault spec schema: reference/faults.md
+      - System-ID report schema: reference/sysid-report.md
+      - System-ID fit config schema: reference/sysid-config.md
+      - Synthetic actuator log spec schema: reference/sysid-synthetic.md
       - Releasing: releasing.md
   - Project:
       - Roadmap: roadmap.md

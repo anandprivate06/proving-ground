@@ -87,6 +87,9 @@ packages = ["src/provingground"]
 "schema/bridge.v0.schema.json" = "provingground/schema/bridge.v0.schema.json"
 "schema/capture.v0.schema.json" = "provingground/schema/capture.v0.schema.json"
 "schema/faults.v0.schema.json" = "provingground/schema/faults.v0.schema.json"
+"schema/sysid-config.v0.schema.json" = "provingground/schema/sysid-config.v0.schema.json"
+"schema/sysid-report.v0.schema.json" = "provingground/schema/sysid-report.v0.schema.json"
+"schema/sysid-synthetic.v0.schema.json" = "provingground/schema/sysid-synthetic.v0.schema.json"
 
 [tool.ruff]
 line-length = 100
