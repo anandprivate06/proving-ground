@@ -61,6 +61,7 @@ def test_spec_validation() -> None:
         {"mock": False},  # a real policy without provenance
         {"mock": False, "licence": "Apache-2.0", "source": "https://x.org/p"},  # no sha256
         {"mock": False, "licence": "Apache-2.0", "source": "https://x.org/p", "sha256": "AB"},
+        {"sha256": "A" * 64},  # the format is checked for a mock too
     ]
     base: dict[str, Any] = {
         "name": "m",
@@ -92,6 +93,18 @@ def test_mock_policy_shape_checks() -> None:
         MockReferencePolicy(mock_spec, JointLayout(q=(0, 3), qd=(2, 4)), kp=1, kd=1, clip=1)
     with pytest.raises(ValueError, match="inside"):
         MockReferencePolicy(mock_spec, JointLayout(q=(0, 2), qd=(3, 5)), kp=1, kd=1, clip=1)
+    layout = JointLayout(q=(0, 2), qd=(2, 4))
+    bad_gains: list[dict[str, Any]] = [
+        {"kp": math.nan},
+        {"kd": math.inf},
+        {"clip": 0},
+        {"clip": -1.0},
+        {"clip": math.inf},
+        {"kp": True},
+    ]
+    for gains in bad_gains:
+        with pytest.raises(ValueError, match="mock reference policy"):
+            MockReferencePolicy(mock_spec, layout, **{"kp": 1, "kd": 1, "clip": 1, **gains})
 
 
 def test_mock_policy_is_a_clipped_pd_hold() -> None:
@@ -138,6 +151,10 @@ def test_agent_escalates_instead_of_passing_bad_values() -> None:
     assert agent.sai_extension() == {"escalation_flag": True}
     assert agent.act([0.0, 0.0]) == [0.5, 1.0]
     assert agent.sai_extension() == {"escalation_flag": False}
+    agent.act([math.nan, 0.0])
+    agent.reset(8)  # the flag clears; the lifetime count does not
+    assert agent.sai_extension() == {"escalation_flag": False}
+    assert agent.escalations == 2
     for output in ([1.0], [math.inf, 0.0], [True, 0.0], ["1", 0.0], [None, 0.0]):
         bad = ReferencePolicyAgent(_Broken(output))
         assert bad.act([0.0, 0.0]) == [0.0, 0.0]

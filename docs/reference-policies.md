@@ -1,6 +1,7 @@
 # Reference policies (mock)
 
-A *reference policy* is a fixed-shape policy that a suite can run as a known baseline. It has a
+A *reference policy* is a fixed-shape policy that a suite can run as a known baseline
+(only a mock, a floor, ships today). It has a
 declared observation length, action length and control rate, and the
 `ReferencePolicyAgent` wrapper runs it like any other agent
 (`provingground.adapters.reference_policy`).
@@ -22,7 +23,7 @@ The example agent picks the mock that matches the observation length on its firs
 
 | Suite | Environment | Observation | Action | Control step | What to expect |
 |---|---|---|---|---|---|
-| `humanoid-adaptation` | `Humanoid-v5`, position and velocity only | 45 | 17 | 0.015 s | holds the pose; a baseline for the balance task |
+| `humanoid-adaptation` | `Humanoid-v5`, position and velocity only | 45 | 17 | 0.015 s | holds the pose; a floor for the balance task, not a trained baseline |
 | `locomotion-robustness` | `Ant-v5`, default observation | 105 | 8 | 0.05 s | holds the pose and does not walk, so it fails the distance task (a floor, not a baseline) |
 
 ## What the wrapper does

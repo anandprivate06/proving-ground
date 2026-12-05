@@ -1,6 +1,7 @@
 """Reference policies wrapped as SAI agents (ADR-0025).
 
-A *reference policy* is a fixed-shape policy that a suite can run as a known baseline: it takes
+A *reference policy* is a fixed-shape policy that a suite can run as a known baseline
+(only a mock, a floor, ships today): it takes
 an observation of a declared length and returns an action of a declared length at a declared
 control rate. :class:`ReferencePolicyAgent` wraps any such policy so the runner can drive it
 like any other agent and records its SAI v0.2 ``escalation_flag``.
@@ -56,6 +57,8 @@ class ReferencePolicySpec:
             raise ValueError("reference policy control_hz must be a finite number")
         if hz <= 0:
             raise ValueError("reference policy control_hz must be positive")
+        if self.sha256 is not None and not _SHA256.match(self.sha256):
+            raise ValueError("reference policy sha256 must be 64 lowercase hex characters")
         if not self.mock:
             if not (self.source and self.licence):
                 raise ValueError("a real reference policy needs a pinned source and a licence")
@@ -104,6 +107,11 @@ class MockReferencePolicy:
             raise ValueError("joint layout must cover exactly action_len joints")
         if min(layout.q[0], layout.qd[0]) < 0 or max(layout.q[1], layout.qd[1]) > spec.obs_len:
             raise ValueError("joint layout must lie inside the observation")
+        for key, value in (("kp", kp), ("kd", kd), ("clip", clip)):
+            if not _finite(value):
+                raise ValueError(f"mock reference policy {key} must be a finite number")
+        if clip <= 0:
+            raise ValueError("mock reference policy clip must be positive")
         self._spec, self._layout = spec, layout
         self.kp, self.kd, self.clip = float(kp), float(kd), float(clip)
 
@@ -162,6 +170,9 @@ class ReferencePolicyAgent:
 
     A reference policy is model-free, so no ``world_model`` block is reported, and its traces do
     not meet SAI-WM (docs/sai/world-model-extension.md). No ``confidence`` is reported either.
+
+    ``escalations`` is a lifetime count of fallback steps over every episode this agent ran;
+    :meth:`reset` does not clear it (the per-step flag is cleared).
     """
 
     def __init__(self, policy: ReferencePolicy) -> None:

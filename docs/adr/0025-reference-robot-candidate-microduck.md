@@ -77,8 +77,8 @@ service.
 1. **Mock for now.** The harness ships a clearly labelled **mock reference policy** with the
    same interface as the real one would have: a fixed observation length, action length and
    control rate, `reset(seed)` and `act(obs)`, wrapped by an SAI adapter. The code and docs
-   contain no Microduck assets and no Microduck name. This ADR is the only place the project
-   is named.
+   contain no Microduck assets and no Microduck name. This ADR is the only document that
+   discusses the project; it is never named in code.
 2. **Why not use the real policy:** a meaningful real-policy reference is a closed-loop
    rollout on the robot it was trained for. That needs the CC BY-NC-SA collision meshes. We
    cannot use them in the commercial hosted service, and we cannot relicense them into the
@@ -107,6 +107,9 @@ service.
    Results stay self-assessed unless re-run on hosted infrastructure (ADR-0008, ADR-0018).
 5. Nothing in this decision claims an integration, endorsement or partnership with Pollen
    Robotics or Hugging Face.
+
+**Outreach note (5 Dec 2026):** the founder is to contact Pollen Robotics about an open
+collision model or a commercial mesh licence (condition 3a). Status: pending **[TBD]**.
 
 ## Alternatives considered
 - **Use with conditions now** (Apache-2.0 weights plus the mesh-free MJCF and our own
