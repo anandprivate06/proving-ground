@@ -403,6 +403,44 @@ What each artifact file is:
 | `host-sha256.txt` | independent evidence: computed by the host |
 | `verify-findings.json` | evidence for the ONNX file identified by `host-sha256.txt`: the structural check and the rollouts, produced by our code in a container that never loaded the TorchScript file. Not independent of the ONNX itself: a hostile ONNX could still attack onnxruntime inside the hardened container **[verify]** |
 | `export-findings.untrusted.json`, `export.untrusted.log` | claims from untrusted code, including the TorchScript/ONNX output difference; not evidence |
+| `verify.untrusted.log` (renamed from `verify.log` in the follow-up to #76) | container 2's stdout and stderr. It may echo content from the untrusted ONNX (for example onnxruntime messages that quote node names), so it is not evidence; read it as untrusted text |
 
 Whether the ONNX faithfully reproduces `T1.pt` can only be claimed by container 1, so it
 stays **[verify]**. The rollouts show how the ONNX behaves, whatever it was exported from.
+
+Follow-up to #76:
+- `check_onnx` also rejects sparse initializers, sparse-tensor attributes (`sparse_tensor`
+  and `sparse_tensors`) and `training_info`. Subgraphs were already rejected.
+- `scripts/sandbox/biped_ref_a/selftest_check_onnx.py` builds small graphs for each
+  rejection rule and runs at image build time, so the image does not build if a rule
+  regresses. `tests/test_sandbox_check_onnx.py` runs the same self-test when the sandbox
+  packages are installed; it is skipped otherwise.
+
+### Approval checklist before any ONNX becomes a release asset
+The founder approves the release separately. Before that, the reviewer records each item
+below against the specific workflow run:
+1. **Run provenance**, from the run's metadata in the Actions API, not from the artifact:
+   - `event` is `workflow_dispatch`;
+   - `head_branch` is `main`;
+   - `head_sha` equals the main commit that was reviewed, with that commit's SHA written
+     down;
+   - the run's conclusion is `success`.
+2. **ONNX identity:**
+   - the sha256 of the file to be uploaded as the release asset is computed locally;
+   - it must equal the value in that run's `host-sha256.txt`;
+   - it is never compared against a value written by either container, such as
+     `export-findings.untrusted.json` or the `sha256` inside `verify-findings.json`.
+3. **Evidence:**
+   - in `verify-findings.json`, `onnx_check` passed;
+   - its `sha256` equals `host-sha256.txt`, which the host summary in the job log also
+     states;
+   - the rollout facts are read and recorded as observed facts. They are not a performance
+     claim.
+4. **Licence and attribution:** the release notes carry the Apache-2.0 text, the Booster
+   Robotics copyright notice from booster_gym's `LICENSE` (pinned sha256 above) and a
+   statement that the file is a conversion of `deploy/models/T1.pt` at commit `da396a06`.
+   This follows the asset and licence plan in amendment 1. The trademark wording stays
+   **[verify]**.
+5. **Approval:** the founder approves the release asset in writing. Only then is the
+   release created, and the pinned URL plus sha256 is recorded for the future adapter
+   (amendment 1, step 5).

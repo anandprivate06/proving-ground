@@ -13,6 +13,16 @@ All notable changes to this project are documented here. The format follows
 - Nothing was removed.
 - Review of #73 (additive): Markdown escapes link, image, emphasis and heading metacharacters and newlines; a custom keyset is honoured for VEXLARI-verified cards (a supplied public key is noted as unused); headline names the breaching side when the other card has no floor block; higher floor counts are regressions (`floor.increased` / `floor.decreased`) and per-scenario level floors are listed (`floor.scenario_levels`); environment, container image, hardware and judge differences warn; the banner names checks skipped on one side; HTML shows the per-level floor tables; public-key reads capped at 64 KiB. Re-review: `:`, `.` and `@` escaping (superseded by the delta review). Delta review of #73: card values are written as code spans and report sentences that quote card values get a zero-width space around `@`, inside `://` and after `www`, so GitHub's GFM makes no link, autolink or image from untrusted input (tests render through cmark-gfm, a new dev dependency). Approval nits of #73: leading whitespace is stripped and a leading ordered-list marker escaped in report sentences (no nested list or code block); the GFM test renderer runs in unsafe mode.
 
+### Reference robot sandbox follow-up (before the first dispatch; ADR-0026 amendment 2)
+- The sandbox ONNX check also rejects sparse initializers, sparse-tensor attributes and
+  `training_info`. A self-test runs at image build time, and
+  `tests/test_sandbox_check_onnx.py` runs it when the sandbox packages are installed.
+- The container 2 log is renamed `verify.untrusted.log`, because it may echo ONNX content.
+- ADR-0026 adds an approval checklist for release assets:
+  - run provenance: `workflow_dispatch`, `main`, and the reviewed `head_sha`;
+  - the sha256 is compared against `host-sha256.txt` only;
+  - the founder approves the release separately.
+
 ### Reference robot sandbox workflow (CI only; ADR-0026 amendment 2)
 - New manual-only workflow `biped-ref-a-sandbox`, with no other trigger. It runs on
   `workflow_dispatch` with read-only permissions and SHA-pinned actions. It:
