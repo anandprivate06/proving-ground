@@ -327,7 +327,7 @@ closed-loop check):
     `da396a06d6eed99e2de72d7749c48ee8748950f9` and checked with `sha256sum --strict --check`;
   - any mismatch, missing file or extra file fails the job.
 - **Image build:** a base image pinned by digest (`python:3.12-slim@sha256:5b5fe805…`) with
-  hash-locked wheels from `scripts/sandbox/biped_ref_a/requirements.txt`: torch 2.9.1+cpu,
+  hash-locked wheels from `scripts/sandbox/biped_ref_a/requirements.txt`: torch 2.10.0+cpu (2.10.0 or later, for GHSA-63cw-57p8-fm3p),
   onnx 1.22.0, onnxruntime 1.24.4, mujoco 4.1.0, numpy 2.5.5, pyyaml 6.0.4 and defusedxml
   0.7.1, plus their pinned dependencies. Everything is installed at build time, never inside
   the no-network container.

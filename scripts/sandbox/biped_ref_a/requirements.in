@@ -3,7 +3,8 @@
 #   uv pip compile requirements.in --generate-hashes --python-version 3.12 \
 #     --python-platform x86_64-manylinux_2_28 --index-strategy unsafe-best-match \
 #     --extra-index-url https://download.pytorch.org/whl/cpu -o requirements.txt
-torch==2.9.1+cpu
+# torch >= 2.10.0: GHSA-63cw-57p8-fm3p (restricted unpickler, fixed in 2.10.0).
+torch==2.10.0+cpu
 onnx==1.22.0
 onnxruntime==1.24.4
 mujoco==4.1.0

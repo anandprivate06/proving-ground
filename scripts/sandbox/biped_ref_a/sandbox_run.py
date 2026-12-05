@@ -25,7 +25,6 @@ import math
 import platform
 import sys
 import time
-import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +35,7 @@ import onnxruntime as ort
 import torch
 import yaml
 from defusedxml.ElementTree import fromstring as safe_fromstring
+from defusedxml.ElementTree import tostring as xml_tostring
 
 OPSET = 17
 SEEDS = (0, 1, 2, 3, 4)
@@ -122,7 +122,7 @@ def mesh_free_xml(src: Path) -> str:
     if dropped["collidable_mesh_geoms"]:
         raise SystemExit(f"refusing: the MJCF has collidable mesh geoms: {dropped}")
     print("mesh-free MJCF:", dropped, flush=True)
-    return ET.tostring(root, encoding="unicode")
+    return xml_tostring(root, encoding="unicode")
 
 
 def build_gains(model: mujoco.MjModel, cfg: dict[str, Any]) -> tuple[np.ndarray, ...]:
