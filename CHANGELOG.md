@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Reference robot sandbox workflow (CI only; ADR-0026 amendment 2)
+- New manual-only workflow `biped-ref-a-sandbox`, with no other trigger. It runs on
+  `workflow_dispatch` with read-only permissions and SHA-pinned actions. It:
+  - fetches the pinned upstream inputs and checks their sha256, failing closed;
+  - builds a digest-pinned, hash-locked image;
+  - loads the third-party TorchScript policy only inside a network-less, read-only, non-root
+    container with no capabilities;
+  - exports the policy to ONNX and runs a seeded closed-loop MuJoCo 4.1.0 check;
+  - uploads a 7-day workflow artifact.
+
+  It never releases or publishes anything. The package gets no new runtime dependency.
+
 ### Reference robot spike, candidate A (docs only; ADR-0026 amendment 1)
 - Partial findings:
   - the policy's MuJoCo body is the 12-joint legs-only `T1_locomotion.xml`, which collides

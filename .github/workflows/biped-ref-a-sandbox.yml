@@ -1,0 +1,85 @@
+# open-biped-ref-a sandbox (ADR-0026, founder decision 5 Dec 2026). Manual only.
+# Loads the pinned third-party TorchScript policy ONLY inside a network-less, read-only,
+# non-root container; exports it to ONNX and runs a closed-loop MuJoCo sanity check.
+# Uploads a short-lived workflow artifact. It never creates a release or publishes anything:
+# the founder approves the release asset separately.
+name: biped-ref-a-sandbox
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: biped-ref-a-sandbox
+  cancel-in-progress: false
+
+jobs:
+  sandbox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      UPSTREAM: https://raw.githubusercontent.com/BoosterRobotics/booster_gym/da396a06d6eed99e2de72d7749c48ee8748950f9
+      PINS: scripts/sandbox/biped_ref_a/inputs.sha256
+      ADR: docs/adr/0026-alternative-open-reference-robot-candidates.md
+      IMAGE: open-biped-ref-a-sandbox:local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: "A: every pinned hash is recorded in ADR-0026"
+        run: |
+          set -euo pipefail
+          while read -r sum path; do
+            grep -q -- "$sum" "$ADR" || { echo "::error::$path hash $sum is not in $ADR"; exit 1; }
+          done < "$PINS"
+
+      - name: "A: fetch the pinned inputs and verify sha256 (fail closed)"
+        run: |
+          set -euo pipefail
+          in="$RUNNER_TEMP/inputs"
+          mkdir -p "$in"
+          while read -r _ path; do
+            case "$path" in *..*|/*) echo "::error::bad path $path"; exit 1;; esac
+            mkdir -p "$in/$(dirname "$path")"
+            curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+              --max-filesize 20000000 --retry 3 -o "$in/$path" "$UPSTREAM/$path"
+          done < "$PINS"
+          (cd "$in" && sha256sum --strict --check "$GITHUB_WORKSPACE/$PINS")
+          test "$(find "$in" -type f | wc -l)" -eq "$(wc -l < "$PINS")"
+          chmod -R a=rX "$in"
+
+      - name: "B: build the sandbox image (pinned base digest, hash-locked wheels)"
+        run: docker build --pull -t "$IMAGE" scripts/sandbox/biped_ref_a
+
+      - name: "B: run in the sandbox (no network, read-only, non-root, no capabilities)"
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          sudo chown 1000:1000 "$out"
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user 1000:1000 \
+            --pids-limit 256 --memory 4g \
+            --tmpfs /tmp:rw,noexec,nosuid,size=512m \
+            --mount "type=bind,source=$RUNNER_TEMP/inputs,target=/inputs,readonly" \
+            --mount "type=bind,source=$out,target=/out" \
+            "$IMAGE" /inputs /out 2>&1 | tee "$RUNNER_TEMP/sandbox.log"
+          cp "$RUNNER_TEMP/sandbox.log" "$GITHUB_WORKSPACE/sandbox.log"
+          sudo cp -r "$out" "$GITHUB_WORKSPACE/sandbox-out"
+          sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE/sandbox-out"
+          (cd "$GITHUB_WORKSPACE/sandbox-out" && sha256sum --check open-biped-ref-a.onnx.sha256)
+          cp "$GITHUB_WORKSPACE/$PINS" "$GITHUB_WORKSPACE/sandbox-out/inputs.sha256"
+          docker image inspect "$IMAGE" --format '{{.Id}}' > "$GITHUB_WORKSPACE/sandbox-out/image-id.txt"
+
+      - name: "C: upload the ONNX, sha256, findings and logs (workflow artifact only)"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: open-biped-ref-a-sandbox
+          path: |
+            sandbox-out/
+            sandbox.log
+          retention-days: 7
+          if-no-files-found: error

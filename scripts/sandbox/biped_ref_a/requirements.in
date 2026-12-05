@@ -1,0 +1,12 @@
+# Sandbox image for the open-biped-ref-a spike (ADR-0026). Not a runtime dependency of the
+# package. Pinned and hash-locked into requirements.txt with:
+#   uv pip compile requirements.in --generate-hashes --python-version 3.12 \
+#     --python-platform x86_64-manylinux_2_28 --index-strategy unsafe-best-match \
+#     --extra-index-url https://download.pytorch.org/whl/cpu -o requirements.txt
+torch==2.9.1+cpu
+onnx==1.22.0
+onnxruntime==1.24.4
+mujoco==4.1.0
+numpy==2.5.5
+pyyaml==6.0.4
+defusedxml==0.7.1
