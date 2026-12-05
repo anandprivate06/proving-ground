@@ -24,6 +24,14 @@ All notable changes to this project are documented here. The format follows
   - uploads a 7-day workflow artifact.
 
   It never releases or publishes anything. The package gets no new runtime dependency.
+- Security review follow-up:
+  - two containers: export (untrusted) and verify (never sees the TorchScript file);
+  - host-side file allowlist, regular-file and size checks, and a host-computed sha256;
+  - an ONNX structural check;
+  - container output goes to log files only;
+  - capped tmpfs outputs and `--cpus`;
+  - explicit upload paths, the ADR hash check binds each path to its hash, and the job runs
+    only from `main`.
 
 ### Reference robot spike, candidate A (docs only; ADR-0026 amendment 1)
 - Partial findings:

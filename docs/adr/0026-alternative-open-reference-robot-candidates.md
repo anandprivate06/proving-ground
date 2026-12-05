@@ -371,3 +371,38 @@ the real policy.
 
 The ONNX sha256, the opset actually written and the stand/walk facts for the real policy stay
 **[TBD]** until the workflow is reviewed and run.
+
+### Revision after the #76 security review: two containers, and evidence versus claims
+The workflow now treats everything written by the container that loads the TorchScript file
+as untrusted:
+- **Container 1 (`export`):** the only container that sees `T1.pt`. Its output goes to a
+  size-capped tmpfs, and its stdout and stderr go only to a size-capped log file, never to the
+  job log. The host then checks that output:
+  - only regular files are allowed (no symlinks, devices or directories);
+  - the file names must match an exact allowlist;
+  - each file must be under its size cap;
+  - files are copied with `install -m 0644`.
+- **Host:** computes the ONNX sha256 itself (`host-sha256.txt`).
+- **Container 2 (`verify`):** has the same hardening, and also `--cpus 2`. It sees only the
+  staged ONNX, the MJCF and the config, never `T1.pt`. It:
+  - checks the ONNX structure: no external data, the default op domain only, the op allowlist
+    `Gemm`/`MatMul`/`Add`/`Elu`, no subgraphs or local functions, input `[1, 47]` and output
+    `[1, 12]`, and a size cap;
+  - re-runs the closed-loop MuJoCo check from the ONNX alone.
+
+  Its output gets the same host checks.
+- **Job log:** the host prints only a summary it computes itself: allowlisted words and
+  numbers, and whether the host hash matches the hash of the file container 2 checked.
+- **Upload:** lists explicit file paths. The job runs only from `main`.
+
+What each artifact file is:
+
+| File | Status |
+|---|---|
+| `open-biped-ref-a.onnx` | produced by untrusted code |
+| `host-sha256.txt` | independent evidence: computed by the host |
+| `verify-findings.json` | evidence for the ONNX file identified by `host-sha256.txt`: the structural check and the rollouts, produced by our code in a container that never loaded the TorchScript file. Not independent of the ONNX itself: a hostile ONNX could still attack onnxruntime inside the hardened container **[verify]** |
+| `export-findings.untrusted.json`, `export.untrusted.log` | claims from untrusted code, including the TorchScript/ONNX output difference; not evidence |
+
+Whether the ONNX faithfully reproduces `T1.pt` can only be claimed by container 1, so it
+stays **[verify]**. The rollouts show how the ONNX behaves, whatever it was exported from.

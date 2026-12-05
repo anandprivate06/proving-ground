@@ -1,20 +1,24 @@
-"""open-biped-ref-a sandbox run (ADR-0026 amendment 1). Runs ONLY inside the network-less,
-read-only container of `.github/workflows/biped-ref-a-sandbox.yml`.
+"""open-biped-ref-a sandbox (ADR-0026 amendments 1 and 2). Runs ONLY inside the network-less,
+read-only, non-root containers of `.github/workflows/biped-ref-a-sandbox.yml`. Two modes:
 
-1. Loads the pinned TorchScript policy (third-party pickled code: this is why it is sandboxed),
-   exports it to ONNX and records the opset and the largest TorchScript/ONNX output difference
-   on seeded random inputs.
-2. Runs a closed-loop ONNX + MuJoCo sanity check on a mesh-free copy of the pinned MJCF (the
-   visual mesh geoms and mesh assets are removed; collisions are primitives only). The control
-   loop follows the upstream sim-to-sim script (read as text, not run): 47 observations,
-   12 actions, PD at the physics step, policy every `decimation` steps.
+``export INPUT_DIR OUT_DIR`` (container 1, the only one that sees the third-party TorchScript
+file, i.e. pickled code): exports the policy to ONNX and records the TorchScript/ONNX output
+difference on seeded random inputs. Everything it writes is a **claim from untrusted code**:
+the host checks the files, computes the ONNX sha256 itself and labels this findings file
+untrusted.
 
-It records observed facts only (per scenario and seed): whether the fall criterion was met
-and when, the minimum trunk height, the forward displacement. The scenario settings below
-(duration, command, initial joint noise, fall criterion) are sanity-check choices, not
-validated values [VALIDATE]; they are written into the findings so a run is reproducible.
+``verify MODEL_DIR INPUT_DIR OUT_DIR`` (container 2, never sees the TorchScript file): checks
+the ONNX structure (no external data, default op domain only, an op allowlist, input [1, 47]
+and output [1, 12], a size cap) and re-runs the closed-loop ONNX + MuJoCo sanity check from
+the ONNX alone on a mesh-free copy of the pinned MJCF (visual mesh geoms removed; collisions
+are primitives only). The control loop follows the upstream sim-to-sim script (read as text,
+not run): 47 observations, 12 actions, PD at every physics step, policy every `decimation`
+steps. These are the findings used as evidence.
 
-Usage: sandbox_run.py INPUT_DIR OUT_DIR
+Rollouts record observed facts only (per scenario and seed): whether the fall criterion was met
+and when, the minimum trunk height, the forward and lateral displacement. The scenario
+settings below (duration, command, initial joint noise, fall criterion) are sanity-check
+choices, not validated values [VALIDATE]; they are written into the findings.
 """
 
 from __future__ import annotations
@@ -32,12 +36,15 @@ import mujoco
 import numpy as np
 import onnx
 import onnxruntime as ort
-import torch
 import yaml
 from defusedxml.ElementTree import fromstring as safe_fromstring
 from defusedxml.ElementTree import tostring as xml_tostring
 
 OPSET = 17
+ONNX_NAME = "open-biped-ref-a.onnx"
+ONNX_MAX_BYTES = 5_000_000  # size cap [VALIDATE]; the pinned TorchScript file is ~0.26 MB
+OP_ALLOWLIST = frozenset({"Gemm", "MatMul", "Add", "Elu"})  # what an MLP actor exports to
+N_OBS, N_ACT = 47, 12
 SEEDS = (0, 1, 2, 3, 4)
 DURATION_S = 10.0  # [VALIDATE] sanity-check choice
 JOINT_NOISE_RAD = 0.02  # uniform initial joint-angle noise per seed [VALIDATE]
@@ -63,11 +70,13 @@ def quat_rotate_inverse(q_xyzw: np.ndarray, v: np.ndarray) -> np.ndarray:
 
 
 def export_onnx(policy_pt: Path, out_dir: Path, n_obs: int) -> dict[str, Any]:
+    import torch  # only in the export container
+
     torch.manual_seed(0)
     module = torch.jit.load(str(policy_pt), map_location="cpu")
     module.eval()
     dummy = torch.zeros(1, n_obs)
-    onnx_path = out_dir / "open-biped-ref-a.onnx"
+    onnx_path = out_dir / ONNX_NAME
     torch.onnx.export(
         module,
         (dummy,),
@@ -146,6 +155,7 @@ def build_gains(model: mujoco.MjModel, cfg: dict[str, Any]) -> tuple[np.ndarray,
 def rollout(
     xml: str, cfg: dict[str, Any], sess: ort.InferenceSession, scenario: str, seed: int
 ) -> dict[str, Any]:
+    input_name = sess.get_inputs()[0].name
     model = mujoco.MjModel.from_xml_string(xml)
     model.opt.timestep = cfg["sim"]["dt"]
     data = mujoco.MjData(model)
@@ -185,7 +195,7 @@ def rollout(
             obs[11:23] = (dof_pos - default) * norm["dof_pos"]
             obs[23:35] = dof_vel * norm["dof_vel"]
             obs[35:47] = actions
-            out = sess.run(None, {"obs": obs[None, :]})[0][0]
+            out = sess.run(None, {input_name: obs[None, :]})[0][0]
             actions[:] = np.clip(out, -norm["clip_actions"], norm["clip_actions"])
             targets[:] = default + ctl["action_scale"] * actions
         data.ctrl[:] = np.clip(
@@ -217,25 +227,85 @@ def rollout(
     }
 
 
-def main() -> int:
-    inputs, out = Path(sys.argv[1]), Path(sys.argv[2])
+def check_onnx(path: Path) -> dict[str, Any]:
+    """Structural checks on an ONNX file from untrusted code; raises SystemExit on failure."""
+    size = path.stat().st_size
+    if not 0 < size <= ONNX_MAX_BYTES:
+        raise SystemExit(f"ONNX size {size} outside (0, {ONNX_MAX_BYTES}]")
+    model = onnx.load(str(path), load_external_data=False)
+    onnx.checker.check_model(model)
+    problems: list[str] = []
+    tensors = list(model.graph.initializer)
+    for node in model.graph.node:
+        if node.domain not in ("", "ai.onnx"):
+            problems.append(f"node {node.name!r} uses domain {node.domain!r}")
+        if node.op_type not in OP_ALLOWLIST:
+            problems.append(f"op {node.op_type!r} not in the allowlist")
+        for attr in node.attribute:
+            if attr.g.node or attr.graphs:
+                problems.append(f"node {node.name!r} has a subgraph")
+            if attr.HasField("t"):
+                tensors.append(attr.t)
+    for t in tensors:
+        if t.data_location == onnx.TensorProto.EXTERNAL or len(t.external_data):
+            problems.append(f"tensor {t.name!r} uses external data")
+    for imp in model.opset_import:
+        if imp.domain not in ("", "ai.onnx"):
+            problems.append(f"opset import domain {imp.domain!r}")
+    if model.functions:
+        problems.append("model has local functions")
+
+    def dims(values: Any) -> list[list[int]]:
+        return [[d.dim_value for d in v.type.tensor_type.shape.dim] for v in values]
+
+    graph_inputs = [i for i in model.graph.input if i.name not in {t.name for t in tensors}]
+    if dims(graph_inputs) != [[1, N_OBS]] or dims(model.graph.output) != [[1, N_ACT]]:
+        problems.append(f"shapes {dims(graph_inputs)} -> {dims(model.graph.output)}")
+    if problems:
+        raise SystemExit("ONNX structural check failed: " + "; ".join(problems))
+    return {
+        "size_bytes": size,
+        "sha256": sha256(path),
+        "ops": sorted({n.op_type for n in model.graph.node}),
+        "opset_import": {imp.domain or "ai.onnx": imp.version for imp in model.opset_import},
+        "input_name": graph_inputs[0].name,
+        "shapes": {"input": [1, N_OBS], "output": [1, N_ACT]},
+    }
+
+
+def versions() -> dict[str, str]:
+    return {
+        "python": platform.python_version(),
+        "onnx": onnx.__version__,
+        "onnxruntime": ort.__version__,
+        "mujoco": mujoco.__version__,
+        "numpy": np.__version__,
+    }
+
+
+def run_export(inputs: Path, out: Path) -> dict[str, Any]:
+    import torch
+
+    cfg = yaml.safe_load((inputs / "envs/T1.yaml").read_text())
+    findings: dict[str, Any] = {
+        "trust": "UNTRUSTED: written by the container that loaded the third-party TorchScript",
+        "name": "open-biped-ref-a",
+        "versions": {**versions(), "torch": torch.__version__},
+        "export": export_onnx(inputs / "deploy/models/T1.pt", out, cfg["env"]["num_observations"]),
+    }
+    (out / "export-findings.untrusted.json").write_text(json.dumps(findings, indent=2) + "\n")
+    return findings
+
+
+def run_verify(model_dir: Path, inputs: Path, out: Path) -> dict[str, Any]:
     cfg = yaml.safe_load((inputs / "envs/T1.yaml").read_text())
     started = time.time()
+    onnx_path = model_dir / ONNX_NAME
     findings: dict[str, Any] = {
+        "trust": "evidence: container 2 never saw the TorchScript file; ONNX checked first",
         "name": "open-biped-ref-a",
-        "versions": {
-            "python": platform.python_version(),
-            "torch": torch.__version__,
-            "onnx": onnx.__version__,
-            "onnxruntime": ort.__version__,
-            "mujoco": mujoco.__version__,
-            "numpy": np.__version__,
-        },
-        "inputs_sha256": {
-            p.relative_to(inputs).as_posix(): sha256(p)
-            for p in sorted(inputs.rglob("*"))
-            if p.is_file()
-        },
+        "versions": versions(),
+        "onnx_check": check_onnx(onnx_path),
         "settings": {
             "seeds": list(SEEDS),
             "duration_s": DURATION_S,
@@ -245,26 +315,24 @@ def main() -> int:
             "note": "sanity-check settings, not validated values [VALIDATE]",
         },
     }
-    findings["export"] = export_onnx(
-        inputs / "deploy/models/T1.pt", out, cfg["env"]["num_observations"]
-    )
-    print("export:", json.dumps(findings["export"]), flush=True)
-    sess = ort.InferenceSession(
-        str(out / findings["export"]["onnx_file"]), providers=["CPUExecutionProvider"]
-    )
+    sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
     xml = mesh_free_xml(inputs / "resources/T1/T1_locomotion.xml")
-    runs = []
-    for scenario in SCENARIOS:
-        for seed in SEEDS:
-            result = rollout(xml, cfg, sess, scenario, seed)
-            print("rollout:", json.dumps(result), flush=True)
-            runs.append(result)
-    findings["rollouts"] = runs
+    findings["rollouts"] = [
+        rollout(xml, cfg, sess, scenario, seed) for scenario in SCENARIOS for seed in SEEDS
+    ]
     findings["wall_clock_s"] = round(time.time() - started, 1)
-    (out / "findings.json").write_text(json.dumps(findings, indent=2, sort_keys=True) + "\n")
-    (out / "open-biped-ref-a.onnx.sha256").write_text(
-        f"{findings['export']['onnx_sha256']}  open-biped-ref-a.onnx\n"
-    )
+    (out / "verify-findings.json").write_text(json.dumps(findings, indent=2, sort_keys=True) + "\n")
+    return findings
+
+
+def main() -> int:
+    mode, *args = sys.argv[1:]
+    if mode == "export" and len(args) == 2:
+        run_export(Path(args[0]), Path(args[1]))
+    elif mode == "verify" and len(args) == 3:
+        run_verify(Path(args[0]), Path(args[1]), Path(args[2]))
+    else:
+        raise SystemExit("usage: sandbox_run.py export IN OUT | verify MODEL IN OUT")
     return 0
 
 
