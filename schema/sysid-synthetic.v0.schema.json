@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://proving-docs.vexlari.tech/schema/sysid-synthetic.v0.schema.json",
+  "title": "Synthetic actuator log spec v0",
+  "description": "Input of `pg sysid synth` (ADR-0023 demo): the ground truth of a synthetic log. A test fixture, not a model of any robot; every number is illustrative [VALIDATE]. Keys starting with `x-` are ignored.",
+  "type": "object",
+  "additionalProperties": false,
+  "patternProperties": { "^x-": {} },
+  "required": ["seed", "sample_period_s", "samples", "joints"],
+  "properties": {
+    "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+    "sample_period_s": { "type": "number", "exclusiveMinimum": 0, "maximum": 10 },
+    "samples": { "type": "integer", "minimum": 2, "maximum": 2000000 },
+    "joints": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "patternProperties": { "^x-": {} },
+        "required": ["id", "command_unit", "measured_unit", "strength", "friction", "delay_s", "time_constant_s", "command_amplitude", "hold_steps", "noise_std"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$" },
+          "component": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,63}$" },
+          "command_unit": { "enum": ["rad", "deg", "m", "mm", "m/s", "rad/s", "deg/s", "m/s^2", "g", "N", "N*m", "V", "A", "degC", "Pa", "ratio", "count", "lsb"] },
+          "measured_unit": { "enum": ["rad", "deg", "m", "mm", "m/s", "rad/s", "deg/s", "m/s^2", "g", "N", "N*m", "V", "A", "degC", "Pa", "ratio", "count", "lsb"] },
+          "strength": { "type": "number" },
+          "friction": { "type": "number", "minimum": 0 },
+          "delay_s": { "type": "number", "minimum": 0, "maximum": 10 },
+          "time_constant_s": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000 },
+          "command_amplitude": { "type": "number", "exclusiveMinimum": 0 },
+          "hold_steps": { "type": "integer", "minimum": 1 },
+          "noise_std": { "type": "number", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

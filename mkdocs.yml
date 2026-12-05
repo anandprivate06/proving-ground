@@ -52,6 +52,7 @@ nav:
   - Real-to-sim: real-to-sim.md
   - Sim-to-real loop (gap analysis): sim-to-real-loop.md
   - Re-certification report: recert.md
+  - System-ID calibration score: system-id.md
   - Architecture: architecture.md
   - SAI v0.1:
       - Overview: sai/index.md
@@ -80,6 +81,9 @@ nav:
       - Capture bundle schema: reference/capture.md
       - Fault spec schema: reference/faults.md
       - Re-certification report schema: reference/recert-report.md
+      - System-ID report schema: reference/sysid-report.md
+      - System-ID fit config schema: reference/sysid-config.md
+      - Synthetic actuator log spec schema: reference/sysid-synthetic.md
       - Releasing: releasing.md
   - Project:
       - Roadmap: roadmap.md
