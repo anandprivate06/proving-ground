@@ -20,7 +20,8 @@ from onnx import helper as h
 
 def _load(path: Path) -> Any:
     spec = importlib.util.spec_from_file_location("sandbox_run", path)
-    assert spec is not None and spec.loader is not None
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"cannot load {path}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -88,6 +89,10 @@ def cases() -> dict[str, tuple[Any, tuple[str, ...]]]:
 
 
 def main(argv: list[str]) -> int:
+    # No `assert` is used here, but refuse optimised mode anyway so nobody relies on it.
+    if sys.flags.optimize:
+        print("refusing to run under python -O/-OO", file=sys.stderr)
+        return 1
     here = Path(__file__).resolve().parent
     sandbox = _load(Path(argv[1]) if len(argv) > 1 else here / "sandbox_run.py")
     failures = []

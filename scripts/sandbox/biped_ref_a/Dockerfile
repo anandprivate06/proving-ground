@@ -11,6 +11,8 @@ RUN pip install --require-hashes --no-deps --only-binary=:all: \
 COPY sandbox_run.py /opt/sandbox/sandbox_run.py
 COPY selftest_check_onnx.py /opt/sandbox/selftest_check_onnx.py
 # The ONNX structural check must reject what it is meant to reject before any run uses it.
+# -I ignores PYTHON* variables (so PYTHONOPTIMIZE cannot strip checks); never run it with -O.
+# The self-test uses explicit checks, not assert, and exits non-zero on any failure.
 RUN python -I /opt/sandbox/selftest_check_onnx.py /opt/sandbox/sandbox_run.py
 ENV HOME=/tmp
 USER 1000:1000
