@@ -32,6 +32,9 @@ physical trials (S5 / pilot logs)
 Proving Ground does not train policies and does not edit suites automatically: the fit is
 evidence a person uses to change the suite.
 
+**Update (5 Dec 2026):** item 2 is implemented as `pg recert`; see
+[Re-certification report](recert.md).
+
 ## What exists today (v0.4.2)
 
 | Piece | Where | Relevance |

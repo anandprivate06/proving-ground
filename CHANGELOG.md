@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Re-certification report / Scorecard diff (ADR-0024; additive, Scorecards unchanged)
+- New `provingground.recert` and `pg recert OLD NEW [--public-key-old] [--public-key-new] [--json] [--md] [--html]`: validates both Scorecards (0.1.0, 1.0.0 or 1.1.0; `pg validate` rules), checks signatures, applies the comparability rule (suite, seed, episodes, ladder levels and S5 opt-in, embodiment, scene, faults, gate, scoring and adaptation config) and reports per-dimension and per-level deltas: Scoring v1 dimensions and sub-metrics, safety by severity and rule, hard-floor transitions (incl. per shift level), tier and verdict, adaptation metrics per level, subsystem faults, per-scenario success. Exit 0 comparable, 3 not comparable, 1 invalid.
+- New schema `schema/recert-report.v0.schema.json` with generated reference docs; packaged in the wheel. Deterministic, digested (RFC 8785) JSON plus Markdown and self-contained, escaped HTML.
+- No threshold decides that a delta matters (significance rule [TBD]); episode counts are shown. Docs: [Re-certification report](docs/recert.md); CI runs a demo. Evidence, not certification.
+- Nothing was removed.
+
 ### Reference robot spike, candidate A (docs only; ADR-0026 amendment 1)
 - Partial findings:
   - the policy's MuJoCo body is the 12-joint legs-only `T1_locomotion.xml`, which collides
