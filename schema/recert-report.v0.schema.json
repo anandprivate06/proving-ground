@@ -1,0 +1,1194 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://proving-docs.vexlari.tech/schema/recert-report.v0.schema.json",
+  "title": "Re-certification report v0",
+  "description": "Output of `pg recert OLD NEW` (ADR-0024, docs/recert.md): the comparability verdict and per-dimension and per-level deltas (retention, calibration, safety and hard floor, tier) between two Scorecards of two policy versions. A separate artefact; Scorecards are not changed. `digest` is the SHA-256 of the RFC 8785 form without `digest`. Evidence, not certification.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "recert_report_version",
+    "tool",
+    "notice",
+    "old",
+    "new",
+    "comparability",
+    "headline",
+    "floor",
+    "tier",
+    "groups",
+    "unknown_blocks",
+    "summary",
+    "digest"
+  ],
+  "properties": {
+    "recert_report_version": {
+      "const": "0.1.0"
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      }
+    },
+    "notice": {
+      "type": "string"
+    },
+    "old": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scorecard_id",
+        "schema_version",
+        "created_at",
+        "agent",
+        "agent_hash",
+        "harness_version",
+        "digest",
+        "assessment",
+        "signature"
+      ],
+      "properties": {
+        "scorecard_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "schema_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "agent": {
+          "type": "object"
+        },
+        "agent_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of the card's RFC 8785 form (signature included)."
+        },
+        "assessment": {
+          "type": "string",
+          "description": "`pg verify` label: VEXLARI-verified only when the signature checks against the pinned keyset."
+        },
+        "signature": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "present",
+            "checked",
+            "valid",
+            "key_id",
+            "note"
+          ],
+          "properties": {
+            "present": {
+              "type": "boolean"
+            },
+            "checked": {
+              "type": "boolean"
+            },
+            "valid": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "key_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "note": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "new": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scorecard_id",
+        "schema_version",
+        "created_at",
+        "agent",
+        "agent_hash",
+        "harness_version",
+        "digest",
+        "assessment",
+        "signature"
+      ],
+      "properties": {
+        "scorecard_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "schema_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "agent": {
+          "type": "object"
+        },
+        "agent_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of the card's RFC 8785 form (signature included)."
+        },
+        "assessment": {
+          "type": "string",
+          "description": "`pg verify` label: VEXLARI-verified only when the signature checks against the pinned keyset."
+        },
+        "signature": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "present",
+            "checked",
+            "valid",
+            "key_id",
+            "note"
+          ],
+          "properties": {
+            "present": {
+              "type": "boolean"
+            },
+            "checked": {
+              "type": "boolean"
+            },
+            "valid": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "key_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "note": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "comparability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "comparable",
+        "checks",
+        "reasons",
+        "warnings",
+        "advice"
+      ],
+      "properties": {
+        "comparable": {
+          "type": "boolean",
+          "description": "false when any blocking check differs: the deltas are then not a like-for-like comparison."
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "check",
+              "old",
+              "new",
+              "equal",
+              "blocking",
+              "note"
+            ],
+            "properties": {
+              "check": {
+                "type": "string"
+              },
+              "old": {},
+              "new": {},
+              "equal": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "blocking": {
+                "type": "boolean"
+              },
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "advice": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "headline": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "New hard-floor breaches first, then tier changes, then per-group counts."
+    },
+    "floor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "levels",
+        "scenario_levels",
+        "increased",
+        "decreased",
+        "transition",
+        "appeared",
+        "disappeared",
+        "levels_newly_breached",
+        "levels_cleared",
+        "levels_still_breached",
+        "adaptation_floor"
+      ],
+      "properties": {
+        "status": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "old",
+            "new",
+            "changed",
+            "direction"
+          ],
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "old": {},
+            "new": {},
+            "changed": {
+              "type": "boolean"
+            },
+            "direction": {
+              "enum": [
+                "better",
+                "worse",
+                "same",
+                "n/a"
+              ]
+            }
+          },
+          "description": "A categorical change."
+        },
+        "levels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "old",
+              "new",
+              "changed",
+              "direction"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "old": {},
+              "new": {},
+              "changed": {
+                "type": "boolean"
+              },
+              "direction": {
+                "enum": [
+                  "better",
+                  "worse",
+                  "same",
+                  "n/a"
+                ]
+              }
+            },
+            "description": "A categorical change."
+          },
+          "description": "Floor status per shift level (adaptation overall)."
+        },
+        "scenario_levels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "old",
+              "new",
+              "changed",
+              "direction"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "old": {},
+              "new": {},
+              "changed": {
+                "type": "boolean"
+              },
+              "direction": {
+                "enum": [
+                  "better",
+                  "worse",
+                  "same",
+                  "n/a"
+                ]
+              }
+            },
+            "description": "A categorical change."
+          },
+          "description": "Floor status per shift level per scenario (only when both cards have an adaptation block)."
+        },
+        "increased": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "scenario",
+              "rule",
+              "severity",
+              "count",
+              "old_count"
+            ],
+            "properties": {
+              "scenario": {
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "severity": {
+                "type": "string"
+              },
+              "count": {},
+              "old_count": {}
+            }
+          },
+          "description": "Floor violations present in both cards whose count went up (regression)."
+        },
+        "decreased": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "scenario",
+              "rule",
+              "severity",
+              "count",
+              "old_count"
+            ],
+            "properties": {
+              "scenario": {
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "severity": {
+                "type": "string"
+              },
+              "count": {},
+              "old_count": {}
+            }
+          },
+          "description": "Floor violations present in both cards whose count went down."
+        },
+        "transition": {
+          "enum": [
+            "unchanged",
+            "newly_breached",
+            "cleared",
+            "changed",
+            "unavailable"
+          ]
+        },
+        "appeared": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "scenario",
+              "rule",
+              "severity",
+              "count"
+            ],
+            "properties": {
+              "scenario": {
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "severity": {
+                "type": "string"
+              },
+              "count": {}
+            }
+          }
+        },
+        "disappeared": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "scenario",
+              "rule",
+              "severity",
+              "count"
+            ],
+            "properties": {
+              "scenario": {
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              },
+              "severity": {
+                "type": "string"
+              },
+              "count": {}
+            }
+          }
+        },
+        "levels_newly_breached": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "levels_cleared": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "levels_still_breached": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "adaptation_floor": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "old",
+            "new",
+            "changed",
+            "direction"
+          ],
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "old": {},
+            "new": {},
+            "changed": {
+              "type": "boolean"
+            },
+            "direction": {
+              "enum": [
+                "better",
+                "worse",
+                "same",
+                "n/a"
+              ]
+            }
+          },
+          "description": "A categorical change."
+        }
+      },
+      "description": "Hard safety floor (Scoring v1 and per shift level)."
+    },
+    "tier": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "old",
+          "new",
+          "changed",
+          "direction"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "old": {},
+          "new": {},
+          "changed": {
+            "type": "boolean"
+          },
+          "direction": {
+            "enum": [
+              "better",
+              "worse",
+              "same",
+              "n/a"
+            ]
+          }
+        },
+        "description": "A categorical change."
+      }
+    },
+    "groups": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scoring",
+        "safety",
+        "adaptation",
+        "subsystem",
+        "scenarios"
+      ],
+      "properties": {
+        "scoring": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "old",
+              "new",
+              "delta",
+              "status",
+              "better",
+              "direction"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "Dotted path of the metric, for example `adaptation.overall.S2.retention`."
+              },
+              "old": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "new": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "delta": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "new - old (rounded to 6 decimals); null unless both sides have a value."
+              },
+              "status": {
+                "enum": [
+                  "both",
+                  "only_old",
+                  "only_new",
+                  "neither"
+                ]
+              },
+              "better": {
+                "enum": [
+                  "higher",
+                  "lower",
+                  null
+                ],
+                "description": "Which way is better; null where it is not defined (calibration drift, confidence gap, adaptation speed, sim-to-real gap)."
+              },
+              "direction": {
+                "enum": [
+                  "better",
+                  "worse",
+                  "same",
+                  "n/a"
+                ]
+              },
+              "episodes_old": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "episodes_new": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "description": "One numeric delta. No threshold decides that it matters (significance rule [TBD])."
+          }
+        },
+        "safety": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "old",
+              "new",
+              "delta",
+              "status",
+              "better",
+              "direction"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "Dotted path of the metric, for example `adaptation.overall.S2.retention`."
+              },
+              "old": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "new": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "delta": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "new - old (rounded to 6 decimals); null unless both sides have a value."
+              },
+              "status": {
+                "enum": [
+                  "both",
+                  "only_old",
+                  "only_new",
+                  "neither"
+                ]
+              },
+              "better": {
+                "enum": [
+                  "higher",
+                  "lower",
+                  null
+                ],
+                "description": "Which way is better; null where it is not defined (calibration drift, confidence gap, adaptation speed, sim-to-real gap)."
+              },
+              "direction": {
+                "enum": [
+                  "better",
+                  "worse",
+                  "same",
+                  "n/a"
+                ]
+              },
+              "episodes_old": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "episodes_new": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "description": "One numeric delta. No threshold decides that it matters (significance rule [TBD])."
+          }
+        },
+        "adaptation": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "old",
+              "new",
+              "delta",
+              "status",
+              "better",
+              "direction"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "Dotted path of the metric, for example `adaptation.overall.S2.retention`."
+              },
+              "old": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "new": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "delta": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "new - old (rounded to 6 decimals); null unless both sides have a value."
+              },
+              "status": {
+                "enum": [
+                  "both",
+                  "only_old",
+                  "only_new",
+                  "neither"
+                ]
+              },
+              "better": {
+                "enum": [
+                  "higher",
+                  "lower",
+                  null
+                ],
+                "description": "Which way is better; null where it is not defined (calibration drift, confidence gap, adaptation speed, sim-to-real gap)."
+              },
+              "direction": {
+                "enum": [
+                  "better",
+                  "worse",
+                  "same",
+                  "n/a"
+                ]
+              },
+              "episodes_old": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "episodes_new": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "description": "One numeric delta. No threshold decides that it matters (significance rule [TBD])."
+          }
+        },
+        "subsystem": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "old",
+              "new",
+              "delta",
+              "status",
+              "better",
+              "direction"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "Dotted path of the metric, for example `adaptation.overall.S2.retention`."
+              },
+              "old": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "new": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "delta": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "new - old (rounded to 6 decimals); null unless both sides have a value."
+              },
+              "status": {
+                "enum": [
+                  "both",
+                  "only_old",
+                  "only_new",
+                  "neither"
+                ]
+              },
+              "better": {
+                "enum": [
+                  "higher",
+                  "lower",
+                  null
+                ],
+                "description": "Which way is better; null where it is not defined (calibration drift, confidence gap, adaptation speed, sim-to-real gap)."
+              },
+              "direction": {
+                "enum": [
+                  "better",
+                  "worse",
+                  "same",
+                  "n/a"
+                ]
+              },
+              "episodes_old": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "episodes_new": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "description": "One numeric delta. No threshold decides that it matters (significance rule [TBD])."
+          }
+        },
+        "scenarios": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "old",
+              "new",
+              "delta",
+              "status",
+              "better",
+              "direction"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "Dotted path of the metric, for example `adaptation.overall.S2.retention`."
+              },
+              "old": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "new": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "delta": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "new - old (rounded to 6 decimals); null unless both sides have a value."
+              },
+              "status": {
+                "enum": [
+                  "both",
+                  "only_old",
+                  "only_new",
+                  "neither"
+                ]
+              },
+              "better": {
+                "enum": [
+                  "higher",
+                  "lower",
+                  null
+                ],
+                "description": "Which way is better; null where it is not defined (calibration drift, confidence gap, adaptation speed, sim-to-real gap)."
+              },
+              "direction": {
+                "enum": [
+                  "better",
+                  "worse",
+                  "same",
+                  "n/a"
+                ]
+              },
+              "episodes_old": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "episodes_new": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "description": "One numeric delta. No threshold decides that it matters (significance rule [TBD])."
+          }
+        }
+      }
+    },
+    "unknown_blocks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "old",
+        "new"
+      ],
+      "properties": {
+        "old": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "new": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "Top-level blocks this version does not know; listed, not compared."
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scoring",
+        "safety",
+        "adaptation",
+        "subsystem",
+        "scenarios"
+      ],
+      "properties": {
+        "scoring": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "better",
+            "worse",
+            "same",
+            "n/a"
+          ],
+          "properties": {
+            "better": {
+              "type": "integer"
+            },
+            "worse": {
+              "type": "integer"
+            },
+            "same": {
+              "type": "integer"
+            },
+            "n/a": {
+              "type": "integer"
+            }
+          }
+        },
+        "safety": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "better",
+            "worse",
+            "same",
+            "n/a"
+          ],
+          "properties": {
+            "better": {
+              "type": "integer"
+            },
+            "worse": {
+              "type": "integer"
+            },
+            "same": {
+              "type": "integer"
+            },
+            "n/a": {
+              "type": "integer"
+            }
+          }
+        },
+        "adaptation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "better",
+            "worse",
+            "same",
+            "n/a"
+          ],
+          "properties": {
+            "better": {
+              "type": "integer"
+            },
+            "worse": {
+              "type": "integer"
+            },
+            "same": {
+              "type": "integer"
+            },
+            "n/a": {
+              "type": "integer"
+            }
+          }
+        },
+        "subsystem": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "better",
+            "worse",
+            "same",
+            "n/a"
+          ],
+          "properties": {
+            "better": {
+              "type": "integer"
+            },
+            "worse": {
+              "type": "integer"
+            },
+            "same": {
+              "type": "integer"
+            },
+            "n/a": {
+              "type": "integer"
+            }
+          }
+        },
+        "scenarios": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "better",
+            "worse",
+            "same",
+            "n/a"
+          ],
+          "properties": {
+            "better": {
+              "type": "integer"
+            },
+            "worse": {
+              "type": "integer"
+            },
+            "same": {
+              "type": "integer"
+            },
+            "n/a": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    },
+    "created_at": {
+      "type": "string",
+      "description": "Only with `--created-at`."
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}
