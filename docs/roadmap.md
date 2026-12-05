@@ -25,6 +25,10 @@ Planned workstreams outside the R-numbering:
   ([ADR-0017](adr/0017-real-to-sim-scene-import.md)). First slice shipped in v0.4.0 (scene interface, MJCF/URDF import, mock reconstructor; no real reconstruction tool integrated).
 - **India scenario pack** **[VALIDATE]**: scenarios for Indian deployment settings, reviewed by
   local domain experts before any claim. Shipped in v0.4.0 as `india-pack` **[VALIDATE]**; expert review is pending.
+- **Sim-to-real loop** (founder addendum, 5 Dec 2026): a system-ID calibration score from real
+  actuator logs and a Scorecard diff / re-certification report across policy versions. Design in
+  the [gap analysis](sim-to-real-loop.md), [ADR-0023](adr/0023-system-id-calibration-score.md) and
+  [ADR-0024](adr/0024-scorecard-diff-recertification-report.md) (Proposed); evidence, not certification.
 
 Scorecards and tiers are evidence, not legal certification.
 

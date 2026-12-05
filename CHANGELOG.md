@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Sim-to-real loop: design (docs only; founder addendum of 5 Dec 2026, items 1 and 2)
+- Docs: [sim-to-real loop gap analysis](docs/sim-to-real-loop.md) (what exists, gaps G1 to G9, founder items).
+- ADR-0023 (Proposed): system-ID calibration score: actuator log v0 (JSON Lines or CSV, per-joint command, measured response and `t_s`, fixed units), a per-joint first-order model with dead time and Coulomb friction fitted by least squares with an exhaustive delay search (standard library only), fit error per component (one-step, free-run, and the simulator's nominal parameters against the logs), the over-wide randomisation flag (fitted intervals against the suite's ranges; the ratio is a founder decision [TBD]), and a separate hashed, optionally signed report so Scorecard 1.1.0 is untouched.
+- ADR-0024 (Proposed): Scorecard diff / re-certification report: a comparability rule (suite, seed policy, embodiment, scene, faults, scoring and adaptation config, gate), per-dimension and per-level deltas (retention, calibration, safety and hard floor, tier), mixed Scorecard versions, signature status, JSON plus Markdown and HTML. Evidence, not certification.
+- Nothing was removed; no code, schema or Scorecard change.
+
 ## [0.4.2] - 2026-12-04
 
 Highlights: a fixes release on top of 0.4.1 (additive). The fault-injection `subsystem` block's calibration uses only the confidence reported with the agent's first action, before the first `env.step` (issue #50, ADR-0016 amendment); HardwareBridge latch follow-ups from the #46 and #63 reviews (issues #52, #67); docs and tests cleanups (issues #51, #56, #58); the CI `mujoco` job timeout was raised. Every number is still a placeholder **[VALIDATE]**; Scorecards and tiers are evidence, not certification.

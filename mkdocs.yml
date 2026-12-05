@@ -49,6 +49,7 @@ nav:
   - Hardware bridge (stub): hardware-bridge.md
   - Pilot playbook: pilots/playbook.md
   - Real-to-sim: real-to-sim.md
+  - Sim-to-real loop (gap analysis): sim-to-real-loop.md
   - Architecture: architecture.md
   - SAI v0.1:
       - Overview: sai/index.md
@@ -106,3 +107,5 @@ nav:
       - "ADR-0020 HardwareBridge over ROS 2": adr/0020-hardware-bridge-over-ros2.md
       - "ADR-0021 Gated runtime": adr/0021-gated-runtime.md
       - "ADR-0022 Optional anchoring": adr/0022-trust-layer-optional-anchoring.md
+      - "ADR-0023 System-ID calibration score": adr/0023-system-id-calibration-score.md
+      - "ADR-0024 Scorecard diff / re-certification": adr/0024-scorecard-diff-recertification-report.md
