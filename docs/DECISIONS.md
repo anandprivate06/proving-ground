@@ -23,3 +23,4 @@
 | 2026-12-05 | Proposed (not decided): System-ID calibration score (actuator log v0, first-order fit with dead time and Coulomb friction, over-wide range flag, separate hashed report; Scorecard 1.1.0 untouched) | ADR-0023 |
 | 2026-12-05 | Proposed (not decided): Scorecard diff / re-certification report (comparability rule, per-dimension and per-level deltas, separate report) | ADR-0024 |
 | 2026-12-05 | Proposed (not decided): reference robot candidate Microduck; licence check done, mock reference policy until the mesh licence, weights licence and trademark questions are cleared [verify] | ADR-0025 |
+| 2026-12-05 | Proposed (not decided): alternative open reference robots; recommend a spike on Booster T1 (Apache-2.0), fallback Berkeley Humanoid Lite, then Unitree G1; open points [verify] | ADR-0026 |
