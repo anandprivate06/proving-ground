@@ -6,6 +6,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Reference robot sandbox workflow (CI only; ADR-0026 amendment 2)
+- New manual-only workflow `biped-ref-a-sandbox`, with no other trigger. It runs on
+  `workflow_dispatch` with read-only permissions and SHA-pinned actions. It:
+  - fetches the pinned upstream inputs and checks their sha256, failing closed;
+  - builds a digest-pinned, hash-locked image;
+  - loads the third-party TorchScript policy only inside a network-less, read-only, non-root
+    container with no capabilities;
+  - exports the policy to ONNX and runs a seeded closed-loop MuJoCo 4.1.0 check;
+  - uploads a 7-day workflow artifact.
+
+  It never releases or publishes anything. The package gets no new runtime dependency.
+
+### Reference robot spike, candidate A (docs only; ADR-0026 amendment 1)
+- Partial findings:
+  - the policy's MuJoCo body is the 12-joint legs-only `T1_locomotion.xml`, which collides
+    only through primitives, not the Menagerie model;
+  - both models load on MuJoCo 4.1.0;
+  - a draft integration as `open-biped-ref-a`, with the agent keeping the gait clock;
+  - an asset and licence plan.
+- The ONNX export and the closed-loop check are blocked: the build VM has no container
+  runtime [TBD]. No weights, meshes, dependencies or code are added.
+
 ### Alternative open reference robots (docs only)
 - ADR-0026 (Proposed) compares three biped or humanoid robots that come with a trained
   locomotion policy: Booster T1 (Apache-2.0), Unitree G1 (BSD-3-Clause) and Berkeley Humanoid
