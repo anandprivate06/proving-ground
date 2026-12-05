@@ -1,0 +1,191 @@
+# open-biped-ref-a sandbox (ADR-0026 amendment 2, founder decision 5 Dec 2026). Manual only,
+# from main only. Container 1 loads the pinned third-party TorchScript policy (pickled code)
+# and exports ONNX; everything it writes is untrusted. The host checks those files and computes
+# the ONNX sha256 itself. Container 2 never sees the TorchScript file: it checks the ONNX
+# structure and re-runs the closed-loop MuJoCo check from the ONNX alone; its findings are the
+# evidence. Container output goes only to size-capped log files, never to the job log.
+# Uploads a short-lived workflow artifact; never creates a release or publishes anything.
+name: biped-ref-a-sandbox
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: biped-ref-a-sandbox
+  cancel-in-progress: false
+
+jobs:
+  sandbox:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      UPSTREAM: https://raw.githubusercontent.com/BoosterRobotics/booster_gym/da396a06d6eed99e2de72d7749c48ee8748950f9
+      PINS: scripts/sandbox/biped_ref_a/inputs.sha256
+      ADR: docs/adr/0026-alternative-open-reference-robot-candidates.md
+      IMAGE: open-biped-ref-a-sandbox:local
+      ONNX: open-biped-ref-a.onnx
+      ONNX_MAX_BYTES: "5000000"
+      JSON_MAX_BYTES: "1000000"
+      LOG_MAX_BYTES: "10000000"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: "A: every pinned (path, hash) pair is recorded in ADR-0026"
+        run: |
+          set -euo pipefail
+          while read -r sum path; do
+            grep -qF -- "\`$path\` | \`$sum\`" "$ADR" \
+              || { echo "::error::no ADR-0026 row binds $path to $sum"; exit 1; }
+          done < "$PINS"
+
+      - name: "A: fetch the pinned inputs and verify sha256 (fail closed)"
+        run: |
+          set -euo pipefail
+          in="$RUNNER_TEMP/inputs"
+          mkdir -p "$in"
+          while read -r _ path; do
+            case "$path" in *..*|/*) echo "::error::bad path $path"; exit 1;; esac
+            mkdir -p "$in/$(dirname "$path")"
+            curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+              --max-filesize 20000000 --retry 3 -o "$in/$path" "$UPSTREAM/$path"
+          done < "$PINS"
+          (cd "$in" && sha256sum --strict --check "$GITHUB_WORKSPACE/$PINS")
+          test "$(find "$in" -type f | wc -l)" -eq "$(wc -l < "$PINS")"
+          chmod -R a=rX "$in"
+          # Container 2 gets only the MJCF and the config, never the TorchScript file.
+          v="$RUNNER_TEMP/verify-inputs"
+          install -D -m 0444 "$in/resources/T1/T1_locomotion.xml" "$v/resources/T1/T1_locomotion.xml"
+          install -D -m 0444 "$in/envs/T1.yaml" "$v/envs/T1.yaml"
+          chmod -R a=rX "$v"
+
+      - name: "B: build the sandbox image (pinned base digest, hash-locked wheels)"
+        run: docker build --pull -t "$IMAGE" scripts/sandbox/biped_ref_a
+
+      - name: "B1: export in container 1 (untrusted; output to a capped tmpfs and a log file)"
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out1"
+          mkdir -p "$out" "$RUNNER_TEMP/logs"
+          sudo mount -t tmpfs -o size=64m,mode=0700,nosuid,nodev,noexec tmpfs "$out"
+          sudo chown 1000:1000 "$out"
+          set +e
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user 1000:1000 \
+            --pids-limit 256 --memory 4g --cpus 2 \
+            --tmpfs /tmp:rw,noexec,nosuid,size=512m \
+            --mount "type=bind,source=$RUNNER_TEMP/inputs,target=/inputs,readonly" \
+            --mount "type=bind,source=$out,target=/out" \
+            "$IMAGE" export /inputs /out 2>&1 | head -c "$LOG_MAX_BYTES" > "$RUNNER_TEMP/logs/export.log"
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "container 1 exit code: $rc"
+          test "$rc" -eq 0
+
+      - name: "B1: host checks container 1 output (regular files, allowlist, size caps)"
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out1"
+          stage="$RUNNER_TEMP/stage"
+          mkdir -p "$stage/model"
+          non_regular="$(sudo find "$out" -mindepth 1 ! -type f | wc -l)"
+          test "$non_regular" -eq 0 \
+            || { echo "::error::container 1 wrote something that is not a regular file"; exit 1; }
+          names="$(sudo find "$out" -mindepth 1 -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ')"
+          test "$names" = "export-findings.untrusted.json $ONNX " \
+            || { echo "::error::unexpected container 1 files"; exit 1; }
+          test "$(sudo stat -c %s "$out/$ONNX")" -le "$ONNX_MAX_BYTES"
+          test "$(sudo stat -c %s "$out/export-findings.untrusted.json")" -le "$JSON_MAX_BYTES"
+          sudo install -m 0644 -o "$(id -u)" -g "$(id -g)" "$out/$ONNX" "$stage/model/$ONNX"
+          sudo install -m 0644 -o "$(id -u)" -g "$(id -g)" \
+            "$out/export-findings.untrusted.json" "$stage/export-findings.untrusted.json"
+          sudo umount "$out"
+          (cd "$stage/model" && sha256sum "$ONNX") > "$stage/host-sha256.txt"
+          echo "host-computed sha256: $(cut -d' ' -f1 "$stage/host-sha256.txt")"
+          chmod -R a=rX "$stage/model"
+
+      - name: "B2: verify in container 2 (never sees the TorchScript file)"
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out2"
+          mkdir -p "$out"
+          sudo mount -t tmpfs -o size=16m,mode=0700,nosuid,nodev,noexec tmpfs "$out"
+          sudo chown 1000:1000 "$out"
+          set +e
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user 1000:1000 \
+            --pids-limit 256 --memory 4g --cpus 2 \
+            --tmpfs /tmp:rw,noexec,nosuid,size=512m \
+            --mount "type=bind,source=$RUNNER_TEMP/stage/model,target=/model,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/verify-inputs,target=/inputs,readonly" \
+            --mount "type=bind,source=$out,target=/out" \
+            "$IMAGE" verify /model /inputs /out 2>&1 | head -c "$LOG_MAX_BYTES" > "$RUNNER_TEMP/logs/verify.log"
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "container 2 exit code: $rc"
+          test "$rc" -eq 0
+
+      - name: "B2: host checks container 2 output and stages the artifact"
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out2"
+          stage="$RUNNER_TEMP/stage"
+          non_regular="$(sudo find "$out" -mindepth 1 ! -type f | wc -l)"
+          test "$non_regular" -eq 0 \
+            || { echo "::error::container 2 wrote something that is not a regular file"; exit 1; }
+          test "$(sudo find "$out" -mindepth 1 -printf '%f\n')" = "verify-findings.json" \
+            || { echo "::error::unexpected container 2 files"; exit 1; }
+          test "$(sudo stat -c %s "$out/verify-findings.json")" -le "$JSON_MAX_BYTES"
+          sudo install -m 0644 -o "$(id -u)" -g "$(id -g)" \
+            "$out/verify-findings.json" "$stage/verify-findings.json"
+          sudo umount "$out"
+          art="$GITHUB_WORKSPACE/artifact"
+          mkdir -p "$art"
+          install -m 0644 "$stage/model/$ONNX" "$art/$ONNX"
+          install -m 0644 "$stage/host-sha256.txt" "$art/host-sha256.txt"
+          install -m 0644 "$stage/verify-findings.json" "$art/verify-findings.json"
+          install -m 0644 "$stage/export-findings.untrusted.json" "$art/export-findings.untrusted.json"
+          install -m 0644 "$RUNNER_TEMP/logs/export.log" "$art/export.untrusted.log"
+          install -m 0644 "$RUNNER_TEMP/logs/verify.log" "$art/verify.log"
+          install -m 0644 "$GITHUB_WORKSPACE/$PINS" "$art/inputs.sha256"
+          docker image inspect "$IMAGE" --format '{{.Id}}' > "$art/image-id.txt"
+          # Host-computed summary only (no container text reaches the job log).
+          python3 -I - "$art/verify-findings.json" "$art/host-sha256.txt" <<'PY'
+          import json, sys
+          f = json.load(open(sys.argv[1]))
+          host = open(sys.argv[2]).read().split()[0]
+          seen = f["onnx_check"]["sha256"]
+          print("host sha256 matches the ONNX container 2 checked:", host == seen)
+          # Container 2 ran our code on an untrusted ONNX: print only allowlisted words and numbers.
+          ops = [o for o in f["onnx_check"]["ops"] if o in {"Gemm", "MatMul", "Add", "Elu"}]
+          print("ops", ",".join(ops))
+          for r in f["rollouts"]:
+              name = r["scenario"] if r["scenario"] in {"stand", "walk_forward"} else "unknown"
+              print(
+                  f"{name:>12} seed={int(r['seed'])} fell={bool(r['fell'])} "
+                  f"standing_s={float(r['time_standing_s']):.3f} "
+                  f"dx_m={float(r['forward_displacement_x_m']):.3f}"
+              )
+          sys.exit(0 if host == seen else 1)
+          PY
+
+      - name: "C: upload the workflow artifact (explicit files; no release, nothing published)"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: open-biped-ref-a-sandbox
+          path: |
+            artifact/open-biped-ref-a.onnx
+            artifact/host-sha256.txt
+            artifact/verify-findings.json
+            artifact/export-findings.untrusted.json
+            artifact/export.untrusted.log
+            artifact/verify.log
+            artifact/inputs.sha256
+            artifact/image-id.txt
+          retention-days: 7
+          if-no-files-found: error
