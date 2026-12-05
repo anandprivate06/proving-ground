@@ -236,6 +236,10 @@ def check_onnx(path: Path) -> dict[str, Any]:
     onnx.checker.check_model(model)
     problems: list[str] = []
     tensors = list(model.graph.initializer)
+    if len(model.graph.sparse_initializer):
+        problems.append("graph has sparse initializers")
+    if len(model.training_info):
+        problems.append("model has training_info")
     for node in model.graph.node:
         if node.domain not in ("", "ai.onnx"):
             problems.append(f"node {node.name!r} uses domain {node.domain!r}")
@@ -246,6 +250,9 @@ def check_onnx(path: Path) -> dict[str, Any]:
                 problems.append(f"node {node.name!r} has a subgraph")
             if attr.HasField("t"):
                 tensors.append(attr.t)
+            if attr.HasField("sparse_tensor") or len(attr.sparse_tensors):
+                problems.append(f"node {node.name!r} has a sparse tensor attribute")
+            tensors.extend(attr.tensors)
     for t in tensors:
         if t.data_location == onnx.TensorProto.EXTERNAL or len(t.external_data):
             problems.append(f"tensor {t.name!r} uses external data")

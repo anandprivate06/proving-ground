@@ -124,7 +124,7 @@ jobs:
             --mount "type=bind,source=$RUNNER_TEMP/stage/model,target=/model,readonly" \
             --mount "type=bind,source=$RUNNER_TEMP/verify-inputs,target=/inputs,readonly" \
             --mount "type=bind,source=$out,target=/out" \
-            "$IMAGE" verify /model /inputs /out 2>&1 | head -c "$LOG_MAX_BYTES" > "$RUNNER_TEMP/logs/verify.log"
+            "$IMAGE" verify /model /inputs /out 2>&1 | head -c "$LOG_MAX_BYTES" > "$RUNNER_TEMP/logs/verify.untrusted.log"
           rc=${PIPESTATUS[0]}
           set -e
           echo "container 2 exit code: $rc"
@@ -151,7 +151,7 @@ jobs:
           install -m 0644 "$stage/verify-findings.json" "$art/verify-findings.json"
           install -m 0644 "$stage/export-findings.untrusted.json" "$art/export-findings.untrusted.json"
           install -m 0644 "$RUNNER_TEMP/logs/export.log" "$art/export.untrusted.log"
-          install -m 0644 "$RUNNER_TEMP/logs/verify.log" "$art/verify.log"
+          install -m 0644 "$RUNNER_TEMP/logs/verify.untrusted.log" "$art/verify.untrusted.log"
           install -m 0644 "$GITHUB_WORKSPACE/$PINS" "$art/inputs.sha256"
           docker image inspect "$IMAGE" --format '{{.Id}}' > "$art/image-id.txt"
           # Host-computed summary only (no container text reaches the job log).
@@ -184,7 +184,7 @@ jobs:
             artifact/verify-findings.json
             artifact/export-findings.untrusted.json
             artifact/export.untrusted.log
-            artifact/verify.log
+            artifact/verify.untrusted.log
             artifact/inputs.sha256
             artifact/image-id.txt
           retention-days: 7
