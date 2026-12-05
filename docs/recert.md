@@ -97,12 +97,18 @@ card, is an error.
 
 ## Additions from the #73 review
 
-- Untrusted strings (agent names, scenario names, rules) are escaped in Markdown: link, image,
-  emphasis, heading and table metacharacters are backslash-escaped and newlines become spaces,
-  so a card cannot inject links or images into the report (superseded wording; see the next
-  sentence). A card cannot inject images, HTML or disguised links; `:`, `.` (except between
-  digits) and `@` are also escaped so bare URLs and e-mail addresses do not autolink, and if a
-  renderer still autolinks one it always shows the real URL. HTML output was already escaped.
+- Untrusted strings in the Markdown report. Earlier wording, superseded: "metacharacters are
+  backslash-escaped ... so a card cannot inject links or images", and later "`:`, `.` and `@`
+  are also escaped so bare URLs and e-mail addresses do not autolink". Both were not true on
+  GitHub's GFM (cmark-gfm decodes escapes and entities before its autolink pass). What is true
+  now: a value that is purely from a card (agent name, scenario, rule, severity, shift level,
+  metric key) is written as a code span, which GFM shows as literal text; report sentences that
+  quote card values (headline, warnings, the not-comparable reasons) backslash-escape Markdown
+  metacharacters, write `<`, `>` and `&` as entities, turn newlines into spaces, and put a
+  zero-width space (U+200B) around `@`, inside `://` and after `www`, so GFM makes no link,
+  autolink, image, emphasis, heading or HTML from them. Copying such a value from the rendered
+  page may carry the zero-width space. The tests render through cmark-gfm (GitHub's parser).
+  HTML output is escaped as before.
 - A custom pinned keyset passed to `compare_scorecards(..., keyset=...)` is used both to
   validate a VEXLARI-verified card and to label it; a public key supplied for such a card is not
   used, and the signature note says so.

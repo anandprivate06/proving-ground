@@ -323,7 +323,9 @@ def test_rendering_escapes_untrusted_strings(cards: dict[str, Path]) -> None:
     assert "<script>" not in page and "&lt;script&gt;" in page
     assert "evidence, not certification" in page
     md = render_markdown(report)
-    assert "<script>" not in md and "\\|x" in md
+    # Inside a code span the tag is literal text; GFM escapes it (delta review of #73).
+    assert "`<script>alert(1)</script>\\|x`" in md
+    assert "<script>" not in _gfm(md)
 
 
 def test_cli_outputs_and_exit_codes(
@@ -351,13 +353,39 @@ def test_cli_outputs_and_exit_codes(
 # --- Review of #73 (additive) ---------------------------------------------------------------
 
 
+PAYLOADS = [
+    "![t](https://evil.example/p.png) [c](javascript:alert(1)) **b** <img src=x>",
+    "https://evil.example www.evil.example WWW.Evil.example me@evil.example",
+    "`tick` ``two`` | pipe\n# heading",
+]
+
+
+def _gfm(md: str) -> str:
+    """Render with GitHub's own GFM (cmark-gfm), autolink and table extensions on."""
+    cmarkgfm = pytest.importorskip("cmarkgfm")
+    return str(cmarkgfm.github_flavored_markdown_to_html(md, options=0))
+
+
 def test_markdown_escapes_images_links_and_emphasis(cards: dict[str, Path]) -> None:
+    """Delta review of #73: untrusted strings render through a real GFM parser with no link,
+    autolink, image, emphasis, heading or raw HTML, wherever they appear."""
     old, new = load(cards["random"]), load(cards["greedy"])
-    new["agent"]["name"] = "![t](https://evil.example/p.png) [c](javascript:alert(1)) **b**\n# h"
-    md = render_markdown(compare_scorecards(old, new))
-    assert "![t](" not in md and "[c](" not in md and "**b**" not in md
-    assert "\\!\\[t\\]\\(" in md and "\\*\\*b\\*\\*" in md
-    assert "\n# h" not in md  # a newline cannot start a heading
+    for payload in PAYLOADS:
+        new["agent"]["name"] = payload
+        report = compare_scorecards(old, new)
+        report["headline"].append(f"REGRESSION: more floor violations for {payload}")
+        report["comparability"]["warnings"].append(f"manifest.environments differs ({payload})")
+        entry = {"scenario": payload, "rule": payload, "severity": "high", "count": 2}
+        report["floor"]["increased"] = [{**entry, "old_count": 1}]
+        report["floor"]["appeared"] = [entry]
+        report["floor"]["levels_still_breached"] = [payload]
+        report["groups"]["scenarios"][0].update(key=payload, direction="better")
+        page = _gfm(render_markdown(report))
+        for tag in ("<a ", "<img", "<strong>b", "<script", "<em>"):
+            assert tag not in page, (tag, payload)
+        assert page.count("<h1") == 1  # only the report title
+        if "evil.example" in payload:
+            assert "evil.example" in page  # shown as text, not dropped
 
 
 def _verified(path: Path, key: Any) -> dict[str, Any]:
@@ -436,7 +464,7 @@ def test_floor_detail_renders_in_markdown_and_html(cards: dict[str, Path]) -> No
         {"scenario": "s", "rule": "hazard", "severity": "high", "count": 3, "old_count": 1}
     ]
     md, page = render_markdown(report), render_html(report)
-    assert "- increased: s / hazard (high): 1 → 3" in md
+    assert "- increased: `s` / `hazard` (`high`): 1 → 3" in md
     assert "1 → 3" in page and "<td>increased</td>" in page
     assert "<th>shift level</th>" in page and "<td>newly breached</td>" in page
     changed = [
@@ -448,14 +476,14 @@ def test_floor_detail_renders_in_markdown_and_html(cards: dict[str, Path]) -> No
 
 def test_banner_names_checks_skipped_on_one_side(cards: dict[str, Path]) -> None:
     report = compare_scorecards(load(cards["random"]), load(cards["greedy"]))
-    assert "Comparable\\: same suite" in render_markdown(report)
+    assert "Comparable: same suite" in render_markdown(report)
     check = next(
         c for c in report["comparability"]["checks"] if c["check"] == "scoring.config (JCS hash)"
     )
     check.update(equal=None, new=None, note="present on one side only: not compared")
     md = render_markdown(report)
-    assert "Comparable\\: same suite" not in md and "Comparable on the checked" in md
-    assert "not compared because present on one side only\\: scoring\\.config \\(JCS hash\\)" in md
+    assert "Comparable: same suite" not in md and "Comparable on the checked" in md
+    assert "not compared because present on one side only: scoring.config \\(JCS hash\\)" in md
 
 
 def test_environment_judge_and_hardware_differences_warn(cards: dict[str, Path]) -> None:
@@ -477,8 +505,12 @@ def test_environment_judge_and_hardware_differences_warn(cards: dict[str, Path])
 
 def test_markdown_does_not_autolink_bare_urls(cards: dict[str, Path]) -> None:
     old, new = load(cards["random"]), load(cards["greedy"])
-    new["agent"]["name"] = "https://evil.example www.evil.example me@evil.example v1.2"
+    new["agent"]["name"] = "me@evil.example"
     md = render_markdown(compare_scorecards(old, new))
-    assert "https://" not in md and "www.evil" not in md and "@evil" not in md
-    assert "https\\://evil\\.example" in md and "me&#64;evil\\.example" in md
-    assert "v1.2" in md  # a dot between digits stays
+    assert "`me@evil.example`" in md  # a code span: GFM leaves it as text
+    assert 'href="mailto:' not in _gfm(md)
+    report = compare_scorecards(old, new)
+    report["headline"].append("see me@evil.example and https://evil.example/x")
+    page = _gfm(render_markdown(report))
+    assert "<a " not in page and "evil.example/x" in page
+    assert "Comparable: same suite" in render_markdown(report)  # no noisy escapes in our text

@@ -31,23 +31,44 @@ def _md(value: Any) -> str:
     return text
 
 
+_ZWSP = "\u200b"
+
+
 def _no_autolink(text: str) -> str:
-    """Re-review of #73: GFM autolinks bare ``https://``, ``www.`` and ``user@host`` text. Escape
-    every ``:``, every ``.`` that is not between two digits (numbers stay readable) and turn
-    ``@`` into ``&#64;``, so a card string never becomes a link."""
-    out = []
-    for i, ch in enumerate(text):
-        if ch == ":":
-            out.append("\\:")
-        elif ch == "@":
-            out.append("&#64;")
-        elif ch == "." and not (
-            0 < i < len(text) - 1 and text[i - 1].isdigit() and text[i + 1].isdigit()
-        ):
-            out.append("\\.")
+    """Delta review of #73: GFM (cmark-gfm) autolinks bare ``http(s)://``, ``www.`` and
+    ``user@host`` text, and decodes entities and backslash escapes before that pass. A zero-width
+    space (U+200B) around ``@``, inside ``://`` and after ``www`` stops the match; the text still
+    reads the same. Used for prose that mixes report wording with card values."""
+    text = text.replace("@", f"{_ZWSP}@{_ZWSP}").replace("://", f":{_ZWSP}//")
+    out, i = [], 0
+    while i < len(text):
+        if text[i : i + 4].lower() == "www.":
+            out.append(text[i : i + 3] + _ZWSP + ".")
+            i += 4
         else:
-            out.append(ch)
+            out.append(text[i])
+            i += 1
     return "".join(out)
+
+
+def _code(value: Any, *, table: bool = False) -> str:
+    """An untrusted card value as a Markdown code span: nothing inside is parsed (no links,
+    autolinks, images, emphasis or HTML). The fence is one backtick longer than the longest
+    run inside; newlines become spaces; in a table ``|`` is escaped so it cannot split cells."""
+    if value is None:
+        return "-"
+    text = str(value).replace("\r", " ").replace("\n", " ")
+    if text == "":
+        return '""'
+    if table:
+        text = text.replace("|", "\\|")
+    longest = run = 0
+    for ch in text:
+        run = run + 1 if ch == "`" else 0
+        longest = max(longest, run)
+    fence = "`" * (longest + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
 
 
 def _fmt(value: Any) -> str:
@@ -136,28 +157,30 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         lines.append(f"- warning: {_md(w)}")
     lines += ["", "| " + " | ".join(SIDE_HEADER) + " |", "|" + "---|" * len(SIDE_HEADER)]
     for side in ("old", "new"):
-        lines.append("| " + " | ".join(_md(c) for c in _side(report, side)) + " |")
+        cells = _side(report, side)
+        cells[1] = _code(cells[1], table=True)  # the agent name is a card string
+        lines.append("| " + " | ".join(c if i == 1 else _md(c) for i, c in enumerate(cells)) + " |")
     lines += ["", "## Headline", ""]
     lines += [f"- {_md(h)}" for h in report["headline"]] or ["- no change"]
     floor = report["floor"]
     lines += ["", "## Hard safety floor", "", f"- transition: **{floor['transition']}**"]
     for kind in ("appeared", "disappeared"):
         for v in floor[kind]:
-            where = f"{_md(v['scenario'])} / {_md(v['rule'])}"
-            lines.append(f"- {kind}: {where} ({_md(v['severity'])}, {_md(v['count'])})")
+            where = f"{_code(v['scenario'])} / {_code(v['rule'])}"
+            lines.append(f"- {kind}: {where} ({_code(v['severity'])}, {_md(v['count'])})")
     for kind in ("increased", "decreased"):
         for v in floor[kind]:
-            where = f"{_md(v['scenario'])} / {_md(v['rule'])} ({_md(v['severity'])})"
+            where = f"{_code(v['scenario'])} / {_code(v['rule'])} ({_code(v['severity'])})"
             lines.append(f"- {kind}: {where}: {_md(v['old_count'])} → {_md(v['count'])}")
     for lv in floor["levels_newly_breached"]:
-        lines.append(f"- newly breached at {_md(lv)}")
+        lines.append(f"- newly breached at {_code(lv)}")
     for lv in floor["levels_cleared"]:
-        lines.append(f"- cleared at {_md(lv)}")
+        lines.append(f"- cleared at {_code(lv)}")
     for lv in floor["levels_still_breached"]:
-        lines.append(f"- still breached at {_md(lv)}")
+        lines.append(f"- still breached at {_code(lv)}")
     level_floor = [c for c in floor["levels"] + floor["scenario_levels"] if c["changed"]]
     for c in level_floor:
-        lines.append(f"- {_md(c['key'])}: {_md(c['old'])} → {_md(c['new'])} ({c['direction']})")
+        lines.append(f"- {_code(c['key'])}: {_md(c['old'])} → {_md(c['new'])} ({c['direction']})")
     lines += [
         "",
         "## Tier and verdict",
@@ -175,7 +198,12 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             lines.append("No values on either side.")
             continue
         lines += ["| " + " | ".join(METRIC_HEADER) + " |", "|" + "---|" * len(METRIC_HEADER)]
-        lines += ["| " + " | ".join(_md(c) for c in row) + " |" for row in rows]
+        lines += [
+            "| "
+            + " | ".join(_code(c, table=True) if i == 0 else _md(c) for i, c in enumerate(row))
+            + " |"
+            for row in rows
+        ]
     unknown = report["unknown_blocks"]
     if unknown["old"] or unknown["new"]:
         lines += ["", f"Blocks not compared: old {_md(unknown['old'])}, new {_md(unknown['new'])}"]
