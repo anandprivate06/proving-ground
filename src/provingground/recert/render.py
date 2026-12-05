@@ -25,9 +25,29 @@ def _md(value: Any) -> str:
     text = str(value).replace("\r", " ").replace("\n", " ")
     text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     text = "".join("\\" + ch if ch in _MD_META else ch for ch in text)
+    text = _no_autolink(text)
     if text[:1] in ("-", "+", "="):
         text = "\\" + text
     return text
+
+
+def _no_autolink(text: str) -> str:
+    """Re-review of #73: GFM autolinks bare ``https://``, ``www.`` and ``user@host`` text. Escape
+    every ``:``, every ``.`` that is not between two digits (numbers stay readable) and turn
+    ``@`` into ``&#64;``, so a card string never becomes a link."""
+    out = []
+    for i, ch in enumerate(text):
+        if ch == ":":
+            out.append("\\:")
+        elif ch == "@":
+            out.append("&#64;")
+        elif ch == "." and not (
+            0 < i < len(text) - 1 and text[i - 1].isdigit() and text[i + 1].isdigit()
+        ):
+            out.append("\\.")
+        else:
+            out.append(ch)
+    return "".join(out)
 
 
 def _fmt(value: Any) -> str:

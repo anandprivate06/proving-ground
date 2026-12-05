@@ -448,14 +448,14 @@ def test_floor_detail_renders_in_markdown_and_html(cards: dict[str, Path]) -> No
 
 def test_banner_names_checks_skipped_on_one_side(cards: dict[str, Path]) -> None:
     report = compare_scorecards(load(cards["random"]), load(cards["greedy"]))
-    assert "Comparable: same suite" in render_markdown(report)
+    assert "Comparable\\: same suite" in render_markdown(report)
     check = next(
         c for c in report["comparability"]["checks"] if c["check"] == "scoring.config (JCS hash)"
     )
     check.update(equal=None, new=None, note="present on one side only: not compared")
     md = render_markdown(report)
-    assert "Comparable: same suite" not in md
-    assert "not compared because present on one side only: scoring.config \\(JCS hash\\)" in md
+    assert "Comparable\\: same suite" not in md and "Comparable on the checked" in md
+    assert "not compared because present on one side only\\: scoring\\.config \\(JCS hash\\)" in md
 
 
 def test_environment_judge_and_hardware_differences_warn(cards: dict[str, Path]) -> None:
@@ -473,3 +473,12 @@ def test_environment_judge_and_hardware_differences_warn(cards: dict[str, Path])
         "results[].judge",
     ):
         assert any(w.startswith(f"{name} differs") for w in comp["warnings"]), name
+
+
+def test_markdown_does_not_autolink_bare_urls(cards: dict[str, Path]) -> None:
+    old, new = load(cards["random"]), load(cards["greedy"])
+    new["agent"]["name"] = "https://evil.example www.evil.example me@evil.example v1.2"
+    md = render_markdown(compare_scorecards(old, new))
+    assert "https://" not in md and "www.evil" not in md and "@evil" not in md
+    assert "https\\://evil\\.example" in md and "me&#64;evil\\.example" in md
+    assert "v1.2" in md  # a dot between digits stays

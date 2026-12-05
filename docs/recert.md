@@ -99,7 +99,10 @@ card, is an error.
 
 - Untrusted strings (agent names, scenario names, rules) are escaped in Markdown: link, image,
   emphasis, heading and table metacharacters are backslash-escaped and newlines become spaces,
-  so a card cannot inject links or images into the report. HTML output was already escaped.
+  so a card cannot inject links or images into the report (superseded wording; see the next
+  sentence). A card cannot inject images, HTML or disguised links; `:`, `.` (except between
+  digits) and `@` are also escaped so bare URLs and e-mail addresses do not autolink, and if a
+  renderer still autolinks one it always shows the real URL. HTML output was already escaped.
 - A custom pinned keyset passed to `compare_scorecards(..., keyset=...)` is used both to
   validate a VEXLARI-verified card and to label it; a public key supplied for such a card is not
   used, and the signature note says so.
