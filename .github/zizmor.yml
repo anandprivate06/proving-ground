@@ -1,0 +1,14 @@
+# zizmor configuration (https://docs.zizmor.sh/configuration/).
+# Every relaxation below carries its reason. Everything else stays at the default:
+# all actions and reusable workflows must be pinned by full commit SHA.
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        # The SLSA generic generator MUST be referenced by an exact @vX.Y.Z tag: the build
+        # fails if it is referenced by a hash or a shorter tag, because it verifies its own
+        # ref when it builds the provenance. Source (checked 2026-12-05):
+        # https://github.com/slsa-framework/slsa-github-generator#referencing-the-slsa-generator
+        # The tag v2.1.0 is exact (ref-pin), not floating; Dependabot (github-actions) bumps it.
+        "slsa-framework/slsa-github-generator/*": ref-pin
+        "*": hash-pin

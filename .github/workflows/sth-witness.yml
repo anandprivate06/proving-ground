@@ -77,8 +77,10 @@ jobs:
           retention-days: 1
       - name: Fail the job on a fork or error
         if: steps.run.outputs.code != '0'
+        env:
+          WITNESS_CODE: ${{ steps.run.outputs.code }}
         run: |
-          echo "::error::STH witness failed with exit code ${{ steps.run.outputs.code }}; nothing was published."
+          echo "::error::STH witness failed with exit code ${WITNESS_CODE}; nothing was published."
           exit 1
   publish:
     needs: witness
