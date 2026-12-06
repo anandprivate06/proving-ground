@@ -1,15 +1,17 @@
 """Reference policies wrapped as SAI agents (ADR-0025).
 
 A *reference policy* is a fixed-shape policy that a suite can run as a known baseline
-(only a mock, a floor, ships today): it takes
+(a mock floor always ships; see below for the real one): it takes
 an observation of a declared length and returns an action of a declared length at a declared
 control rate. :class:`ReferencePolicyAgent` wraps any such policy so the runner can drive it
 like any other agent and records its SAI v0.2 ``escalation_flag``.
 
-**Only a mock ships.** :class:`MockReferencePolicy` is a hand-written PD posture hold, not a
-trained policy: it has no learned weights and its scores say nothing about any real robot. It
-exists so the interface, the wiring and the suites can be tested now. ADR-0025 records why no
-real trained policy is used yet and what is needed to switch (docs/reference-policies.md).
+:class:`MockReferencePolicy` is a hand-written PD posture hold, not a trained policy: it has no
+learned weights and its scores say nothing about any real robot. It is the floor that always
+ships, so the interface, the wiring and the suites can be tested without any weights. One real,
+simulation-only policy, ``open-biped-ref-a``, lives in
+:mod:`provingground.adapters.open_biped_ref_a` (optional extra ``reference``; ADR-0026
+amendment 3). It uses the optional :class:`ObservationBuilder` hook below.
 
 Every gain below is a demo value [VALIDATE].
 """
@@ -67,7 +69,7 @@ class ReferencePolicySpec:
 
 
 class ReferencePolicy(Protocol):
-    """The interface a reference policy implements (a mock or, later, a real one)."""
+    """The interface a reference policy implements (a mock or a real one)."""
 
     @property
     def spec(self) -> ReferencePolicySpec: ...
@@ -75,6 +77,29 @@ class ReferencePolicy(Protocol):
     def reset(self, seed: int) -> None: ...
 
     def __call__(self, observation: Sequence[float]) -> Sequence[float]: ...
+
+
+class ObservationBuilder(Protocol):
+    """Optional hook between an environment's observation and the policy's input (ADR-0026).
+
+    Some policies need inputs the environment does not (and should not) provide, for example a
+    gait clock or the last action. A builder keeps that policy-side state: :meth:`build` maps an
+    environment observation of ``input_len`` entries to a policy observation of ``output_len``
+    entries (which must equal the spec's ``obs_len``), and :meth:`record_action` is told the
+    action the agent actually returned for that step (the zero action on a fallback step).
+    """
+
+    @property
+    def input_len(self) -> int: ...
+
+    @property
+    def output_len(self) -> int: ...
+
+    def reset(self, seed: int) -> None: ...
+
+    def build(self, observation: Sequence[float]) -> Sequence[float]: ...
+
+    def record_action(self, action: Sequence[float]) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -173,37 +198,67 @@ class ReferencePolicyAgent:
 
     ``escalations`` is a lifetime count of fallback steps over every episode this agent ran;
     :meth:`reset` does not clear it (the per-step flag is cleared).
+
+    ``observation_builder`` (optional, additive) sits between the environment and the policy:
+    the environment observation must then have the builder's ``input_len`` entries, the builder
+    output must have the spec's ``obs_len`` entries, and the builder is reset with the agent and
+    told every action the agent returns. Without a builder nothing changes.
     """
 
-    def __init__(self, policy: ReferencePolicy) -> None:
+    def __init__(
+        self, policy: ReferencePolicy, *, observation_builder: ObservationBuilder | None = None
+    ) -> None:
         self.policy = policy
         self.spec = policy.spec
+        if observation_builder is not None and observation_builder.output_len != self.spec.obs_len:
+            raise ValueError(
+                f"observation builder outputs {observation_builder.output_len} entries, "
+                f"{self.spec.name} expects {self.spec.obs_len}"
+            )
+        self.observation_builder = observation_builder
         self._escalate = False
         self.escalations = 0
 
     def reset(self, seed: int) -> None:
         self._escalate = False
+        if self.observation_builder is not None:
+            self.observation_builder.reset(seed)
         self.policy.reset(seed)
 
     def act(self, observation: Sequence[float]) -> list[float]:
-        if len(observation) != self.spec.obs_len:
+        builder = self.observation_builder
+        expected = builder.input_len if builder is not None else self.spec.obs_len
+        if len(observation) != expected:
             raise AgentError(
-                f"{self.spec.name} expects {self.spec.obs_len} observation entries, "
-                f"got {len(observation)}"
+                f"{self.spec.name} expects {expected} observation entries, got {len(observation)}"
             )
         zero = [0.0] * self.spec.action_len
         if not all(_finite(v) for v in observation):
             return self._fallback(zero)
+        if builder is not None:
+            observation = list(builder.build(observation))
+            if len(observation) != self.spec.obs_len:
+                raise AgentError(
+                    f"{self.spec.name} observation builder returned {len(observation)} entries, "
+                    f"expected {self.spec.obs_len}"
+                )
+            if not all(_finite(v) for v in observation):
+                return self._fallback(zero)
         action = list(self.policy(observation))
         if len(action) != self.spec.action_len or not all(_finite(v) for v in action):
             return self._fallback(zero)
         self._escalate = False
-        return [float(v) for v in action]
+        return self._record([float(v) for v in action])
 
     def _fallback(self, zero: list[float]) -> list[float]:
         self._escalate = True
         self.escalations += 1
-        return zero
+        return self._record(zero)
+
+    def _record(self, action: list[float]) -> list[float]:
+        if self.observation_builder is not None:
+            self.observation_builder.record_action(action)
+        return action
 
     def sai_extension(self) -> Mapping[str, Any]:
         """SAI v0.2 fields for the last action: only ``escalation_flag``."""

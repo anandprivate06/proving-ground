@@ -494,6 +494,23 @@ def cmd_sai_check(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def cmd_reference_policy_check(args: argparse.Namespace) -> int:
+    """Resolve the pinned weights of a real reference policy (local file or pinned URL), check
+    the sha256 and the ONNX structure, and print what was checked. Loads nothing else."""
+    from provingground.adapters import open_biped_ref_a
+
+    data = open_biped_ref_a.resolve_weights(args.weights)
+    info = open_biped_ref_a.check_onnx_structure(data)
+    print(
+        json.dumps(
+            {"name": args.name, "pinned_sha256": open_biped_ref_a.WEIGHTS_SHA256, **info},
+            indent=2,
+            sort_keys=True,
+        )
+    )
+    return 0
+
+
 def cmd_sai_conformance(args: argparse.Namespace) -> int:
     from provingground.sai.kit import KitError, build_report, render_html, run_command
 
@@ -871,6 +888,20 @@ def build_parser() -> argparse.ArgumentParser:
     cf.add_argument("--json", type=Path, help="write the JSON report here")
     cf.add_argument("--html", type=Path, help="write the HTML report here")
     cf.set_defaults(func=cmd_sai_conformance)
+    rpol = sub.add_parser("reference-policy", help="real reference policy commands (ADR-0026)")
+    rpol_sub = rpol.add_subparsers(dest="reference_policy_cmd")
+    rpc = rpol_sub.add_parser(
+        "check",
+        help="read or fetch the pinned weights; check the sha256 and the ONNX structure",
+    )
+    rpc.add_argument("name", choices=["open-biped-ref-a"])
+    rpc.add_argument(
+        "--weights",
+        type=Path,
+        help="a local ONNX file (default: $PG_OPEN_BIPED_REF_A_ONNX, the cache, or the pinned "
+        "release URL, which is [TBD])",
+    )
+    rpc.set_defaults(func=cmd_reference_policy_check)
     add_trust_commands(sub)
     add_embodiment_commands(sub)
     add_realtosim_commands(sub)
