@@ -462,3 +462,89 @@ below against the specific workflow run:
 5. **Approval:** the founder approves the release asset in writing. Only then is the
    release created, and the pinned URL plus sha256 is recorded for the future adapter
    (amendment 1, step 5).
+
+## Amendment 3 (6 Dec 2026): the open-biped-ref-a adapter
+
+### Sandbox run results
+The workflow of amendment 2 was dispatched once: GitHub Actions run **47559418082**, on `main`
+at **`a8c6200a`**. Recorded from that run (simulation facts under the **[VALIDATE]** settings of
+amendment 2; nothing is extrapolated from them):
+
+| Item | Value |
+|---|---|
+| ONNX sha256, computed by the host (`host-sha256.txt`) | `060550f33af05e19694feb731a153f32b15954d23b38b62b02636fe721b72d5f` |
+| ONNX ops | `Gemm`, `Elu` |
+| Where the rollouts ran | container 2 (ONNX only, never saw the TorchScript file), on the mesh-free `T1_locomotion.xml` at `da396a06` |
+| `stand` (zero command), seeds 0-4, 10 s | no falls |
+| `walk_forward` (0.5 m/s), seeds 0-4, 10 s | no falls; forward displacement 4.056 to 4.082 m |
+
+The approval checklist of amendment 2 is still to be completed for the release. The founder
+decided on 6 Dec 2026 to build the adapter now and to release the ONNX file separately, after
+a sign-off. Until then the release URL is **[TBD]**.
+
+### Adapter design
+- **Neutral name:** `open-biped-ref-a` everywhere in code, suites and docs. The vendor is named
+  only in `THIRD_PARTY_NOTICES.md` and this ADR.
+- **Policy (`provingground.adapters.open_biped_ref_a`):** `ReferencePolicySpec(name=
+  "open-biped-ref-a", obs_len=47, action_len=12, control_hz=50, mock=False, licence=
+  "Apache-2.0", sha256=060550f3…72d5f)`. Inference with ONNX Runtime on the CPU (one thread),
+  outputs clipped to ±1. `onnx`, `onnxruntime` and `numpy` come from the new optional extra
+  `reference` and are imported only when a policy is loaded; the core and CI without the extra
+  are unaffected.
+- **Observation-builder hook (additive):** `ReferencePolicyAgent(policy, *,
+  observation_builder=None)`. A builder maps the environment observation (`input_len`) to the
+  policy observation (`output_len`, which must equal `obs_len`), is reset with the agent, and
+  is told every action the agent returns, including the zero action of a fallback step.
+  Without a builder the wrapper is unchanged.
+- **Gait clock, command, last action:** `GaitClockObservationBuilder` builds the 47-entry layout
+  of amendment 1 from the environment's 33 entries. The command is part of the task: the
+  scenario sets it, the environment reports it in its observation (never perturbed), and the
+  builder copies it. The clock runs at 1.5 Hz (the mean of the training range, as in the
+  sandbox) while the command is non-zero, starts at phase 0 on reset and advances by
+  frequency / 50 per step; with a zero command the clock entries are 0.
+- **Weights (fail closed):** never vendored. Sources, in order: `--weights` / the `weights`
+  argument, `PG_OPEN_BIPED_REF_A_ONNX`, the user cache, then the pinned https URL (**[TBD]**;
+  redirects are followed only to https). The bytes are read once with a 5,000,000-byte cap,
+  refused if they start like a pickle or zip archive (or have a `.pt`-style suffix), and must
+  match the pinned sha256; a failing cache file is deleted and fetched again, a failing
+  download is never written. Then the structural check of amendment 2 (`check_onnx`, ported:
+  same rules and op allowlist) runs on those bytes, and the session is built from them.
+  `pg reference-policy check open-biped-ref-a [--weights PATH]` runs exactly these steps.
+- **Robot model:** `src/provingground/envs/assets/open_biped_ref_a.xml` is a mesh-free copy of
+  `T1_locomotion.xml`. The upstream file was fetched at `da396a06` and its sha256 matched
+  `ac435ff1…4db36` before anything was derived.
+  `scripts/reference/derive_open_biped_ref_a_xml.py` deletes the 24 `<mesh>` asset lines and
+  the 24 visual-only mesh geom lines (refusing collidable or multi-line ones), and prepends the
+  Apache-2.0 notice, the copyright line and "MODIFIED: visual meshes removed". Compiled with
+  MuJoCo 4.1.0, the result matched the sandbox's defusedxml transform in every compared model
+  field (counts, masses, inertias, geom sizes, positions and friction, contact types, actuator
+  and joint ranges, damping, time step). The environment refuses a model file whose sha256 is
+  not the pinned `7f5ce544…212f0d`.
+- **Environment `mujoco-open-biped`:** ports the sandbox's verify-mode control loop: software
+  PD at every 0.002 s step (500 Hz), the policy every 10 steps (50 Hz), the gains and default
+  angles of `envs/T1.yaml` (ankle kd 1; deploy kd 3 stays **[verify]**), the upstream initial
+  pose, ±0.02 rad seeded joint noise and the fall criterion (trunk below half its initial
+  height) of amendment 2. Safety rules `fall` (high) and `action_out_of_range` (medium); the
+  `mujoco-locomotion` perturbations and defaults. Embodiment manifests and fault plans are not
+  supported yet **[TBD]**. With the same self-made random network (seeds 0 and 1 of both
+  scenarios, 2 s each), its forward displacement and minimum trunk height agree with the
+  sandbox's `rollout` within 1e-3 m. They are
+  not bit-identical: the sandbox computes the PD in float32, the environment in float64.
+- **Suite:** a new suite, `open-biped-locomotion`, with `stand` and `walk-forward` scenarios
+  (10 s, success mode `survive`, the forward displacement recorded but not judged), and the
+  `locomotion-robustness` perturbations and starter thresholds **[VALIDATE]**. The policy is
+  **not** added to `humanoid-adaptation` or `locomotion-robustness`. Those run Gymnasium
+  `Humanoid-v5` (17 actuators) and `Ant-v5` (a quadruped), bodies the policy was not trained
+  on, so its inputs and outputs would not mean anything there. Their scoring, the Scorecard
+  schema (1.1.0) and the suite schemas are unchanged.
+- **Tests:** they use only tiny self-made ONNX graphs built with `onnx.helper`; no third-party
+  weights are in the repository. A test with the real weights runs only when
+  `PG_OPEN_BIPED_REF_A_ONNX` is set, never in CI.
+
+### Still open
+- the release of the ONNX file: founder sign-off, then the pinned URL **[TBD]**;
+- whether the environment reproduces the sandbox's stand/walk facts with the locked ONNX
+  Runtime: the lock resolves 1.32.0, the sandbox ran 1.24.4 **[verify]**;
+- ankle damping 1 versus 3 **[verify]**;
+- the trademark wording **[verify]** (counsel);
+- whether the ONNX faithfully reproduces `T1.pt` stays **[verify]** (amendment 2).

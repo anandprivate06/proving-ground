@@ -69,6 +69,7 @@ otherwise `inconclusive` when there are no thresholds, fewer nominal episodes th
 | `mujoco-pick-place-battery` | extra `[mujoco]`; pick-and-place with distractor, container, unseen object, simulated human, graded force and stress perturbations ([pick-and-place](suites/pick-and-place.md)) |
 | `hardware-bridge` | stub; raises with guidance, see [hardware bridge](hardware-bridge.md) |
 | `mujoco-locomotion` | extra `[mujoco]`; Gymnasium locomotion judged on forward progress ([locomotion-robustness](suites/locomotion-robustness.md)) |
+| `mujoco-open-biped` | extra `[mujoco]`; a 12-joint legs-only biped with PD at 500 Hz for the `open-biped-ref-a` reference policy ([open-biped-locomotion](suites/open-biped-locomotion.md)) |
 | `pybullet` | extra `[pybullet]`; Gymnasium-registered PyBullet envs |
 | Isaac Lab | future extra, not implemented |
 
