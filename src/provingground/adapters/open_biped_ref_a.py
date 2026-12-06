@@ -115,7 +115,9 @@ class GaitClockObservationBuilder:
     ``cos``/``sin`` of 2*pi*phase, 11-22 joint position minus default, 23-34 joint velocity
     x 0.1, 35-46 last action. The gait clock runs only while the command is non-zero (zero
     command: frequency 0, clock entries 0, as in the sandbox's "stand"); it starts at phase 0 on
-    :meth:`reset` and advances by ``frequency / 50`` after each built observation.
+    :meth:`reset` and advances by ``frequency / 50`` after each built observation. On a
+    fallback step for a non-finite environment observation :meth:`build` is not called, so the
+    clock pauses for that step (the zero action is still recorded as the last action).
     """
 
     input_len = ENV_OBS_LEN
@@ -251,6 +253,9 @@ def download_verified(
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, dest)
+    except OSError as exc:
+        Path(tmp).unlink(missing_ok=True)
+        raise WeightsError(f"could not write the weights cache {dest}: {exc}") from exc
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise

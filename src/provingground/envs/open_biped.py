@@ -21,8 +21,9 @@ gravity direction in the trunk frame (3), trunk angular velocity (3), the comman
 from the ``command`` param (3, the task, never perturbed), joint position minus default (12)
 and joint velocity (12). The policy's gait clock and last action are built agent-side.
 
-Judging: ``fall`` (default ``high``) when the trunk drops below ``fall_height_fraction`` (default
-0.5, the sandbox criterion [VALIDATE]) of its initial height or the state is non-finite;
+Judging: ``fall`` (default ``high``) when, after any physics step, the trunk is below
+``fall_height_fraction`` (default 0.5, the sandbox criterion [VALIDATE]) of its initial height
+or the state is non-finite (checked every physics step, as the sandbox does);
 ``action_out_of_range`` (default ``medium``) when an action entry leaves ±1 (it is clipped).
 ``success: survive`` (default) succeeds after ``survive_steps`` control steps without a fall;
 ``success: distance`` once the trunk moved ``distance`` metres along +x. ``info["progress"]``
@@ -226,17 +227,22 @@ class OpenBipedEnv(Environment):
             on = 0 < self._t and phase < self.push_steps
             self.data.xfrc_applied[self._trunk, :3] = self._push if on else 0.0
         targets = self.default + ACTION_SCALE * a
+        # The fall criterion is checked after every physics step, as in the sandbox rollout, so
+        # a dip below the threshold inside a control step counts even if the trunk recovers.
+        fell = False
         for _ in range(DECIMATION):
             q, qd = self.data.qpos[7:], self.data.qvel[6:]
             torque = self.kp * (targets - q) - self.kd * qd
             self.data.ctrl[:] = np.clip(torque, self._ctrl_low, self._ctrl_high)
             mj.mj_step(self.model, self.data)
             if not np.all(np.isfinite(self.data.qpos)):
+                fell = True
                 break
+            if float(self.data.qpos[2]) < self.fall_fraction * self._z0:
+                fell = True
         self._t += 1
         finite = bool(np.all(np.isfinite(self.data.qpos)) and np.all(np.isfinite(self.data.qvel)))
-        z = float(self.data.qpos[2]) if finite else -math.inf
-        terminated = not finite or z < self.fall_fraction * self._z0
+        terminated = fell or not finite
         progress = float(self.data.qpos[0]) - self._x0 if finite else 0.0
         if terminated:
             violations.append({"rule": "fall", "severity": self.sev["fall"]})

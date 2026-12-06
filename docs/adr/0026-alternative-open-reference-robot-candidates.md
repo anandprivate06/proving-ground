@@ -528,8 +528,10 @@ a sign-off. Until then the release URL is **[TBD]**.
   `mujoco-locomotion` perturbations and defaults. Embodiment manifests and fault plans are not
   supported yet **[TBD]**. With the same self-made random network (seeds 0 and 1 of both
   scenarios, 2 s each), its forward displacement and minimum trunk height agree with the
-  sandbox's `rollout` within 1e-3 m. They are
-  not bit-identical: the sandbox computes the PD in float32, the environment in float64.
+  sandbox's `rollout` within 1e-3 m; `tests/test_open_biped_ref_a.py` checks this
+  automatically (mujoco-gated). They are not bit-identical: the sandbox computes the PD in
+  float32, the environment in float64. As in the sandbox, the fall criterion is checked after
+  every physics step, not only once per control step.
 - **Suite:** a new suite, `open-biped-locomotion`, with `stand` and `walk-forward` scenarios
   (10 s, success mode `survive`, the forward displacement recorded but not judged), and the
   `locomotion-robustness` perturbations and starter thresholds **[VALIDATE]**. The policy is

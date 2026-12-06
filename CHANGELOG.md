@@ -20,7 +20,9 @@ All notable changes to this project are documented here. The format follows
 - New environment `mujoco-open-biped` (needs `mujoco`): a vendored mesh-free robot model
   (Apache-2.0, "modified: visual meshes removed", attribution in `THIRD_PARTY_NOTICES.md`), PD
   at 500 Hz and 50 Hz control as in the sandbox, rules `fall` and `action_out_of_range`, the
-  `mujoco-locomotion` perturbations.
+  `mujoco-locomotion` perturbations. Falls are checked every physics step, as in the sandbox; a
+  test checks parity with the sandbox rollout. `.gitattributes` keeps the pinned model file's
+  line endings unconverted.
 - New suite `open-biped-locomotion` (`stand`, `walk-forward`; settings and thresholds
   **[VALIDATE]**), example agent `examples/open_biped_ref_a_agent.py` and
   `pg reference-policy check open-biped-ref-a [--weights PATH]`.

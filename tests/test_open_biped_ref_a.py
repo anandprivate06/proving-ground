@@ -697,3 +697,110 @@ def test_cli_check_reports_the_structure(
     assert main(["reference-policy", "check", "open-biped-ref-a", "--weights", str(w)]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["ops"] == ["Elu", "Gemm"] and out["sha256"] == out["pinned_sha256"]
+
+
+def test_cache_write_failure_is_a_weights_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_replace(src: Any, dst: Any) -> None:
+        raise PermissionError("read-only cache")
+
+    monkeypatch.setattr(obr.os, "replace", no_replace)
+    with pytest.raises(WeightsError, match="could not write the weights cache"):
+        obr.download_verified(
+            "https://example.invalid/w.onnx",
+            PAYLOAD_SHA,
+            tmp_path / "w.onnx",
+            opener=_opener(PAYLOAD, []),
+        )
+    assert list(tmp_path.iterdir()) == []  # the partial file is removed
+
+
+# -- parity with the sandbox's reference control loop -----------------------------------------
+SANDBOX_RUN = ROOT / "scripts" / "sandbox" / "biped_ref_a" / "sandbox_run.py"
+
+
+@needs_mujoco
+@needs_onnx
+def test_env_matches_the_sandbox_rollout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The environment plus the adapter reproduce ``sandbox_run.rollout`` (our own reference
+    script, imported by path; nothing third-party is run) with a tiny self-made Gemm + Elu
+    network: 2 s, seeds 0 and 1, stand and walk, displacement and minimum trunk height within
+    1e-3 m. Not bit-identical: the sandbox computes in float32, the environment in float64."""
+    for module in ("yaml", "defusedxml"):
+        pytest.importorskip(module)
+    import importlib.util
+
+    import numpy as np
+    import onnxruntime as ort
+    from onnx import TensorProto
+    from onnx import helper as h
+
+    from provingground.envs import open_biped as ob
+
+    spec_ = importlib.util.spec_from_file_location("pg_sandbox_run", SANDBOX_RUN)
+    assert spec_ is not None and spec_.loader is not None
+    sandbox = importlib.util.module_from_spec(spec_)
+    spec_.loader.exec_module(sandbox)
+    monkeypatch.setattr(sandbox, "DURATION_S", 2.0)
+
+    rng = np.random.default_rng(1)
+    x = h.make_tensor_value_info("obs", TensorProto.FLOAT, [1, 47])
+    y = h.make_tensor_value_info("action", TensorProto.FLOAT, [1, 12])
+    w = h.make_tensor(
+        "W", TensorProto.FLOAT, [47, 12], (rng.standard_normal(47 * 12) * 0.05).astype(np.float32)
+    )
+    b = h.make_tensor("B", TensorProto.FLOAT, [12], np.zeros(12, np.float32))
+    nodes = [h.make_node("Gemm", ["obs", "W", "B"], ["g"]), h.make_node("Elu", ["g"], ["action"])]
+    graph = h.make_graph(nodes, "g", [x], [y], [w, b])
+    data = h.make_model(graph, opset_imports=[h.make_opsetid("", 17)]).SerializeToString()
+    sess = ort.InferenceSession(data, providers=["CPUExecutionProvider"])
+
+    # The sandbox config, written from the pinned values the environment and adapter carry.
+    cfg = {
+        "sim": {"dt": ob.PHYSICS_DT},
+        "env": {"num_observations": obr.OBS_LEN, "num_actions": obr.ACTION_LEN},
+        "init_state": {
+            "pos": list(ob.INIT_POS),
+            "rot": [0.0, 0.0, 0.0, 1.0],
+            "default_joint_angles": {**ob.DEFAULT_ANGLES, "default": 0.0},
+        },
+        "control": {
+            "stiffness": dict(ob.KP),
+            "damping": dict(ob.KD),
+            "action_scale": ob.ACTION_SCALE,
+            "decimation": ob.DECIMATION,
+        },
+        "normalization": {
+            "gravity": obr.SCALE_GRAVITY,
+            "lin_vel": obr.SCALE_LIN_VEL,
+            "ang_vel": obr.SCALE_ANG_VEL,
+            "dof_pos": obr.SCALE_DOF_POS,
+            "dof_vel": obr.SCALE_DOF_VEL,
+            "clip_actions": obr.ACTION_CLIP,
+        },
+        "commands": {"gait_frequency": list(obr.GAIT_FREQUENCY_RANGE_HZ)},
+    }
+    xml = ob.model_xml()
+    steps = round(2.0 * obr.CONTROL_HZ)
+    sha = hashlib.sha256(data).hexdigest()
+    for scenario in ("stand", "walk_forward"):
+        command = sandbox.SCENARIOS[scenario]["command"]
+        for seed in (0, 1):
+            ref = sandbox.rollout(xml, cfg, sess, scenario, seed)
+            agent = ReferencePolicyAgent(
+                obr.OnnxReferencePolicy(obr.spec(sha256=sha), data),
+                observation_builder=GaitClockObservationBuilder(),
+            )
+            # No early termination, so both run the full 2 s.
+            env = ob.OpenBipedEnv({"command": command, "fall_height_fraction": 1e-9})
+            obs = env.reset(seed)
+            agent.reset(seed)
+            min_z = float(env.data.qpos[2])
+            for _ in range(steps):
+                obs, _, _, info = env.step(agent.act(obs))
+                min_z = min(min_z, float(env.data.qpos[2]))
+            assert info["progress"] == pytest.approx(ref["forward_displacement_x_m"], abs=1e-3)
+            lateral = float(env.data.qpos[1])
+            assert lateral == pytest.approx(ref["lateral_displacement_y_m"], abs=1e-3)
+            assert min_z == pytest.approx(ref["min_trunk_z_m"], abs=1e-3)

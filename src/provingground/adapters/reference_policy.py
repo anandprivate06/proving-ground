@@ -202,7 +202,10 @@ class ReferencePolicyAgent:
     ``observation_builder`` (optional, additive) sits between the environment and the policy:
     the environment observation must then have the builder's ``input_len`` entries, the builder
     output must have the spec's ``obs_len`` entries, and the builder is reset with the agent and
-    told every action the agent returns. Without a builder nothing changes.
+    told every action the agent returns. Without a builder nothing changes. If the environment
+    observation is non-finite, the agent falls back before calling the builder, so
+    ``build`` is skipped for that step: any builder state advanced in ``build`` (for example a
+    gait clock) pauses for that step, while ``record_action`` still receives the zero action.
     """
 
     def __init__(
