@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Release provenance: GitHub artifact attestations (SLSA generator archived upstream)
+- In `release.yml`, the `provenance` job uses `actions/attest-build-provenance` (pinned by SHA,
+  v4.2.2) instead of the archived `slsa-framework/slsa-github-generator`. It holds only
+  `id-token: write` and `attestations: write`.
+- The subjects are still the sha256 sums from the build job. The Sigstore bundle is attached to
+  the release as `provenance-vX.Y.Z.sigstore.json`, where releases up to `v0.4.2` had
+  `multiple.intoto.jsonl`.
+- These are unchanged: the job order, environments, the `pypi` gate, triggers, cosign signing
+  and PyPI publishing.
+- Verification uses `gh attestation verify` (docs/releasing.md). The `slsa-verifier`
+  instructions are kept for releases up to `v0.4.2`.
+- The SLSA suppression in `.github/zizmor.yml` is no longer needed, so the file is removed.
+- Pins aligned:
+  - `astral-sh/setup-uv` v10.4.1 everywhere;
+  - `actions/download-artifact` v8.0.2 in `release.yml`, as in `sth-witness.yml`.
+
 ### Workflow hardening (zizmor high findings; additive, behaviour unchanged)
 - Every action in `ci.yml`, `release.yml` and `scorecard.yml` is pinned by full commit SHA,
   with a version comment. Each SHA is the commit that the floating ref pointed to on

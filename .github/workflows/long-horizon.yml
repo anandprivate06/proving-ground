@@ -33,7 +33,7 @@ jobs:
           uv run pg validate /tmp/long.json
           python3 -c "import json; d=json.load(open('/tmp/long.json')); print(json.dumps(d['results'][0].get('long_horizon_drift'), indent=2)); print(d['summary']['verdict'])"
       - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: long-horizon-scorecard
           path: /tmp/long.json
