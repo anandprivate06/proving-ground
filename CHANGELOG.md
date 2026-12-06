@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Workflow hardening (zizmor high findings; additive, behaviour unchanged)
+- Every action in `ci.yml`, `release.yml` and `scorecard.yml` is pinned by full commit SHA,
+  with a version comment. Each SHA is the commit that the floating ref pointed to on
+  2026-12-05, so the code that runs is the same.
+- The `release.yml` build job turns off the uv cache (`enable-cache: false`), so the artefacts
+  that are signed and published never come from a restored cache.
+- `sth-witness.yml` passes the witness exit code to `run:` through an env var instead of `${{ }}`.
+- New `.github/zizmor.yml`. The SLSA generator stays on its exact `@v2.1.0` tag, because upstream
+  requires this and its build fails when referenced by a hash.
+- Publishing semantics, environments, the `pypi` gate and OIDC are unchanged.
+
 ### Re-certification report / Scorecard diff (ADR-0024; additive, Scorecards unchanged)
 - New `provingground.recert` and `pg recert OLD NEW [--public-key-old] [--public-key-new] [--json] [--md] [--html]`: validates both Scorecards (0.1.0, 1.0.0 or 1.1.0; `pg validate` rules), checks signatures, applies the comparability rule (suite, seed, episodes, ladder levels and S5 opt-in, embodiment, scene, faults, gate, scoring and adaptation config) and reports per-dimension and per-level deltas: Scoring v1 dimensions and sub-metrics, safety by severity and rule, hard-floor transitions (incl. per shift level), tier and verdict, adaptation metrics per level, subsystem faults, per-scenario success. Exit 0 comparable, 3 not comparable, 1 invalid.
 - New schema `schema/recert-report.v0.schema.json` with generated reference docs; packaged in the wheel. Deterministic, digested (RFC 8785) JSON plus Markdown and self-contained, escaped HTML.
