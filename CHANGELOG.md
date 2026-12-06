@@ -19,8 +19,13 @@ All notable changes to this project are documented here. The format follows
   instructions are kept for releases up to `v0.4.2`.
 - The SLSA suppression in `.github/zizmor.yml` is no longer needed, so the file is removed.
 - Pins aligned:
-  - `astral-sh/setup-uv` v10.4.1 everywhere;
-  - `actions/download-artifact` v8.0.2 in `release.yml`, as in `sth-witness.yml`.
+  - `astral-sh/setup-uv` v10.4.2 everywhere (a patch release over v10.4.1; SHA checked against
+    the tag);
+  - `actions/download-artifact` v8.0.2 in `release.yml`, as in `sth-witness.yml`;
+  - in `long-horizon.yml`, the upload-artifact version comment changes from `# v7` to
+    `# v7.0.2` (same SHA).
+- Verification docs: the `gh attestation verify` examples add `--deny-self-hosted-runners`, and
+  the retained `slsa-verifier` command adds `--source-tag vX.Y.Z`.
 
 ### Workflow hardening (zizmor high findings; additive, behaviour unchanged)
 - Every action in `ci.yml`, `release.yml` and `scorecard.yml` is pinned by full commit SHA,

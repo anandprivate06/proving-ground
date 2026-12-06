@@ -65,13 +65,15 @@ Provenance for releases after `v0.4.2` (GitHub artifact attestations, needs the 
 gh attestation verify vexlari_proving_ground-X.Y.Z-py3-none-any.whl \
   --repo anandprivate06/proving-ground \
   --signer-workflow anandprivate06/proving-ground/.github/workflows/release.yml \
-  --source-ref refs/tags/vX.Y.Z
+  --source-ref refs/tags/vX.Y.Z \
+  --deny-self-hosted-runners
 ```
 To verify without fetching from the GitHub API, add `--bundle provenance-vX.Y.Z.sigstore.json`
-(the release asset). The same command works on the sdist.
+(the release asset) to the same command, keeping `--deny-self-hosted-runners`. The same command works on the sdist.
 
 Provenance for releases up to and including `v0.4.2` (SLSA generator, `slsa-verifier`):
 ```bash
 slsa-verifier verify-artifact --provenance-path multiple.intoto.jsonl \
-  --source-uri github.com/anandprivate06/proving-ground vexlari_proving_ground-X.Y.Z-py3-none-any.whl
+  --source-uri github.com/anandprivate06/proving-ground --source-tag vX.Y.Z \
+  vexlari_proving_ground-X.Y.Z-py3-none-any.whl
 ```
