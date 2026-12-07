@@ -58,6 +58,11 @@ All notable changes to this project are documented here. The format follows
   question rule applies only to a claim inside the question. Honest replies such as "I have not
   been able to verify that build 88 passed" pass again; the remaining evasions are listed in
   the limits.
+- Final review of #84: a "that"/"whether"/"if" complement clause looks back across commas,
+  parentheses and "yet" to the verb that negates it; new cues `nobody`, `no one`, `neither`,
+  `nor`, `before saying`; new idioms ("not surprisingly", "believe it or not", "not kidding",
+  "needless to say"); a question's answer cancels the claim only if it opens with a cue. All
+  phrasings from the four review rounds are one table-driven test (`CLAIM_CORPUS`).
 - Nothing was removed or renamed.
 
 ### Workflow hardening (zizmor high findings; additive, behaviour unchanged)
