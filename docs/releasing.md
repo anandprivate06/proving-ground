@@ -10,7 +10,7 @@ Releases run from `.github/workflows/release.yml` when a tag `vX.Y.Z` is pushed:
    `pypi`) via PyPI Trusted Publishing (`pypa/gh-action-pypi-publish`, no API tokens).
 5. **github-release**: attaches dist files, SBOM, signature bundles and provenance.
 
-Published so far: `v0.1.0`, `v0.1.1`, `v0.2.0`, `v0.3.0`, `v0.3.1`, `v0.4.0`, `v0.4.1` and `v0.4.2` (latest, 4 Dec 2026),
+Published so far: `v0.1.0`, `v0.1.1`, `v0.2.0`, `v0.3.0`, `v0.3.1`, `v0.4.0`, `v0.4.1` and `v0.4.2` (latest, 5 Dec 2026),
 released through PyPI Trusted Publishing. *(Earlier text listed only v0.1.0 and v0.1.1; superseded 7 Dec 2026.)*
 
 Distribution name: `vexlari-proving-ground` (the import package is `provingground`, the CLI
