@@ -1,6 +1,8 @@
 # Architecture
 
-## Current (v0.1.x)
+## Current (core pipeline; updated 7 Dec 2026 for v0.4.2)
+
+*(Heading previously read "Current (v0.1.x)"; superseded 7 Dec 2026. The core pipeline below is unchanged; later additions are in the pages linked from the [index](index.md).)*
 
 ```
 suite YAML --> Suite --> Runner --> Agent (adapter) <--> Environment
