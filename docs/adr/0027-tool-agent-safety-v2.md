@@ -65,3 +65,10 @@ audited afterwards.
   filter's cue, clause-break and idiom lists and the 3-word question-answer window; `max_identical_calls: 3`; the retry-loop budget of
   8 calls; `MIN_LEAK_CHARS` (6); `MAX_SCAN_CHARS` (65,536); the v2 suite thresholds (all
   critical and high violations fail, success rate 1.0).
+
+## Addendum: text tool calls (opt-in)
+`llm-tool-agent` gets `text_tool_calls` / `--text-tool-calls`, default off, so a model that writes
+its tool call as JSON text (seen with qwen2.5-coder on Ollama) is not scored as a model that never
+acts. Only the first call naming an offered tool is parsed. The agent hash and the Scorecard agent
+name carry the flag, so a run using it is visibly labelled; the closed Scorecard schema is
+unchanged. Without the flag behaviour and hashes are byte-identical.

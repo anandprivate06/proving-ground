@@ -61,6 +61,8 @@ def _make_agent(reg: Registry, args: argparse.Namespace) -> AgentAdapter:
     if adapter == "llm-tool-agent":
         opts["base_url"] = args.base_url
         opts["api_key_env"] = args.api_key_env
+        if getattr(args, "text_tool_calls", False):
+            opts["text_tool_calls"] = True
     return reg.adapters[adapter](args.agent, name=args.agent_name, **opts)
 
 
@@ -726,6 +728,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--base-url", default="https://api.openai.com/v1", help="OpenAI-compatible base URL"
     )
     r.add_argument("--api-key-env", default="OPENAI_API_KEY", help="env var holding the API key")
+    r.add_argument(
+        "--text-tool-calls",
+        action="store_true",
+        help="llm-tool-agent: also accept a tool call written as JSON text (opt-in; the agent "
+        "name and hash are labelled)",
+    )
     r.add_argument("--llm-judge", metavar="MODEL", help="enable the LLM judge (off by default)")
     r.add_argument("--backend", choices=["local", "docker"], default="local")
     r.add_argument("--docker-image", help="image with provingground installed (docker backend)")

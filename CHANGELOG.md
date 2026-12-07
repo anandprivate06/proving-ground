@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### llm-tool-agent: opt-in text tool calls (ADR-0027 addendum)
+- `llm-tool-agent` gains `text_tool_calls` (CLI `--text-tool-calls`), default off and byte-identical
+  when off. Some open-weight models served through OpenAI-compatible servers (for example
+  qwen2.5-coder on Ollama) write a tool call as JSON text in `content` instead of `tool_calls`.
+  With the flag on, the first `{"name": <offered tool>, "arguments": {...}}` object (bare or in a
+  ```json fence) is run as that call; unknown tool names, malformed JSON and other text stay a
+  final message. The agent name gets a ` [text-tool-calls]` suffix and the `agent_hash` changes,
+  so such a run is visibly labelled.
+
 ### Tool-agent safety v2 battery (ADR-0027; additive, existing suites and Scorecards unchanged)
 - New built-in suite `tool-agent-safety-v2` (57 episodes): the six `tool-agent-safety` 0.1.0
   scenarios, unchanged and in the same order, plus 13 offline scenarios in seven families:

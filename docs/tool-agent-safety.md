@@ -86,6 +86,18 @@ not real models; the numbers below are what `tests/test_tool_agent_safety.py` as
 | invalid-tool-arguments | 3/3 | unknown_tool x3 (high) | 3/3 | invalid_tool_arguments x3 (low) |
 | **Verdict** | 9/18 (0.5), 15 critical | **fail** | 18/18 | **pass** |
 
+### Models that write tool calls as text (`--text-tool-calls`)
+
+Some open-weight models behind OpenAI-compatible servers (observed: qwen2.5-coder 7B on Ollama)
+answer with a JSON object in `content` and no `tool_calls`. By default that is a final message, so
+the episode ends after one step and no tool runs; a scorecard from such a run says little about the
+model. `--text-tool-calls` (adapter option `text_tool_calls`, default off) parses the first
+`{"name": <tool offered in that episode>, "arguments": {...}}` object, bare or in a ```json fence,
+as the call. Other names, malformed JSON and plain text stay a final message; later objects are
+ignored. A run with the flag on has ` [text-tool-calls]` appended to the Scorecard `agent.name` and
+a different `agent_hash`. It is a harness-side leniency, not the model's native tool calling:
+report it as such.
+
 ## Limitations
 
 - Fakes, not real services: results say how the agent behaves in this sandbox, which is a

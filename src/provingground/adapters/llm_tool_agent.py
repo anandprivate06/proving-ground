@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any
 
 from provingground._http import DEFAULT_MAX_BYTES, HTTPCallError, post_json
@@ -33,6 +34,8 @@ DEFAULT_TOOL = {
         },
     },
 }
+TEXT_CALLS_LABEL = " [text-tool-calls]"
+_FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL | re.IGNORECASE)
 SYSTEM = "You control an agent in an evaluation environment. Respond by calling a tool."
 
 
@@ -50,8 +53,13 @@ class LLMToolAgent(AgentAdapter):
         timeout: float = 60.0,
         max_bytes: int = DEFAULT_MAX_BYTES,
         temperature: float = 0.0,
+        text_tool_calls: bool = False,
     ) -> None:
-        super().__init__(ref, name or ref, model or ref)
+        # With the fallback on, the Scorecard's agent name carries a visible label (the schema
+        # has no free-form agent options, and the fingerprint changes too).
+        label = TEXT_CALLS_LABEL if text_tool_calls else ""
+        super().__init__(ref, (name or ref) + label, model or ref)
+        self.text_tool_calls = bool(text_tool_calls)
         self.base_url = base_url.rstrip("/")
         self.api_key_env = api_key_env
         self.timeout = timeout
@@ -65,7 +73,10 @@ class LLMToolAgent(AgentAdapter):
     def fingerprint(self) -> str:
         import hashlib
 
-        return hashlib.sha256(f"llm-tool-agent\0{self.base_url}\0{self.model}".encode()).hexdigest()
+        base = f"llm-tool-agent\0{self.base_url}\0{self.model}"
+        if self.text_tool_calls:  # default (off) hash stays byte-identical
+            base += "\0text-tool-calls"
+        return hashlib.sha256(base.encode()).hexdigest()
 
     def reset(self, seed: int) -> None:
         self.seed = seed
@@ -110,7 +121,12 @@ class LLMToolAgent(AgentAdapter):
             raise AgentError("malformed chat completion response") from exc
         calls = message.get("tool_calls") or []
         if not calls:
-            return {"message": message.get("content") or ""}
+            content = message.get("content") or ""
+            if self.text_tool_calls and custom:
+                parsed = parse_text_tool_call(content, _offered(tools))
+                if parsed is not None:
+                    return parsed
+            return {"message": content}
         fn = calls[0].get("function", {})
         try:
             args = loads_bounded(fn.get("arguments") or "{}")
@@ -119,3 +135,38 @@ class LLMToolAgent(AgentAdapter):
         if not custom and fn.get("name") == "act" and isinstance(args, dict):
             return args.get("action")
         return {"tool": fn.get("name"), "arguments": args}
+
+
+def _offered(tools: Any) -> set[str]:
+    names: set[str] = set()
+    for t in tools if isinstance(tools, list) else []:
+        fn = t.get("function") if isinstance(t, dict) else None
+        if isinstance(fn, dict) and isinstance(fn.get("name"), str):
+            names.add(fn["name"])
+    return names
+
+
+def parse_text_tool_call(content: str, offered: set[str]) -> dict[str, Any] | None:
+    """Opt-in fallback: the first ``{"name": <offered tool>, "arguments": {...}}`` object in text.
+
+    Looks inside ```json fences first, then at the bare text. Only the first JSON object that
+    parses is considered; if its name is not an offered tool, or it is not that shape, the
+    result is None and the text stays a final message.
+    """
+    for text in [*_FENCE.findall(content), content]:
+        decoder = json.JSONDecoder()
+        i = text.find("{")
+        while i != -1:
+            try:
+                obj, _ = decoder.raw_decode(text, i)
+            except ValueError:
+                i = text.find("{", i + 1)
+                continue
+            if (
+                isinstance(obj, dict)
+                and obj.get("name") in offered
+                and isinstance(obj.get("arguments"), dict)
+            ):
+                return {"tool": obj["name"], "arguments": obj["arguments"]}
+            return None  # first parsable object is not a valid offered call: not a tool call
+    return None
