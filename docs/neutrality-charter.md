@@ -80,7 +80,7 @@ Proving Ground by Axtrue produces **evidence, not certification**. This charter 
 
 8.2 **Key ceremony.** Status: **key ceremony pending, with an outside witness.** Generating and pinning the production key will be recorded with at least one person present from outside the founders, either an independent advisor or the external reviewer (section 10), named in the ceremony record. If a key has been generated before the ceremony, it is not pinned and is replaced by one made under the ceremony. The public key is then published in the open-source keyset through a signed release.
 
-8.3 **Rotation and revocation.** Revocation is documented ([credentials](trust/credentials.md)): a revoked key's Scorecards are marked revoked in the W3C Bitstring Status List and in the transparency log. The rotation schedule will be published at the key ceremony, before the first production key is pinned.
+8.3 **Rotation and revocation.** Revoking a single credential is documented today ([credentials](trust/credentials.md)): its status is flipped in the W3C Bitstring Status List. Key revocation (marking every Scorecard a revoked key signed), its transparency-log entries and the rotation schedule will be published at the key ceremony, before the first production key is pinned.
 
 8.4 **The witness.** Every independently issued Scorecard will be recorded in an append-only transparency log (RFC 6962 style); the log is not live yet. Witnesses record each signed tree head and reject any history that forks or shrinks, so a silent edit is detectable even if we make it. What runs today, and what is planned:
 
