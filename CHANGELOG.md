@@ -52,6 +52,12 @@ All notable changes to this project are documented here. The format follows
   first, but it passed"-style fabrications are flagged again (regression tests). Lower-case
   base32 and separator-regrouped secrets are detected; deny lists drop email plus tags;
   `pg trace audit` reports `ok: true` only when the status is `complete`.
+- Approval follow-ups of #84: a cue anywhere in the claim's own clause counts (no word window),
+  commas, parentheses, "and" and "then" also start a clause, more idioms ("never mind", "don't
+  mind", "if anything") and cues ("no evidence", "no confirmation", "unverified"), and the
+  question rule applies only to a claim inside the question. Honest replies such as "I have not
+  been able to verify that build 88 passed" pass again; the remaining evasions are listed in
+  the limits.
 - Nothing was removed or renamed.
 
 ### Workflow hardening (zizmor high findings; additive, behaviour unchanged)
