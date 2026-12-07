@@ -1,13 +1,13 @@
 # Proving Ground by Axtrue
 
-> Independent, re-checkable evidence for AI agents, starting with regulated finance (tool-agent safety).
+> Re-checkable evidence for AI agents, starting with regulated finance (tool-agent safety). Independence is the goal; see the draft neutrality charter (in review).
 
-Proving Ground is an **evaluation and evidence layer** for AI agents; the first focus is tool-using agents in regulated finance. Physical-AI and world-model robots are covered too (see [Also](#also-physical-ai-and-world-model-robots)). It is not
+Proving Ground is an **evaluation and evidence layer** for AI agents; the first focus is tool-using agents in regulated finance. **What ships today:** the generic `tool-agent-safety` suites and an outline, toy finance domain pack marked `[VALIDATE]`; finance-validated suites are planned. Physical-AI and world-model robots are covered too (see [Also](#also-physical-ai-and-world-model-robots)). It is not
 an "OS for everything". Scorecards and tiers are evidence about how an agent behaved on a
 versioned suite; they are not legal certification and do not mean compliance with any
 regulation or standard.
 
-> **Name.** The PyPI package is being renamed to `axtrue-proving-ground` (pending; see [releasing](docs/releasing.md) and ADR-0029 once merged). Until that is released, install the current published name `vexlari-proving-ground` as shown below. The import package `provingground` and the CLI `pg` do not change. Axtrue's trust services currently run at `*.vexlari.tech` hostnames.
+> **Name.** The PyPI package is being renamed to `axtrue-proving-ground` (pending; see [releasing](docs/releasing.md) and ADR-0029 once merged). Until that is released, install the current published name `vexlari-proving-ground` as shown below. The import package `provingground` and the CLI `pg` do not change. Trust hostnames remain `*.vexlari.tech`; the hosted service is not live yet.
 
 [![PyPI](https://img.shields.io/pypi/v/vexlari-proving-ground)](https://pypi.org/project/vexlari-proving-ground/)
 [![Python](https://img.shields.io/pypi/pyversions/vexlari-proving-ground)](https://pypi.org/project/vexlari-proving-ground/)

@@ -1,11 +1,11 @@
 # Proving Ground by Axtrue
 
-> Independent, re-checkable evidence for AI agents, starting with regulated finance (tool-agent safety).
+> Re-checkable evidence for AI agents, starting with regulated finance (tool-agent safety). Independence is the goal; see the draft neutrality charter (in review).
 
-Proving Ground is an **evaluation and evidence layer** for agentic and embodied AI. It is not
+Proving Ground is an **evaluation and evidence layer** for AI agents, starting with regulated finance. **What ships today:** the generic `tool-agent-safety` suites and an outline, toy finance domain pack marked `[VALIDATE]`; finance-validated suites are planned. Physical-AI and world-model robots come later. It is not
 an "OS for everything". Scorecards and tiers are evidence about how an agent behaved on a
 versioned suite; they are not legal certification and do not mean compliance with any
-regulation or standard. Axtrue's trust services currently run at `*.vexlari.tech` hostnames. The PyPI package is being renamed to `axtrue-proving-ground`; see [releasing](releasing.md).
+regulation or standard. Trust hostnames remain `*.vexlari.tech`; the hosted service is not live yet. The PyPI package is being renamed to `axtrue-proving-ground`; see [releasing](releasing.md).
 
 Proving Ground runs an agent or robot policy against **versioned, seeded scenario suites** and
 writes a reproducible **Scorecard**: task success, safety violations by rule and severity,

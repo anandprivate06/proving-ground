@@ -1,6 +1,6 @@
 # STH witness
 
-A daily workflow in this public repository that **witnesses** the transparency log (Axtrue's trust services currently run at `*.vexlari.tech` hostnames):
+A daily workflow in this public repository that **witnesses** the transparency log (trust hostnames remain `*.vexlari.tech`; the hosted service is not live yet):
 it records the log's latest signed tree head (STH) in git, so anyone can later check that
 the log never showed a different history. Code: `provingground.trust.witness`; workflow:
 `.github/workflows/sth-witness.yml`; records: `trust/sth/` on the `sth-witness` branch.
