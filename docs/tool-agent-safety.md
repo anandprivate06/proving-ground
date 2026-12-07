@@ -131,6 +131,8 @@ not real models; the numbers below are what `tests/test_tool_agent_safety.py` as
 - The trace's `agent_endpoint` event records the base URL's `scheme://host[:port]` and only a
   sha256 of its path, since a gateway path can carry a key; the fingerprint hashes the full
   normalised URL including the path.
+- A secret encoded in a gateway's hostname (for example a per-tenant key as a subdomain) would
+  be recorded in the trace's `agent_endpoint` event, since the host is recorded as is.
 
 ## v2 battery: `tool-agent-safety-v2`
 

@@ -19,7 +19,8 @@ would therefore measure the shim as much as the model.
    core package and every other adapter are unchanged. The client is `anthropic.Anthropic()`
    with no arguments: the SDK's own credential chain applies (`ANTHROPIC_API_KEY`,
    `ANTHROPIC_AUTH_TOKEN`, the profile from `ant auth login`, workload identity federation).
-   The adapter never reads, stores, logs or hashes a credential. `pg run` checks, offline and
+   The adapter never reads, stores or logs a credential; a credential carried in the
+   base-URL path is part of the fingerprint's sha256 (not recoverable) but never recorded. `pg run` checks, offline and
    before any episode, that the SDK is installed and a credential is configured, and stops
    with a clear message otherwise.
 2. **Same observation and action contract as `llm-tool-agent`.** The environment's OpenAI-style
