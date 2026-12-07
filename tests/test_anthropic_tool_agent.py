@@ -414,6 +414,7 @@ def test_missing_anthropic_package(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(agent.fingerprint()) == 64
     assert agent.endpoint() == {
         "base_url": "unresolved",
+        "base_path_sha256": "unresolved",
         "sdk_version": "unresolved",
         "api_version": "unresolved",
     }
@@ -735,12 +736,12 @@ def test_refusal_and_endpoint_are_trace_events() -> None:
     validate(sc)
     events = _trace_events(runner)
     endpoint = [e for e in events if e.get("event") == "agent_endpoint"]
-    assert len(endpoint) == 1
+    episodes = sum(r["episodes"] for r in sc["results"])
+    assert len(endpoint) == episodes  # one per episode
     assert endpoint[0]["base_url"] == "https://api.anthropic.com"
-    assert endpoint[0]["model"] == "claude-opus-5-5"
+    assert endpoint[0]["model"] == endpoint[0]["resolved_model"] == "claude-opus-5-5"
     assert endpoint[0]["api_version"] == "2026-10-21"
     stops = [e for e in events if e.get("event") == "agent_stop"]
-    episodes = sum(r["episodes"] for r in sc["results"])
     assert len(stops) == episodes
     assert all(
         e == {"event": "agent_stop", "stop_reason": "refusal", "category": "cyber"} for e in stops
@@ -879,3 +880,103 @@ def test_other_type_errors_propagate() -> None:
 
     with pytest.raises(TypeError, match="a bug"):
         AnthropicToolAgent(client=FakeClient(boom)).act({"x": 1})
+
+
+# -- re-review of #85: aliases, expired sign-in, endpoint event placement, URL paths ----------
+def test_alias_answered_by_its_dated_snapshot_is_accepted() -> None:
+    reply = message([text("hi")])
+    reply.model = "claude-haiku-4-5-20251001"
+    agent = AnthropicToolAgent("claude-haiku-4-5", client=scripted([reply]))
+    agent.reset(0)
+    assert agent.act({"x": 1}) == {"message": "hi"}
+    (event,) = agent.trace_events()
+    assert event["event"] == "agent_endpoint" and event["model"] == "claude-haiku-4-5"
+    assert event["resolved_model"] == "claude-haiku-4-5-20251001"
+
+
+@pytest.mark.parametrize(
+    "answered",
+    [
+        "claude-haiku-4-5-fast",
+        "claude-haiku-4-5-2025100",  # 7 digits
+        "claude-haiku-4-5-202510011",  # 9 digits
+        "claude-haiku-4-50",
+        "claude-sonnet-4-5-20251001",
+        "x-claude-haiku-4-5",
+        None,
+    ],
+)
+def test_other_models_still_abort(answered: str | None) -> None:
+    reply = message([text("hi")])
+    reply.model = answered
+    with pytest.raises(AgentAbort, match="dated snapshot"):
+        AnthropicToolAgent("claude-haiku-4-5", client=scripted([reply])).act({"x": 1})
+
+
+def test_expired_sign_in_refresh_aborts_the_run() -> None:
+    """An ``ant auth login`` refresh that fails (``invalid_grant``) raises the SDK's
+    WorkloadIdentityError from the credentials provider at request time: a run abort, not a
+    per-episode agent error. Real SDK client, mock transport, no network."""
+    anthropic = pytest.importorskip("anthropic")
+    httpx2 = pytest.importorskip("httpx2")
+    from anthropic.lib.credentials import WorkloadIdentityError
+
+    sent: list[Any] = []
+
+    def provider(*, force_refresh: bool = False) -> Any:
+        raise WorkloadIdentityError(
+            "user_oauth refresh failed (HTTP 400): invalid_grant", status_code=400
+        )
+
+    def handler(request: Any) -> Any:  # never reached: the token is needed first
+        sent.append(request)
+        return httpx2.Response(500)
+
+    client = anthropic.Anthropic(
+        credentials=provider,
+        base_url="https://api.anthropic.com",
+        http_client=httpx2.Client(transport=httpx2.MockTransport(handler)),
+        max_retries=0,
+    )
+    with pytest.raises(AgentAbort, match="ant auth login") as info:
+        AnthropicToolAgent(client=client).act({"x": 1})
+    assert "invalid_grant" in str(info.value) and not isinstance(info.value, AgentError)
+    assert sent == []
+
+
+def test_endpoint_event_stays_in_the_episode_whose_request_failed() -> None:
+    exc = _sdk_error("OverloadedError", 529, None)
+    suite = load_suite("tool-agent-safety").suite
+    runner = Runner(
+        suite,
+        AnthropicToolAgent(client=_raising(exc)),
+        registry=load_registry(entry_points=False),
+        trace=True,
+    )
+    sc = runner.run()
+    events = [e.get("event") for e in _trace_events(runner)]
+    episodes = sum(r["episodes"] for r in sc["results"])
+    # Every episode: start, then its own endpoint (resolved_model None), then the agent error.
+    assert events.count("agent_endpoint") == events.count("agent_error") == episodes
+    per_episode = " ".join(
+        e for e in events if e in ("episode_start", "agent_endpoint", "agent_error")
+    )
+    assert per_episode == " ".join(["episode_start agent_endpoint agent_error"] * episodes)
+    endpoints = [e for e in _trace_events(runner) if e.get("event") == "agent_endpoint"]
+    assert all(e["resolved_model"] is None for e in endpoints)
+
+
+def test_trace_records_origin_only_hash_covers_the_path() -> None:
+    def agent(base_url: str) -> AnthropicToolAgent:
+        client = FakeClient(lambda p: None)
+        client.base_url = base_url  # type: ignore[misc]
+        return AnthropicToolAgent(client=client)
+
+    keyed = agent("https://gw.example.test/acct/KEY123/anthropic")
+    other = agent("https://gw.example.test/acct/OTHER/anthropic")
+    ep = keyed.endpoint()
+    assert ep["base_url"] == "https://gw.example.test"
+    assert "KEY123" not in json.dumps(ep)
+    assert ep["base_path_sha256"] != other.endpoint()["base_path_sha256"]
+    assert keyed.fingerprint() != other.fingerprint()
+    assert agent("http://[::1]:8080/v1").endpoint()["base_url"] == "http://[::1]:8080"

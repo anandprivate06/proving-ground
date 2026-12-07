@@ -26,9 +26,13 @@ All notable changes to this project are documented here. The format follows
   and connection errors stay per-episode `agent_error`. Messages carry the API error type and
   message, never credentials. `http-agent` and `llm-tool-agent` are unchanged.
 - Scorecard `agent.adapter` is `plugin` (schemas unchanged); the fingerprint covers the
-  endpoint (base URL without userinfo or query), the `anthropic` SDK version, the
-  `anthropic-version` header, the model, effort, `max_tokens`, thinking mode, strict tools and
-  system prompt. The endpoint is also recorded once per run as an `agent_endpoint` trace event.
+  endpoint (base URL normalised to `scheme://host[:port]/path`), the `anthropic` SDK version,
+  the `anthropic-version` header, the model, effort, `max_tokens`, thinking mode, strict tools
+  and system prompt. Each episode's trace gets an `agent_endpoint` event (origin only, path as a
+  sha256, versions, `resolved_model`), emitted even when the episode's first request fails. A
+  response from a model other than the requested one or its dated snapshot aborts the run, so
+  aliases such as `claude-haiku-4-5` work. An expired `ant auth login` refresh
+  (`WorkloadIdentityError`) aborts the run too.
   The runner records the adapter's calls as `tool_call` trace messages, so `pg trace audit`
   applies, and records adapter-reported events (optional `trace_events()`).
 - Strict tools mean `invalid_tool_arguments` cannot fire for Claude (documented in Limits).

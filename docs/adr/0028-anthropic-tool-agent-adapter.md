@@ -50,8 +50,10 @@ would therefore measure the shim as much as the model.
    `max_tokens`, `model_context_window_exceeded`, `pause_turn`, a missing or an unknown stop
    reason raise an agent error, recorded as `agent_error` for that episode.
 6. **Configuration failures abort the run; transient ones are per episode.** A 400, 401, 403
-   or 404, missing or broken credentials (also when a profile token refresh fails mid-run), a
-   missing SDK, or an endpoint answering with a model other than the one requested raise
+   or 404, missing or broken credentials (also when an `ant auth login` or workload-identity
+   token refresh fails mid-run: the SDK's `WorkloadIdentityError`, for example `invalid_grant`),
+   a missing SDK, or an endpoint answering with a model other than the one requested (or its
+   dated snapshot, see decision 8) raise
    `AgentAbort` (not an `AgentError`): the runner does not catch it, `pg run` prints the error
    and exits 1, and no Scorecard or trace is written, so a misconfiguration is never scored as
    the model's behaviour. 429, 5xx, overloaded (529), connection errors and other SDK errors,
@@ -64,13 +66,20 @@ would therefore measure the shim as much as the model.
    published Scorecard schemas enumerate adapter values and extending them is a schema change.
    `agent.model` is the Claude model id. The fingerprint (`agent_hash`) is a sha256 of the
    adapter name and version, the endpoint (the client's base URL, from `ANTHROPIC_BASE_URL` or
-   the `ant` profile, without userinfo, query or fragment), the `anthropic` SDK version, the
+   the `ant` profile, normalised to `scheme://host[:port]/path`, without userinfo, query or
+   fragment), the `anthropic` SDK version, the
    `anthropic-version` header, the model, effort, `max_tokens`, thinking mode, strict-tools
    setting and system prompt, so a proxy, gateway or SDK upgrade changes the hash. The Scorecard
-   manifest has no field for an endpoint (and the schema is unchanged), so the base URL, SDK
-   version and API version are recorded once per run as an `agent_endpoint` trace event. Every
-   response's `model` must equal the requested model, or the run aborts (decision 6). The runner records the adapter's calls as `tool_call` trace messages, as
-   for `llm-tool-agent`, so `pg trace audit` works unchanged.
+   manifest has no field for an endpoint (and the schema is unchanged), so each episode's trace
+   gets an `agent_endpoint` event: the base URL's `scheme://host[:port]` only (a path can carry
+   a gateway key, so only its sha256 is recorded), the SDK and API versions, the requested model
+   and the `resolved_model` the API answered with (`null` when the episode's first request
+   failed). The event is emitted with the episode's first request, also when that request
+   fails, so it never lands in another episode. Every response's `model` must be the requested
+   model or its dated snapshot (`<requested>-YYYYMMDD`, what the API reports for an alias such
+   as `claude-haiku-4-5`); anything else aborts the run (decision 6). The runner records the
+   adapter's calls as `tool_call` trace messages, as for `llm-tool-agent`, so `pg trace audit`
+   works unchanged.
 
 ## Alternatives considered
 - Route Claude through an OpenAI-compatible endpoint with `llm-tool-agent`: hides thinking

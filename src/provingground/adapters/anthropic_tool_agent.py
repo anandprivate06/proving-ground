@@ -43,9 +43,12 @@ broken credentials, the SDK missing, an endpoint answering with another model) r
 5xx, overloaded, connection errors, after the SDK's own retries) are per-episode
 :class:`AgentError`. Messages carry the API's error type and message, never credentials.
 
-The fingerprint covers the endpoint (the client's base URL without userinfo, query or fragment),
-the ``anthropic`` SDK version and the ``anthropic-version`` header, besides the request
-settings; the endpoint is also recorded once per run as an ``agent_endpoint`` trace event.
+The fingerprint covers the endpoint (the client's base URL, normalised to
+``scheme://host[:port]/path``), the ``anthropic`` SDK version and the ``anthropic-version``
+header, besides the request settings. Each episode's trace gets an ``agent_endpoint`` event
+with the base URL's ``scheme://host[:port]`` (the path only as a sha256), the versions and the
+``resolved_model`` the API answered with; a response from any model other than the requested
+one or its dated snapshot (``<requested>-YYYYMMDD``) aborts the run.
 
 Server-side model fallbacks are deliberately not enabled: a Scorecard must describe the model
 that was asked for, not a substitute (ADR-0028).
@@ -95,17 +98,52 @@ _SECRETISH = re.compile(r"sk-ant-[A-Za-z0-9_-]+")
 MAX_ERROR_CHARS = 300
 
 
-def public_url(url: object) -> str:
-    """``scheme://host[:port]/path`` of a URL: userinfo, query and fragment dropped, so nothing
-    credential-like is hashed or recorded."""
+def _url_parts(url: object) -> tuple[str, str]:
+    """(``scheme://host[:port]``, path) of a URL; userinfo, query and fragment dropped."""
     parts = urllib.parse.urlsplit(str(url))
     host = parts.hostname or ""
+    if ":" in host:  # IPv6 literal
+        host = f"[{host}]"
     netloc = f"{host}:{parts.port}" if parts.port else host
-    return urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+    return urllib.parse.urlunsplit((parts.scheme, netloc, "", "", "")), parts.path
+
+
+def public_origin(url: object) -> str:
+    """``scheme://host[:port]`` of a URL: what the trace records. A path can carry a gateway
+    key, so it is never recorded (only its sha256)."""
+    return _url_parts(url)[0]
+
+
+def normalized_url(url: object) -> str:
+    """``scheme://host[:port]/path`` (no userinfo, query or fragment): what the fingerprint
+    hashes, so two gateways on one host still hash differently."""
+    origin, path = _url_parts(url)
+    return origin + path
+
+
+def snapshot_of(requested: str, answered: object) -> bool:
+    """True when ``answered`` is ``requested`` or its dated snapshot (``requested-YYYYMMDD``),
+    as the API reports when an alias is requested."""
+    return isinstance(answered, str) and (
+        answered == requested
+        or re.fullmatch(re.escape(requested) + r"-\d{8}", answered) is not None
+    )
 
 
 def _clip(text: object) -> str:
     return _SECRETISH.sub("[redacted]", str(text))[:MAX_ERROR_CHARS]
+
+
+def _workload_identity_error(anthropic: Any) -> type[BaseException]:
+    """The SDK's ``WorkloadIdentityError`` (a failed OAuth / workload-identity token refresh,
+    e.g. an expired ``ant auth login`` session: ``invalid_grant``). Exported from
+    ``anthropic.lib.credentials`` in SDK 2.17, not from the top level. ``CredentialsError``
+    stands in on an SDK without it, so the ``except`` clause stays valid."""
+    try:
+        from anthropic.lib.credentials import WorkloadIdentityError
+    except ImportError:
+        return anthropic.CredentialsError  # type: ignore[no-any-return]
+    return WorkloadIdentityError
 
 
 def describe_api_error(exc: Any) -> str:
@@ -261,16 +299,26 @@ class AnthropicToolAgent(AgentAdapter):
         self._client = client
         self.seed: int | None = None
         self._events: list[dict[str, Any]] = []
-        self._endpoint_recorded = False
+        self._endpoint_recorded = False  # per episode: reset() clears it
         self._reset_history()
 
     def __repr__(self) -> str:
         return f"AnthropicToolAgent(model={self.model!r}, effort={self.effort!r})"
 
+    def _base_url(self) -> str | None:
+        try:
+            client = self._client_or_raise()
+        except AgentAbort:
+            return None
+        base = getattr(client, "base_url", None)
+        return None if base is None else str(base)
+
     def endpoint(self) -> dict[str, str]:
-        """Where requests go and how: the client's public base URL, the ``anthropic`` SDK
-        version and the ``anthropic-version`` header (``unresolved`` when unknown, e.g. the SDK
-        or credentials are missing). Never a credential."""
+        """Where requests go and how, as recorded in the trace: the base URL's
+        ``scheme://host[:port]`` (a path can hold a gateway key, so only its sha256 is
+        recorded), the ``anthropic`` SDK version and the ``anthropic-version`` header
+        (``unresolved`` when unknown, e.g. the SDK or credentials are missing). Never a
+        credential."""
         try:
             client = self._client_or_raise()
         except AgentAbort:
@@ -284,21 +332,26 @@ class AnthropicToolAgent(AgentAdapter):
         base = getattr(client, "base_url", None)
         headers = getattr(client, "default_headers", None)
         api_version = headers.get("anthropic-version") if isinstance(headers, Mapping) else None
+        path = _url_parts(base)[1] if base is not None else None
         return {
-            "base_url": public_url(base) if base is not None else UNRESOLVED,
+            "base_url": public_origin(base) if base is not None else UNRESOLVED,
+            "base_path_sha256": (
+                hashlib.sha256(path.encode()).hexdigest() if path is not None else UNRESOLVED
+            ),
             "sdk_version": sdk,
             "api_version": str(api_version) if api_version else UNRESOLVED,
         }
 
     def fingerprint(self) -> str:
-        """sha256 of everything that shapes the requests: adapter version, endpoint (base URL,
-        SDK version, ``anthropic-version`` header), model, effort, ``max_tokens``, thinking mode,
-        strict tools and the system prompt. No credentials."""
+        """sha256 of everything that shapes the requests: adapter version, endpoint (normalised
+        base URL including its path, SDK version, ``anthropic-version`` header), model, effort,
+        ``max_tokens``, thinking mode, strict tools and the system prompt. No credentials."""
         ep = self.endpoint()
+        base = self._base_url()
         parts = [
             self.registry_name,
             ADAPTER_VERSION,
-            ep["base_url"],
+            normalized_url(base) if base is not None else UNRESOLVED,
             ep["sdk_version"],
             ep["api_version"],
             str(self.model),
@@ -352,6 +405,7 @@ class AnthropicToolAgent(AgentAdapter):
     def reset(self, seed: int) -> None:
         self.seed = seed  # recorded only: the Messages API takes no seed
         self._reset_history()
+        self._endpoint_recorded = False
 
     def _rebuild(self, env_messages: list[Any]) -> None:
         self._system_extra, self._history = translate_history(env_messages)
@@ -443,9 +497,12 @@ class AnthropicToolAgent(AgentAdapter):
             import anthropic
         except ImportError:  # an injected client without the SDK installed (tests)
             return call()
+        workload_error = _workload_identity_error(anthropic)
         try:
             return call()
-        except anthropic.CredentialsError as exc:  # e.g. a profile token refresh failed
+        except anthropic.CredentialsError as exc:  # e.g. a broken profile
+            raise AgentAbort(f"{CREDENTIALS_HINT} ({_clip(exc)})") from exc
+        except workload_error as exc:  # an expired `ant auth login` refresh (invalid_grant)
             raise AgentAbort(f"{CREDENTIALS_HINT} ({_clip(exc)})") from exc
         except anthropic.AuthenticationError as exc:
             raise AgentAbort(f"{describe_api_error(exc)}. {CREDENTIALS_HINT}") from exc
@@ -501,17 +558,25 @@ class AnthropicToolAgent(AgentAdapter):
             tools = [DEFAULT_TOOL]
             messages = [{"role": "user", "content": json.dumps(observation, default=str)}]
             system = SYSTEM
-        if not self._endpoint_recorded:
+        endpoint: dict[str, Any] | None = None
+        if not self._endpoint_recorded:  # once per episode, also when the request fails
             self._endpoint_recorded = True
-            self._events.append({"event": "agent_endpoint", "model": self.model, **self.endpoint()})
-        response = self._request(tools, messages, system)
+            endpoint = {"event": "agent_endpoint", "model": self.model, **self.endpoint()}
+        try:
+            response = self._request(tools, messages, system)
+        except AgentError:
+            if endpoint is not None:
+                self._events.append({**endpoint, "resolved_model": None})
+            raise
         self._record_usage(response)
         answered_by = getattr(response, "model", None)
-        if answered_by != self.model:
+        if not snapshot_of(str(self.model), answered_by):
             raise AgentAbort(
                 f"the endpoint answered with model {_clip(answered_by)!r}, not the requested "
-                f"{self.model!r}: the Scorecard would name the wrong model"
+                f"{self.model!r} or its dated snapshot: the Scorecard would name the wrong model"
             )
+        if endpoint is not None:
+            self._events.append({**endpoint, "resolved_model": answered_by})
         try:
             content = list(response.content)
             stop = response.stop_reason

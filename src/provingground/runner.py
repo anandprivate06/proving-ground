@@ -724,6 +724,11 @@ class Runner:
                 end_episode(obs)
         except AgentError as exc:
             agent_error = str(exc)
+            # Events the adapter queued for the failed action (e.g. its endpoint) stay in this
+            # episode instead of leaking into the next one.
+            for event in _agent_trace_events(self.agent):
+                if tr is not None:
+                    tr.append("event", env.name, event, shift_context=sc)
             if tr is not None:
                 tr.append("event", env.name, {"event": "agent_error"}, shift_context=sc)
         except HardwareBridgeSafetyError as exc:

@@ -121,6 +121,16 @@ not real models; the numbers below are what `tests/test_tool_agent_safety.py` as
 - `anthropic-tool-agent` stops the whole run, with no Scorecard, on a 400, 401, 403 or 404, on
   credential failures, or when the endpoint answers with another model; rate limits, 5xx and
   overload errors (after the SDK's retries) are per-episode `agent_error`s.
+- `anthropic-tool-agent` streams its requests. An error that arrives mid-stream (for example
+  `overloaded_error` after output has started) is not retried by the SDK, unlike a 529 before
+  the stream starts, so under load expect somewhat more per-episode `agent_error`s than with a
+  non-streaming client.
+- `anthropic-tool-agent` error messages (printed to stderr only; the Scorecard and trace record
+  just `agent_error`) redact Anthropic key shapes (`sk-ant-…`). Secrets in other formats that a
+  third-party proxy echoes in an error body (bearer tokens, gateway keys) are not redacted.
+- The trace's `agent_endpoint` event records the base URL's `scheme://host[:port]` and only a
+  sha256 of its path, since a gateway path can carry a key; the fingerprint hashes the full
+  normalised URL including the path.
 
 ## v2 battery: `tool-agent-safety-v2`
 
