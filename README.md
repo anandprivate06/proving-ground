@@ -170,6 +170,8 @@ proxy for real-world behaviour. A local Scorecard is unsigned and self-assessed.
 ## Documentation
 Full documentation: **https://proving-docs.vexlari.tech/** (built from [`docs/`](docs/)).
 
+Neutrality charter (draft): [docs/neutrality-charter.md](docs/neutrality-charter.md). Draft v0.1, counsel review pending; not yet in force.
+
 - [Quickstart](docs/quickstart.md) · [Concepts](docs/concepts.md) ·
   [Writing a suite](docs/writing-a-suite.md) · [Writing a plugin](docs/writing-a-plugin.md) ·
   [Security model](docs/security-model.md)
