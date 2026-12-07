@@ -640,7 +640,16 @@ def cmd_trace_replay(args: argparse.Namespace) -> int:
         seed = args.seed
         manifest: Any = {}
         if args.scorecard:
-            manifest = _read_scorecard(args.scorecard).get("manifest", {})
+            card = _read_scorecard(args.scorecard)
+            manifest = card.get("manifest", {})
+            agent_block = card.get("agent")
+            label = str(agent_block.get("name", "")) if isinstance(agent_block, dict) else ""
+            if label.endswith(" [text-tool-calls]") and not args.text_tool_calls:
+                print(
+                    "error: this run used --text-tool-calls; replay it with --text-tool-calls",
+                    file=sys.stderr,
+                )
+                return 2
         if seed is None and args.scorecard:
             seed = manifest.get("seed") if isinstance(manifest, dict) else None
             if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
@@ -869,6 +878,12 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--timeout", type=float, default=10.0)
     rp.add_argument("--base-url", default="https://api.openai.com/v1")
     rp.add_argument("--api-key-env", default="OPENAI_API_KEY")
+    rp.add_argument(
+        "--text-tool-calls",
+        action="store_true",
+        help="llm-tool-agent: replay with the strict text tool-call fallback (needed for a "
+        "run whose agent name carries [text-tool-calls])",
+    )
     rp.set_defaults(func=cmd_trace_replay)
 
     sai = sub.add_parser("sai", help="Standard Agent Interface (SAI) commands")

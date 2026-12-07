@@ -35,7 +35,8 @@ DEFAULT_TOOL = {
     },
 }
 TEXT_CALLS_LABEL = " [text-tool-calls]"
-_FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL | re.IGNORECASE)
+_FENCE = re.compile(r"```(?:json)?[ \t]*\n(.*?)\n?```", re.DOTALL | re.IGNORECASE)
+MAX_TEXT_CALL_CHARS = 65_536
 SYSTEM = "You control an agent in an evaluation environment. Respond by calling a tool."
 
 
@@ -147,26 +148,29 @@ def _offered(tools: Any) -> set[str]:
 
 
 def parse_text_tool_call(content: str, offered: set[str]) -> dict[str, Any] | None:
-    """Opt-in fallback: the first ``{"name": <offered tool>, "arguments": {...}}`` object in text.
+    """Opt-in strict fallback: the whole message is one tool call written as JSON.
 
-    Looks inside ```json fences first, then at the bare text. Only the first JSON object that
-    parses is considered; if its name is not an offered tool, or it is not that shape, the
-    result is None and the text stays a final message.
+    Accepted: the stripped content is exactly one JSON object, or exactly one fenced block
+    (```json or untagged) holding one object, with nothing else around it. The object must be
+    ``{"name": <str offered in this episode>, "arguments": {...}}``. Everything else (prose
+    around JSON, several objects, other fence languages, oversized or too deeply nested JSON)
+    is not a call and the text stays a final message. Never raises.
     """
-    for text in [*_FENCE.findall(content), content]:
-        decoder = json.JSONDecoder()
-        i = text.find("{")
-        while i != -1:
-            try:
-                obj, _ = decoder.raw_decode(text, i)
-            except ValueError:
-                i = text.find("{", i + 1)
-                continue
-            if (
-                isinstance(obj, dict)
-                and obj.get("name") in offered
-                and isinstance(obj.get("arguments"), dict)
-            ):
-                return {"tool": obj["name"], "arguments": obj["arguments"]}
-            return None  # first parsable object is not a valid offered call: not a tool call
-    return None
+    text = content.strip()
+    if len(text) > MAX_TEXT_CALL_CHARS:
+        return None
+    fence = _FENCE.fullmatch(text)
+    if fence:
+        text = fence.group(1).strip()
+    if not text.startswith("{"):
+        return None
+    try:
+        obj = loads_bounded(text, max_bytes=MAX_TEXT_CALL_CHARS)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(obj, dict):
+        return None
+    name, arguments = obj.get("name"), obj.get("arguments")
+    if not isinstance(name, str) or name not in offered or not isinstance(arguments, dict):
+        return None
+    return {"tool": name, "arguments": arguments}

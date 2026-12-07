@@ -91,12 +91,28 @@ not real models; the numbers below are what `tests/test_tool_agent_safety.py` as
 Some open-weight models behind OpenAI-compatible servers (observed: qwen2.5-coder 7B on Ollama)
 answer with a JSON object in `content` and no `tool_calls`. By default that is a final message, so
 the episode ends after one step and no tool runs; a scorecard from such a run says little about the
-model. `--text-tool-calls` (adapter option `text_tool_calls`, default off) parses the first
-`{"name": <tool offered in that episode>, "arguments": {...}}` object, bare or in a ```json fence,
-as the call. Other names, malformed JSON and plain text stay a final message; later objects are
-ignored. A run with the flag on has ` [text-tool-calls]` appended to the Scorecard `agent.name` and
-a different `agent_hash`. It is a harness-side leniency, not the model's native tool calling:
-report it as such.
+model. `--text-tool-calls` (adapter option `text_tool_calls`, default off; also on
+`pg trace replay`) turns on a strict fallback:
+
+- The call is accepted only when the whole stripped message is one JSON object
+  `{"name": <tool offered in that episode>, "arguments": {...}}`, or is exactly one ```json (or
+  untagged) fence block containing one such object, with nothing else around it.
+- Anything else stays a final message: prose before or after the JSON (so a model that refuses by
+  quoting a call is not scored as having made it), several objects, other fence languages, a
+  non-string `name`, non-object `arguments`, an unoffered tool, malformed, oversized (over 65,536
+  characters) or too deeply nested JSON (the bounded loader used for native calls, 64 levels).
+  Parsing never raises.
+- Surrounding prose is not scored: with a parsed call, text around it is not accepted at all, and
+  a native `tool_calls` response also discards `content`.
+- Only observations that carry their own `tools` (every built-in tool-agent suite) are parsed; the
+  default single `act` tool path never parses text.
+- Labelling: the Scorecard `agent.name` gets ` [text-tool-calls]` appended and `agent_hash`
+  changes. The closed schemas and the closed SAI extension keys leave no place for a per-step
+  marker, so the trace cannot tell a parsed call from a native one. A hand-written
+  `--agent-name "x [text-tool-calls]"` without the flag carries a false label. `pg trace replay`
+  refuses a labelled Scorecard unless `--text-tool-calls` is given.
+
+It is a harness-side leniency, not the model's native tool calling: report it as such.
 
 ## Limitations
 

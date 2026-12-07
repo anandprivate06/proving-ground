@@ -158,7 +158,7 @@ Python 3.11 or older: pip says `No matching distribution found`; use
 | `pg suites list` / `pg domains list` / `pg plugins list` | what is installed |
 
 Agents: `gymnasium-policy` (a Python file with `act(obs)`), `http-agent` (POST obs, get
-action), `llm-tool-agent` (OpenAI-compatible chat API with tools; opt-in `--text-tool-calls` for models that write calls as JSON text), or plugins. Environments:
+action), `llm-tool-agent` (OpenAI-compatible chat API with tools; opt-in strict `--text-tool-calls` for models that write calls as JSON text), or plugins. Environments:
 built-in `gridworld`; Gymnasium, MuJoCo and PyBullet via extras (`[gym]`, `[mujoco]`,
 `[pybullet]`).
 
