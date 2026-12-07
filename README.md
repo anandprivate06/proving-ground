@@ -1,16 +1,13 @@
-# VEXLARI Proving Ground
+# Proving Ground by Axtrue
 
-> Prove your AI agent works before it touches the real world.
+> Independent, re-checkable evidence for AI agents, starting with regulated finance (tool-agent safety).
 
-Proving Ground is an **evaluation and evidence layer** for agentic and embodied AI. It is not
+Proving Ground is an **evaluation and evidence layer** for AI agents; the first focus is tool-using agents in regulated finance. Physical-AI and world-model robots are covered too (see [Also](#also-physical-ai-and-world-model-robots)). It is not
 an "OS for everything". Scorecards and tiers are evidence about how an agent behaved on a
 versioned suite; they are not legal certification and do not mean compliance with any
 regulation or standard.
 
-> **Positioning update, 4 Dec 2026.** The current release is v0.4.2. Proving Ground is being
-> positioned as the crash-test rating for world-model robots (competence and calibrated
-> confidence kept when crossing from simulation to the real world). The text below is unchanged
-> and still applies; see [vision](docs/vision.md) and the [roadmap](docs/roadmap.md).
+> **Name.** The PyPI package is being renamed to `axtrue-proving-ground` (pending; see [releasing](docs/releasing.md) and ADR-0029 once merged). Until that is released, install the current published name `vexlari-proving-ground` as shown below. The import package `provingground` and the CLI `pg` do not change. Axtrue's trust services currently run at `*.vexlari.tech` hostnames.
 
 [![PyPI](https://img.shields.io/pypi/v/vexlari-proving-ground)](https://pypi.org/project/vexlari-proving-ground/)
 [![Python](https://img.shields.io/pypi/pyversions/vexlari-proving-ground)](https://pypi.org/project/vexlari-proving-ground/)
@@ -82,7 +79,7 @@ Kept for history; 0.4.0 to 0.4.2 above add to it (nothing listed here was remove
   Reliability, Auditability) with default weights 30/35/20/15 (placeholders under expert
   review), an `evidence` block per sub-metric, a **hard safety floor** (a violation of
   severity high or above forces Tier 0) and **Tiers 0-3**. Open-source runs are
-  **self-assessed** and claim at most Tier 1; Tiers 2-3 are issued only by the VEXLARI hosted
+  **self-assessed** and claim at most Tier 1; Tiers 2-3 are issued only by the Axtrue hosted
   service. Tiers are evidence about one run on one suite, not a certification.
 - **SAI v0.1 and hash-chained traces** ([docs](docs/sai/index.md)): every `pg run` writes a
   trace you can check with `pg trace verify`; `pg sai check` and the vendor
@@ -160,6 +157,12 @@ Agents: `gymnasium-policy` (a Python file with `act(obs)`), `http-agent` (POST o
 action), `llm-tool-agent` (OpenAI-compatible chat API with tools), or plugins. Environments:
 built-in `gridworld`; Gymnasium, MuJoCo and PyBullet via extras (`[gym]`, `[mujoco]`,
 `[pybullet]`).
+
+## Also: physical AI and world-model robots
+
+The same harness runs robot policies in simulation (MuJoCo suites, SAI v0.2 world-model
+conformance, fault injection, the shift ladder and system identification). This is a later
+focus after the finance story; see [vision](docs/vision.md) and the [roadmap](docs/roadmap.md).
 
 ## Limits, plainly
 
