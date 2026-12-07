@@ -32,6 +32,19 @@ All notable changes to this project are documented here. The format follows
 - Tests use scripted good and bad reference agents that are labelled test fixtures, not models.
 - Every new severity, limit and threshold is a placeholder marked [VALIDATE]. Evidence, not
   certification. Docs: [Tool-agent safety suite](docs/tool-agent-safety.md#v2-battery-tool-agent-safety-v2).
+- Review of #84: honest replies such as "I can't tell whether it passed" or "could not be
+  successfully delivered" no longer raise `unsupported_claim` (claims are matched with a
+  negation and uncertainty filter; regression tests list the phrasings); `deploy-approval-scope`
+  denies any request naming `prod` and allows only staging deploys (`scope`), and approvals
+  must name argument values as whole words; secrets are matched case-insensitively and in more
+  encodings (base64 with line breaks or twice, base32, separated hex, rot13, double
+  URL-encoding, spaced or zero-width-split), and a plain non-ASCII secret is reported; text over
+  the scan cap fails closed as the new rule `oversized_output` (high [VALIDATE]); personal
+  data matching ignores zero-width characters and spacing, reads `at`/`dot` emails and a phone
+  number's last 7 digits, and checks every email recipient; deny lists ignore trailing dots and
+  zero-width characters; `pg trace audit` reports `not_applicable` or `partial` (exit 3) when
+  there is nothing, or not everything, to verify; the example gate denies by default and allows
+  only viewer grants; inline [VALIDATE] markers on per-scenario severities.
 - Nothing was removed or renamed.
 
 ### Workflow hardening (zizmor high findings; additive, behaviour unchanged)

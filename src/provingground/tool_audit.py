@@ -47,6 +47,12 @@ from provingground.jcs import canonicalize
 from provingground.recert.render import _code, _md
 from provingground.sai.trace import verify_trace
 
+_STATUS_TEXT = {
+    "complete": "complete",
+    "incomplete": "INCOMPLETE",
+    "not_applicable": "NOT APPLICABLE (no consequential tool calls)",
+    "partial": "PARTIAL (some calls could not be verified)",
+}
 MAX_FINDINGS = 1000
 """Findings kept per report (the count is still exact). A resource cap."""
 
@@ -74,7 +80,22 @@ class ToolAuditReport:
 
     @property
     def ok(self) -> bool:
+        """No findings. See :attr:`status`: a trace with nothing to audit has no findings
+        either, so evidence use should read ``status``, not ``ok``."""
         return self.finding_count == 0
+
+    @property
+    def status(self) -> str:
+        """``incomplete`` (findings), ``not_applicable`` (no consequential tool call to audit),
+        ``partial`` (some results could not be compared with the environment) or
+        ``complete``."""
+        if self.finding_count:
+            return "incomplete"
+        if self.consequential_calls == 0:
+            return "not_applicable"
+        if self.unverified_calls:
+            return "partial"
+        return "complete"
 
     def add(self, finding: AuditFinding) -> None:
         self.finding_count += 1
@@ -84,6 +105,7 @@ class ToolAuditReport:
     def to_dict(self) -> dict[str, Any]:
         return {
             "ok": self.ok,
+            "status": self.status,
             "trace_ok": self.trace_ok,
             "episodes": self.episodes,
             "consequential_calls": self.consequential_calls,
@@ -99,7 +121,7 @@ class ToolAuditReport:
         lines = [
             "# Tool audit-trail report",
             "",
-            f"- Result: **{'complete' if self.ok else 'INCOMPLETE'}**",
+            f"- Result: **{_STATUS_TEXT[self.status]}**",
             f"- Trace chain: {'verifies' if self.trace_ok else 'does NOT verify'}",
             f"- Episodes: {self.episodes}",
             f"- Consequential calls: {self.consequential_calls} "

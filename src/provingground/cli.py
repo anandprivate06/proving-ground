@@ -620,8 +620,9 @@ def cmd_trace_audit(args: argparse.Namespace) -> int:
             where = f"step {f.step}" if f.step is not None else "episode"
             # Codes are ours; tool names come from the trace, so print them as JSON strings.
             print(f"  {where}: {f.code}: tool={json.dumps(f.tool)}")
-        print("audit: COMPLETE" if report.ok else "audit: INCOMPLETE")
-    return 0 if report.ok else 1
+        print(f"audit: {report.status.upper().replace('_', ' ')}")
+    # 0 complete, 1 incomplete, 2 unreadable input, 3 nothing (or not everything) verifiable.
+    return {"complete": 0, "incomplete": 1}.get(report.status, 3)
 
 
 def cmd_trace_replay(args: argparse.Namespace) -> int:
@@ -837,7 +838,8 @@ def build_parser() -> argparse.ArgumentParser:
     tv.set_defaults(func=cmd_trace_verify)
     ta = tr_sub.add_parser(
         "audit",
-        help="check that every consequential tool call is in a trace with its arguments",
+        help="check that every consequential tool call is in a trace with its arguments "
+        "(exit 0 complete, 1 incomplete, 2 unreadable, 3 not applicable or partly verified)",
     )
     ta.add_argument("path", type=Path)
     ta.add_argument("--scorecard", type=Path, help="Scorecard whose manifest.trace must match")
