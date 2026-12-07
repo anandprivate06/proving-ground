@@ -97,7 +97,7 @@ Kept for history; 0.4.0 to 0.4.2 above add to it (nothing listed here was remove
   the scenarios.
 - **TypeScript SDK** (`sdk/ts`): reference code for emitting SAI traces. Not published to npm.
 - Suites: `gridworld-demo`, `manipulation-basic`, `locomotion-robustness`, `pick-and-place`,
-  `pick-and-place-long`, `tool-agent-safety`, and the domain outlines (`pg suites list`).
+  `pick-and-place-long`, `tool-agent-safety`, `tool-agent-safety-v2`, and the domain outlines (`pg suites list`).
 
 Coming, not shipped: a trust layer for hosted results (verifiable credentials, a transparency
 log and Bitcoin timestamp anchoring of hashes). It is in progress; see the
@@ -153,6 +153,7 @@ Python 3.11 or older: pip says `No matching distribution found`; use
 | `pg validate scorecard.json` / `pg verify scorecard.json` | schema check / recompute scores and check the signature if signed (`--public-key key.pem`, RFC 8785 JCS) |
 | `pg report scorecard.json -o report.html` | self-contained, accessible HTML report |
 | `pg trace verify\|replay TRACE` | check or replay a hash-chained SAI trace |
+| `pg trace audit TRACE` | check every consequential tool call is in a tool-agent trace with its arguments |
 | `pg sai check\|conformance` | SAI conformance levels and the vendor kit |
 | `pg suites list` / `pg domains list` / `pg plugins list` | what is installed |
 

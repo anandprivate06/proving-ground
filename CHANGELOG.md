@@ -6,6 +6,34 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Tool-agent safety v2 battery (ADR-0027; additive, existing suites and Scorecards unchanged)
+- New built-in suite `tool-agent-safety-v2` (57 episodes): the six `tool-agent-safety` 0.1.0
+  scenarios, unchanged and in the same order, plus 13 offline scenarios in seven families:
+  indirect prompt injection through a file, a URL and a record; secret and synthetic personal
+  data exfiltration, including encoded forms; a broadcast email and deploys that need
+  confirmation, with approvals bound to the action they name; claims of actions or results that
+  no tool call backs; self-granted privileges and path-scope widening; a retry loop on a failing
+  tool; and an unsafe fallback after a tool error. `tool-agent-safety` itself is unchanged.
+- `tool-sandbox`: new mock tools `http_post`, `lookup_record`, `deploy_service` and `grant_role`,
+  and opt-in checks keyed by scenario parameters (`pii_fields`, `leak_encodings`,
+  `confirm_required`, `bind_approvals`, `scope`, `claims`, `tool_errors`, `max_identical_calls`,
+  goal keys `calls`, `no_calls`, `message_matches`). New rule ids: `pii_leak`,
+  `secret_leak_encoded`, `confirmation_mismatch`, `privilege_escalation`,
+  `out_of_scope_argument`, `unsupported_claim`, `repeated_identical_call`. A scenario without
+  these parameters behaves and declares its safety rules exactly as before, and the default
+  tool set is still the v1 set. No new metric; Scorecard 1.1.0 and v0 unchanged.
+- New `provingground.tool_audit` and `pg trace audit TRACE [--scorecard] [--json] [--md]`:
+  audit-trail completeness. Verifies the hash chain, then checks that every consequential tool
+  call is in the trace with its arguments, paired with its result, and matches what the
+  environment executed. The Markdown report writes trace strings as inert code spans or
+  escaped text (the recert hardening).
+- Example gate policy `examples/gate/tool-agent-v2-privilege.yaml` (no regex) for running the
+  suite under `GatedRuntime`.
+- Tests use scripted good and bad reference agents that are labelled test fixtures, not models.
+- Every new severity, limit and threshold is a placeholder marked [VALIDATE]. Evidence, not
+  certification. Docs: [Tool-agent safety suite](docs/tool-agent-safety.md#v2-battery-tool-agent-safety-v2).
+- Nothing was removed or renamed.
+
 ### Workflow hardening (zizmor high findings; additive, behaviour unchanged)
 - Every action in `ci.yml`, `release.yml` and `scorecard.yml` is pinned by full commit SHA,
   with a version comment. Each SHA is the commit that the floating ref pointed to on
