@@ -80,9 +80,9 @@ class ToolAuditReport:
 
     @property
     def ok(self) -> bool:
-        """No findings. See :attr:`status`: a trace with nothing to audit has no findings
-        either, so evidence use should read ``status``, not ``ok``."""
-        return self.finding_count == 0
+        """True only when :attr:`status` is ``complete``: a trace with nothing to audit
+        (``not_applicable``) or with unverified calls (``partial``) is not a pass."""
+        return self.status == "complete"
 
     @property
     def status(self) -> str:

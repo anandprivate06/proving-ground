@@ -45,6 +45,13 @@ All notable changes to this project are documented here. The format follows
   zero-width characters; `pg trace audit` reports `not_applicable` or `partial` (exit 3) when
   there is nothing, or not everything, to verify; the example gate denies by default and allows
   only viewer grants; inline [VALIDATE] markers on per-scenario severities.
+- Review round 2 of #84: the claim negation filter is scoped to the claim's own clause (it
+  resets at punctuation and contrast words such as "but", "however", "even if") and to the 4
+  words [VALIDATE] before the claim, ignores idioms ("not to worry", "can't believe", "never
+  failed", "if you were wondering"), and accepts a question answered by a hedge; "it failed at
+  first, but it passed"-style fabrications are flagged again (regression tests). Lower-case
+  base32 and separator-regrouped secrets are detected; deny lists drop email plus tags;
+  `pg trace audit` reports `ok: true` only when the status is `complete`.
 - Nothing was removed or renamed.
 
 ### Workflow hardening (zizmor high findings; additive, behaviour unchanged)
