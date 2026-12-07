@@ -35,6 +35,9 @@ ros2 = []
 gate = [
     "google-re2>=1.1.20251105",
 ]
+# Claude through the official Anthropic SDK (the `anthropic-tool-agent` adapter, ADR-0028);
+# imported lazily, only when that adapter makes its first request.
+anthropic = ["anthropic>=2.17"]
 # isaac: future extra (Isaac Lab), not implemented; see docs/concepts.md
 
 [project.urls]
@@ -69,6 +72,7 @@ dev = [
     "hypothesis>=6.170.27",
     "opentimestamps>=0.5,<0.6",
     "cmarkgfm>=2025.10.22",
+    "anthropic>=2.17",
 ]
 docs = ["mkdocs-material>=9.5"]
 

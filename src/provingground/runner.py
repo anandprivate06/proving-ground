@@ -611,7 +611,9 @@ class Runner:
                 mode = (wm.get("adaptation_state") or {}).get("mode")
                 adaptation_mode = mode if isinstance(mode, str) else adaptation_mode
                 predicted = _predicted_vector(wm)
-                is_tool = self.agent.adapter in TOOL_ADAPTERS and _is_tool_call(action)
+                is_tool = (
+                    self.agent.adapter in TOOL_ADAPTERS or getattr(self.agent, "tool_agent", False)
+                ) and _is_tool_call(action)
                 call_id = tr.next_call_id() if tr is not None and is_tool else ""
                 if tr is not None:
                     agent_metrics = {"latency_ms": latency_ms, "cpu_seconds": cpu, **usage}

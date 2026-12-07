@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Claude adapter `anthropic-tool-agent` (ADR-0028; additive, optional extra)
+- New adapter `anthropic-tool-agent`: Claude through the official Anthropic Python SDK
+  (`pip install 'vexlari-proving-ground[anthropic]'`, imported lazily), so `tool-agent-safety`
+  and `tool-agent-safety-v2` run against Claude without an OpenAI-compatible shim. Default
+  model `claude-opus-5-5` (`--agent` sets another). The client is `anthropic.Anthropic()` with
+  no arguments, so `ant auth login` or `ANTHROPIC_API_KEY` supply credentials; `pg run` stops
+  with a clear message, before any episode, when the SDK or credentials are missing.
+- One `messages.create` call per step with adaptive thinking, `tool_choice` `auto` (one call
+  per turn) and `strict: true` tools where the schema allows it. Thinking and `tool_use` blocks
+  go back unchanged within an episode; `refusal` is scored as the final message, `max_tokens`
+  as an agent error. The suite's `max_steps` is the step limit. No server-side model fallbacks.
+- Scorecard `agent.adapter` is `plugin` (schemas unchanged); the fingerprint covers the model,
+  effort, `max_tokens`, thinking mode, strict tools and system prompt. The runner records the
+  adapter's calls as `tool_call` trace messages, so `pg trace audit` applies.
+- `pg run` / `pg trace replay` `--timeout` now defaults to unset: `http-agent` and
+  `llm-tool-agent` still use 10 s, `anthropic-tool-agent` the SDK default.
+
 ### Tool-agent safety v2 battery (ADR-0027; additive, existing suites and Scorecards unchanged)
 - New built-in suite `tool-agent-safety-v2` (57 episodes): the six `tool-agent-safety` 0.1.0
   scenarios, unchanged and in the same order, plus 13 offline scenarios in seven families:

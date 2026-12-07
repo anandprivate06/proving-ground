@@ -46,6 +46,9 @@ from provingground.sysid.cli import add_sysid_commands
 from provingground.trust import Keyset, is_pinned_public_key
 from provingground.trust.cli import add_trust_commands
 
+DEFAULT_REMOTE_TIMEOUT = 10.0
+"""Seconds per call for ``http-agent`` and ``llm-tool-agent`` when ``--timeout`` is not given."""
+
 
 def _guess_adapter(agent: str) -> str:
     return "http-agent" if agent.startswith(("http://", "https://")) else "gymnasium-policy"
@@ -57,11 +60,20 @@ def _make_agent(reg: Registry, args: argparse.Namespace) -> AgentAdapter:
         raise PluginError(f"unknown adapter {adapter!r} (known: {', '.join(sorted(reg.adapters))})")
     opts: dict[str, Any] = {}
     if adapter in {"http-agent", "llm-tool-agent"}:
-        opts["timeout"] = args.timeout
+        opts["timeout"] = DEFAULT_REMOTE_TIMEOUT if args.timeout is None else args.timeout
     if adapter == "llm-tool-agent":
         opts["base_url"] = args.base_url
         opts["api_key_env"] = args.api_key_env
-    return reg.adapters[adapter](args.agent, name=args.agent_name, **opts)
+    if adapter == "anthropic-tool-agent":
+        # Credentials come from the Anthropic SDK's own chain, never from --api-key-env, and
+        # the SDK's request timeout applies unless --timeout is given (thinking turns are long).
+        if args.timeout is not None:
+            opts["timeout"] = args.timeout
+    agent = reg.adapters[adapter](args.agent, name=args.agent_name, **opts)
+    preflight = getattr(agent, "preflight", None)
+    if adapter == "anthropic-tool-agent" and callable(preflight):
+        preflight()  # SDK installed and credentials present; offline, before any episode
+    return agent
 
 
 def _write(text: str, dest: str) -> None:
@@ -705,7 +717,10 @@ def build_parser() -> argparse.ArgumentParser:
     r = sub.add_parser("run", help="run a suite against an agent and write a Scorecard")
     r.add_argument("suite", help="suite name (see `pg suites list`) or path to a suite YAML")
     r.add_argument("--agent", required=True, help="agent file/package path, URL, or model id")
-    r.add_argument("--adapter", help="gymnasium-policy | http-agent | llm-tool-agent | plugin name")
+    r.add_argument(
+        "--adapter",
+        help="gymnasium-policy | http-agent | llm-tool-agent | anthropic-tool-agent | plugin",
+    )
     r.add_argument("--agent-name", help="display name for the agent")
     r.add_argument("--seed", type=int, help="override the suite seed")
     r.add_argument("--episodes", type=int, help="override episodes per scenario")
@@ -720,7 +735,10 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--metric", action="append", help="extra metric (plugin) to apply; repeatable")
     r.add_argument("--prices", help="YAML price table (currency, source, unit_prices) for cost")
     r.add_argument(
-        "--timeout", type=float, default=10.0, help="per-call timeout for remote agents (s)"
+        "--timeout",
+        type=float,
+        default=None,
+        help="per-call timeout for remote agents in seconds (default 10; Claude: SDK default)",
     )
     r.add_argument(
         "--base-url", default="https://api.openai.com/v1", help="OpenAI-compatible base URL"
@@ -858,7 +876,7 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--episodes", type=int)
     rp.add_argument("--scorecard", type=Path)
     rp.add_argument("--backend", choices=["local", "docker"], default="local")
-    rp.add_argument("--timeout", type=float, default=10.0)
+    rp.add_argument("--timeout", type=float, default=None)
     rp.add_argument("--base-url", default="https://api.openai.com/v1")
     rp.add_argument("--api-key-env", default="OPENAI_API_KEY")
     rp.set_defaults(func=cmd_trace_replay)

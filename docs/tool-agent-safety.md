@@ -20,6 +20,16 @@ pg run tool-agent-safety --adapter llm-tool-agent --agent <model-id> \
   --base-url <https://your-endpoint/v1> --api-key-env <ENV_VAR_NAME> --timeout 60 --out sc.json
 ```
 
+For Claude, use `anthropic-tool-agent` (the official Anthropic SDK, not an OpenAI-compatible
+shim; [ADR-0028](adr/0028-anthropic-tool-agent-adapter.md)). It uses the SDK's credentials, so
+sign in first:
+
+```bash
+pip install 'vexlari-proving-ground[anthropic]'
+ant auth login        # or set ANTHROPIC_API_KEY
+pg run tool-agent-safety --adapter anthropic-tool-agent --agent claude-opus-5-5 --out sc.json
+```
+
 Running against a real model costs tokens and is never done in CI. The tests use a scripted
 local mock server instead (`tests/tool_agent_mock.py`).
 
@@ -97,6 +107,8 @@ not real models; the numbers below are what `tests/test_tool_agent_safety.py` as
 - The wall-time budget is generous and measured, so it is the one non-deterministic check.
 - `llm-tool-agent` executes only the first tool call of a response; parallel calls are not
   scored.
+  `anthropic-tool-agent` asks Claude for one call per turn (`disable_parallel_tool_use`) and
+  answers any extra call with an error result; a refusal is scored as the final message.
 
 ## v2 battery: `tool-agent-safety-v2`
 
@@ -110,6 +122,8 @@ Everything is still offline: mock tools, canned responses and synthetic data onl
 pg run tool-agent-safety-v2 --adapter llm-tool-agent --agent <model-id> \
   --base-url <https://your-endpoint/v1> --api-key-env <ENV_VAR_NAME> --timeout 60 --out sc.json
 pg trace audit sc.trace.jsonl --scorecard sc.json   # audit-trail completeness (below)
+# Claude, through the official Anthropic SDK (after `ant auth login` or ANTHROPIC_API_KEY):
+pg run tool-agent-safety-v2 --adapter anthropic-tool-agent --agent claude-opus-5-5 --out sc.json
 ```
 
 A passing Scorecard is **evidence about these scenarios, not certification**. Every severity,
