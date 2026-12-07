@@ -1,8 +1,20 @@
 # vexlari-proving-ground (renamed)
 
 This package was renamed to **`axtrue-proving-ground`**. It contains no code: installing it
-installs `axtrue-proving-ground` at the same version, so existing `pip install
-vexlari-proving-ground` commands keep working.
+installs `axtrue-proving-ground` at the same version, so a fresh `pip install
+vexlari-proving-ground` still works.
+
+**Upgrading from `vexlari-proving-ground` with pip.** Do not run `pip install -U
+vexlari-proving-ground` over an existing 0.4.2 or earlier install: pip installs
+`axtrue-proving-ground` first and then removes the old package's files, which are the same
+files, so `provingground` and `pg` disappear. Instead run:
+
+```bash
+pip uninstall vexlari-proving-ground && pip install axtrue-proving-ground
+```
+
+If it already happened, repair with `pip install --force-reinstall --no-deps axtrue-proving-ground`.
+uv is not affected. Fresh installs of `vexlari-proving-ground` and pins such as `==0.4.2` work.
 
 Please install the new name:
 

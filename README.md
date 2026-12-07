@@ -117,6 +117,18 @@ curl -sSLO https://raw.githubusercontent.com/anandprivate06/proving-ground/main/
 pg run gridworld-demo --agent random_agent.py --out scorecard.json --html report.html
 ```
 
+> **Upgrading from `vexlari-proving-ground` with pip.** Do not run `pip install -U
+> vexlari-proving-ground` over an existing 0.4.2 or earlier install: pip installs
+> `axtrue-proving-ground` first and then removes the old package's files, which are the same
+> files, so `provingground` and `pg` disappear. Instead run:
+> 
+> ```bash
+> pip uninstall vexlari-proving-ground && pip install axtrue-proving-ground
+> ```
+> 
+> If it already happened, repair with `pip install --force-reinstall --no-deps axtrue-proving-ground`.
+> uv is not affected. Fresh installs of `vexlari-proving-ground` and pins such as `==0.4.2` work.
+
 Expected output (the random agent fails on purpose, so `verdict=fail` is correct):
 
 ```text

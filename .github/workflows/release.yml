@@ -22,13 +22,28 @@ jobs:
         run: |
           version=$(uv run --no-project python -c "import re,pathlib;print(re.search(r'__version__ = \"(.+)\"', pathlib.Path('src/provingground/__init__.py').read_text()).group(1))")
           test "v${version}" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} != v${version}"; exit 1; }
-      - name: Compat alias version matches
+      - name: Compat alias matches main package
         run: |
-          main=$(grep -m1 '^version = ' pyproject.toml)
-          alias=$(grep -m1 '^version = ' compat/vexlari-proving-ground/pyproject.toml)
-          test "${main}" = "${alias}" || { echo "alias version differs: ${alias} vs ${main}"; exit 1; }
-          v=${main#version = }
-          grep -q "axtrue-proving-ground==${v//\"/}\"" compat/vexlari-proving-ground/pyproject.toml || { echo "alias dependency pin differs"; exit 1; }
+          python3 - <<'PY'
+          import re, sys, tomllib
+          main = tomllib.load(open("pyproject.toml", "rb"))["project"]
+          alias = tomllib.load(open("compat/vexlari-proving-ground/pyproject.toml", "rb"))["project"]
+          v = main["version"]
+          errs = []
+          if alias["version"] != v:
+              errs.append(f"alias version {alias['version']} != {v}")
+          pins = list(alias["dependencies"]) + [d for ds in alias["optional-dependencies"].values() for d in ds]
+          for d in pins:
+              if not re.fullmatch(rf"axtrue-proving-ground(\[[a-z0-9]+\])?=={re.escape(v)}", d):
+                  errs.append(f"bad pin {d}")
+          if set(alias["optional-dependencies"]) != set(main["optional-dependencies"]):
+              errs.append("alias extras differ from main extras")
+          for k, ds in alias["optional-dependencies"].items():
+              if ds != [f"axtrue-proving-ground[{k}]=={v}"]:
+                  errs.append(f"extra {k} must be exactly axtrue-proving-ground[{k}]=={v}")
+          if errs:
+              sys.exit("\n".join(errs))
+          PY
       - run: uv build
       # Second distribution: the vexlari-proving-ground alias (ADR-0029). It goes through the
       # same hash, sign, provenance and publish steps because it lands in dist/.
