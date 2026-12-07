@@ -240,7 +240,7 @@ def _re2() -> Any:
     except ImportError:
         raise PolicyError(
             "this policy has regex rules, which need the RE2 engine (linear-time matching); "
-            "install it with: pip install 'vexlari-proving-ground[gate]'. Regex policies are "
+            "install it with: pip install 'axtrue-proving-ground[gate]'. Regex policies are "
             "refused without it (fail closed)."
         ) from None
 

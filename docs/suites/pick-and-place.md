@@ -8,7 +8,7 @@ calibrated value, and not derived from any standard.
 Needs the `mujoco` extra:
 
 ```bash
-pip install 'vexlari-proving-ground[mujoco]'
+pip install 'axtrue-proving-ground[mujoco]'
 pg run pick-and-place --agent examples/pick_place_battery_agent.py --out scorecard.json
 # on demand, hundreds of episodes (not in CI):
 pg run pick-and-place-long --agent examples/pick_place_battery_agent.py --out long.json --no-trace

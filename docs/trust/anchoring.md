@@ -18,7 +18,7 @@ imported only by `pg anchor`; the Apache-2.0 core does not depend on it. See
 [`THIRD_PARTY_NOTICES.md`](https://github.com/anandprivate06/proving-ground/blob/main/THIRD_PARTY_NOTICES.md).
 
 ```
-pip install 'vexlari-proving-ground[anchor]'
+pip install 'axtrue-proving-ground[anchor]'
 ```
 
 ## Verify

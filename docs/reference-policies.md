@@ -14,7 +14,7 @@ declared observation length, action length and control rate, and the
     policy is used yet.
 
 ```bash
-pip install 'vexlari-proving-ground[mujoco]'
+pip install 'axtrue-proving-ground[mujoco]'
 pg run humanoid-adaptation --agent examples/reference_policy_agent.py
 pg run locomotion-robustness --agent examples/reference_policy_agent.py
 ```

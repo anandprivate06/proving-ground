@@ -9,7 +9,7 @@ A draft engineering outline of conditions a robot may meet in homes, streets and
 Needs the `mujoco` extra; CPU only:
 
 ```bash
-pip install 'vexlari-proving-ground[mujoco]'
+pip install 'axtrue-proving-ground[mujoco]'
 pg run india-pack --agent examples/india_pack_agent.py --out scorecard.json
 ```
 

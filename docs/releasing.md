@@ -12,12 +12,22 @@ Releases run from `.github/workflows/release.yml` when a tag `vX.Y.Z` is pushed:
 
 Published so far: `v0.1.0` and `v0.1.1`, both released through PyPI Trusted Publishing.
 
-Distribution name: `vexlari-proving-ground` (the import package is `provingground`, the CLI
-`pg`).
+Distribution name: `axtrue-proving-ground` (the import package is `provingground`, the CLI
+`pg`). Renamed from `vexlari-proving-ground` ([ADR-0029](adr/0029-rename-distribution-axtrue.md)).
+The old name stays on PyPI as a code-free alias (`compat/vexlari-proving-ground/`) that depends
+on `axtrue-proving-ground` at the same version. The release workflow builds and publishes both
+distributions from the same tag with the same trusted-publishing steps.
+
+**Before the first release under the new name (founder, one time):** add a *pending trusted
+publisher* for `axtrue-proving-ground` on both https://test.pypi.org and https://pypi.org (table
+under "One-time setup"). Without it the publish job fails with a 403 for the new project. The
+existing publisher for `vexlari-proving-ground` stays as it is, because the alias is published
+too.
 
 ## Release checklist
 1. Update `CHANGELOG.md` (move `[Unreleased]` entries under the new version and date).
-2. Bump `__version__` in `src/provingground/__init__.py` and `version` in `pyproject.toml`. The
+2. Bump `__version__` in `src/provingground/__init__.py`, `version` in `pyproject.toml` and
+   `version` plus the `axtrue-proving-ground==` pins in `compat/vexlari-proving-ground/pyproject.toml`. The
    workflow fails if the tag does not equal `v` + `__version__`.
 3. Merge to `main` through a pull request with CI green (tests, lint, type check, docs build,
    security scans).
@@ -30,13 +40,15 @@ Distribution name: `vexlari-proving-ground` (the import package is `provinggroun
 8. Install from PyPI in a clean virtualenv and run `pg run gridworld-demo`.
 
 ## One-time setup (maintainer)
-Done for this project; kept for reference if the project is ever re-registered.
+`vexlari-proving-ground` is already registered. **`axtrue-proving-ground` is not yet: add it
+before the first release under the new name.**
 
-On both https://test.pypi.org and https://pypi.org, add a pending Trusted Publisher:
+On both https://test.pypi.org and https://pypi.org, add a pending Trusted Publisher for
+`axtrue-proving-ground` (Account settings > Publishing > Add a new pending publisher):
 
 | Field | Value |
 |---|---|
-| PyPI project name | `vexlari-proving-ground` |
+| PyPI project name | `axtrue-proving-ground` |
 | Owner | `anandprivate06` |
 | Repository | `proving-ground` |
 | Workflow | `release.yml` |
@@ -47,10 +59,10 @@ required reviewer on `pypi` is recommended.
 
 ## Verifying a release
 ```bash
-cosign verify-blob --bundle vexlari_proving_ground-X.Y.Z-py3-none-any.whl.cosign.bundle \
+cosign verify-blob --bundle axtrue_proving_ground-X.Y.Z-py3-none-any.whl.cosign.bundle \
   --certificate-identity-regexp 'https://github.com/anandprivate06/proving-ground/.github/workflows/release.yml@refs/tags/v.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  vexlari_proving_ground-X.Y.Z-py3-none-any.whl
+  axtrue_proving_ground-X.Y.Z-py3-none-any.whl
 slsa-verifier verify-artifact --provenance-path multiple.intoto.jsonl \
-  --source-uri github.com/anandprivate06/proving-ground vexlari_proving_ground-X.Y.Z-py3-none-any.whl
+  --source-uri github.com/anandprivate06/proving-ground axtrue_proving_ground-X.Y.Z-py3-none-any.whl
 ```

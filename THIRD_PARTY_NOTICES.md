@@ -9,7 +9,7 @@ safely. Installed from PyPI, not bundled. Licence: Python Software Foundation Li
 (PSF-2.0, permissive). Source: https://github.com/tiran/defusedxml
 
 ## Optional extra `[anchor]` (not installed by default)
-`pip install 'vexlari-proving-ground[anchor]'` installs these separately distributed
+`pip install 'axtrue-proving-ground[anchor]'` installs these separately distributed
 libraries. They are not bundled in this package; they are imported only by `pg anchor` and
 `provingground.trust.anchor`, and each keeps its own licence:
 

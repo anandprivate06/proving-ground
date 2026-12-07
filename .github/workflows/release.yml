@@ -22,7 +22,17 @@ jobs:
         run: |
           version=$(uv run --no-project python -c "import re,pathlib;print(re.search(r'__version__ = \"(.+)\"', pathlib.Path('src/provingground/__init__.py').read_text()).group(1))")
           test "v${version}" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} != v${version}"; exit 1; }
+      - name: Compat alias version matches
+        run: |
+          main=$(grep -m1 '^version = ' pyproject.toml)
+          alias=$(grep -m1 '^version = ' compat/vexlari-proving-ground/pyproject.toml)
+          test "${main}" = "${alias}" || { echo "alias version differs: ${alias} vs ${main}"; exit 1; }
+          v=${main#version = }
+          grep -q "axtrue-proving-ground==${v//\"/}\"" compat/vexlari-proving-ground/pyproject.toml || { echo "alias dependency pin differs"; exit 1; }
       - run: uv build
+      # Second distribution: the vexlari-proving-ground alias (ADR-0029). It goes through the
+      # same hash, sign, provenance and publish steps because it lands in dist/.
+      - run: uv build compat/vexlari-proving-ground --out-dir dist
       - name: CycloneDX SBOM
         run: |
           python3 -m venv /tmp/sbom
@@ -72,7 +82,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: testpypi
-      url: https://test.pypi.org/p/vexlari-proving-ground
+      url: https://test.pypi.org/p/axtrue-proving-ground
     permissions:
       id-token: write
     steps:
@@ -87,7 +97,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: pypi
-      url: https://pypi.org/p/vexlari-proving-ground
+      url: https://pypi.org/p/axtrue-proving-ground
     permissions:
       id-token: write
     steps:

@@ -54,7 +54,7 @@ def test_missing_extra_is_a_clear_error(env: str, monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(gym_envs.importlib, "import_module", fake)
     from provingground.plugins import load_registry
 
-    with pytest.raises(MissingExtraError, match=r"vexlari-proving-ground\[mujoco\]"):
+    with pytest.raises(MissingExtraError, match=r"axtrue-proving-ground\[mujoco\]"):
         load_registry(entry_points=False).make_env(env, {})
 
 

@@ -5,7 +5,7 @@ A MuJoCo `Humanoid-v5` balance task on a domain-shift ladder, reported with the
 in the suite is a demo placeholder **[VALIDATE]**; nothing here is a validated benchmark.
 
 ```bash
-pip install 'vexlari-proving-ground[mujoco,verify]'
+pip install 'axtrue-proving-ground[mujoco,verify]'
 pg run humanoid-adaptation --agent examples/toy_world_model_agent.py --html report.html
 pg sign scorecard.json --key my-key.pem --key-id my-key-1 \
   --verify-url https://example.org/my-public-key.pem          # self-assessed signature

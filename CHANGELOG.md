@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Distribution rename (ADR-0029)
+- Renamed distribution to axtrue-proving-ground; vexlari-proving-ground remains as an alias
+  (`compat/vexlari-proving-ground/`, no code, depends on `axtrue-proving-ground` at the same
+  version). Import package `provingground` and CLI `pg` are unchanged; the version is unchanged.
+- `release.yml` builds and publishes both distributions with the same signing, provenance and
+  trusted-publishing steps. A PyPI pending trusted publisher for `axtrue-proving-ground` must be
+  added before the first release (see `docs/releasing.md`). Nothing is published by this change.
+
 ### Workflow hardening (zizmor high findings; additive, behaviour unchanged)
 - Every action in `ci.yml`, `release.yml` and `scorecard.yml` is pinned by full commit SHA,
   with a version comment. Each SHA is the commit that the floating ref pointed to on

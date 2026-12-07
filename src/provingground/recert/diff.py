@@ -872,7 +872,7 @@ def compare_scorecards(
     }
     report: dict[str, Any] = {
         "recert_report_version": RECERT_REPORT_VERSION,
-        "tool": {"name": "vexlari-proving-ground", "version": __version__},
+        "tool": {"name": "axtrue-proving-ground", "version": __version__},
         "notice": NOTICE,
         "old": identity(old, sig_old, label_old),
         "new": identity(new, sig_new, label_new),

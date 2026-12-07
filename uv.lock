@@ -2020,7 +2020,7 @@ wheels = [
 ]
 
 [[package]]
-name = "vexlari-proving-ground"
+name = "axtrue-proving-ground"
 version = "0.4.2"
 source = { editable = "." }
 dependencies = [
