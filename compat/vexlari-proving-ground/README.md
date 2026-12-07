@@ -13,6 +13,9 @@ files, so `provingground` and `pg` disappear. Instead run:
 pip uninstall vexlari-proving-ground && pip install axtrue-proving-ground
 ```
 
+Installing `axtrue-proving-ground` next to an old `vexlari-proving-ground` and then uninstalling
+the old one deletes the files in the same way.
+
 If it already happened, repair with `pip install --force-reinstall --no-deps axtrue-proving-ground`.
 uv is not affected. Fresh installs of `vexlari-proving-ground` and pins such as `==0.4.2` work.
 

@@ -40,7 +40,9 @@ too.
    workflow publishes to TestPyPI first, then PyPI.
 6. Check the GitHub release has the four dist files, `sbom.cdx.json` (CycloneDX), the four
    `*.cosign.bundle` Sigstore bundles and the SLSA `*.intoto.jsonl` provenance.
-7. Run the verification commands below against the published wheel.
+7. For the first release under the new name, edit the GitHub release notes to include the upgrade
+   note (`gh release edit vX.Y.Z --notes-file notes.md`; the workflow's text does not contain it).
+   Then run the verification commands below against the published wheel.
 8. Install from PyPI in a clean virtualenv and run `pg run gridworld-demo`.
 
 ## Release notes must include the upgrade note
@@ -60,6 +62,8 @@ with "file exists" for the files that went through. Recovery: fix the cause, the
 the version and tag again, or upload only the missing files manually from the `dist` artifact
 of the failed run with `twine upload` (needs a short-lived project-scoped token that is revoked
 afterwards). Do not delete or re-upload released files.
+Note that a manual `twine upload` bypasses trusted publishing and does not carry PEP 740
+attestations, so the files uploaded that way have no provenance; say so in the release notes.
 
 ## One-time setup (maintainer)
 `vexlari-proving-ground` is already registered. **`axtrue-proving-ground` is not yet: add it

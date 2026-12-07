@@ -32,6 +32,8 @@ jobs:
           errs = []
           if alias["version"] != v:
               errs.append(f"alias version {alias['version']} != {v}")
+          if list(alias["dependencies"]) != [f"axtrue-proving-ground=={v}"]:
+              errs.append("alias dependencies must be exactly axtrue-proving-ground==" + v)
           pins = list(alias["dependencies"]) + [d for ds in alias["optional-dependencies"].values() for d in ds]
           for d in pins:
               if not re.fullmatch(rf"axtrue-proving-ground(\[[a-z0-9]+\])?=={re.escape(v)}", d):
