@@ -147,15 +147,18 @@ def _offered(tools: Any) -> set[str]:
     return names
 
 
-def parse_text_tool_call(content: str, offered: set[str]) -> dict[str, Any] | None:
+def parse_text_tool_call(content: object, offered: set[str]) -> dict[str, Any] | None:
     """Opt-in strict fallback: the whole message is one tool call written as JSON.
 
     Accepted: the stripped content is exactly one JSON object, or exactly one fenced block
     (```json or untagged) holding one object, with nothing else around it. The object must be
     ``{"name": <str offered in this episode>, "arguments": {...}}``. Everything else (prose
     around JSON, several objects, other fence languages, oversized or too deeply nested JSON)
-    is not a call and the text stays a final message. Never raises.
+    is not a call and the text stays a final message. Non-string content (e.g. a list of
+    content parts) is never a call. Never raises.
     """
+    if not isinstance(content, str):
+        return None
     text = content.strip()
     if len(text) > MAX_TEXT_CALL_CHARS:
         return None

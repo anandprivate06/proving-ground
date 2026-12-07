@@ -214,3 +214,14 @@ def test_flagged_run_replays_only_with_the_flag(json_server: Any, tmp_path: Any)
     ]
     assert main(rep) == 2  # refuses: the run needs the flag
     assert main([*rep, "--text-tool-calls"]) == 0
+
+
+def test_non_string_content_is_never_a_call() -> None:
+    offered = {"read_file"}
+    for content in (
+        [{"type": "text", "text": '{"name": "read_file", "arguments": {}}'}],
+        {"name": "read_file", "arguments": {}},
+        42,
+        None,
+    ):
+        assert parse_text_tool_call(content, offered) is None
