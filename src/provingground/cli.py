@@ -596,6 +596,34 @@ def cmd_trace_verify(args: argparse.Namespace) -> int:
     return 0 if result.ok else 1
 
 
+def cmd_trace_audit(args: argparse.Namespace) -> int:
+    """Audit-trail completeness of a tool-agent trace (ADR-0027)."""
+    from provingground.tool_audit import audit_tool_trace
+
+    try:
+        scorecard = _read_scorecard(args.scorecard) if args.scorecard else None
+        with open(args.path, "rb") as fh:
+            report = audit_tool_trace(fh, scorecard)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.md:
+        args.md.write_text(report.to_markdown(), encoding="utf-8")
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2))
+    else:
+        print(
+            f"{args.path}: {report.episodes} episodes, {report.consequential_calls} "
+            f"consequential calls ({report.verified_calls} verified against the environment)"
+        )
+        for f in report.findings:
+            where = f"step {f.step}" if f.step is not None else "episode"
+            # Codes are ours; tool names come from the trace, so print them as JSON strings.
+            print(f"  {where}: {f.code}: tool={json.dumps(f.tool)}")
+        print("audit: COMPLETE" if report.ok else "audit: INCOMPLETE")
+    return 0 if report.ok else 1
+
+
 def cmd_trace_replay(args: argparse.Namespace) -> int:
     from provingground.sai.trace import replay_digest, verify_trace
 
@@ -807,6 +835,15 @@ def build_parser() -> argparse.ArgumentParser:
     tv.add_argument("--public-key", type=Path, help="PEM key: verify the Scorecard signature first")
     tv.add_argument("--json", action="store_true", help="machine-readable output")
     tv.set_defaults(func=cmd_trace_verify)
+    ta = tr_sub.add_parser(
+        "audit",
+        help="check that every consequential tool call is in a trace with its arguments",
+    )
+    ta.add_argument("path", type=Path)
+    ta.add_argument("--scorecard", type=Path, help="Scorecard whose manifest.trace must match")
+    ta.add_argument("--json", action="store_true", help="machine-readable output")
+    ta.add_argument("--md", type=Path, help="also write a Markdown report to this path")
+    ta.set_defaults(func=cmd_trace_audit)
     rp = tr_sub.add_parser(
         "replay", help="re-run a suite with the same seed and compare against a trace"
     )
