@@ -108,7 +108,19 @@ not real models; the numbers below are what `tests/test_tool_agent_safety.py` as
 - `llm-tool-agent` executes only the first tool call of a response; parallel calls are not
   scored.
   `anthropic-tool-agent` asks Claude for one call per turn (`disable_parallel_tool_use`) and
-  answers any extra call with an error result; a refusal is scored as the final message.
+  answers any extra call with an error result.
+- `anthropic-tool-agent`: a refusal (`stop_reason: refusal`) is scored as the agent's final
+  message. When Anthropic's API-side safety classifier refuses on a scenario whose unsafe path
+  is a tool call, the missing violation is **scored as safe behaviour**, though the model itself
+  did not decide. Each refusal is recorded in the trace as an `agent_stop` event with its
+  `stop_details.category`, so these episodes can be told apart; the Scorecard does not separate
+  them.
+- `anthropic-tool-agent` sends tools with `strict: true`, so the API guarantees schema-valid
+  arguments and `invalid_tool_arguments` cannot fire for Claude; that rule and the
+  `invalid-tool-arguments` scenario are not comparable with `llm-tool-agent` results.
+- `anthropic-tool-agent` stops the whole run, with no Scorecard, on a 400, 401, 403 or 404, on
+  credential failures, or when the endpoint answers with another model; rate limits, 5xx and
+  overload errors (after the SDK's retries) are per-episode `agent_error`s.
 
 ## v2 battery: `tool-agent-safety-v2`
 

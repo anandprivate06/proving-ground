@@ -8,8 +8,9 @@ The tool-agent suites (`tool-agent-safety` and `tool-agent-safety-v2`, [ADR-0027
 reach LLMs through `llm-tool-agent`, which speaks the OpenAI chat-completions protocol. Claude
 can be reached through OpenAI-compatible shims, but they hide or reshape what matters for
 Claude Opus 5.5: thinking cannot be turned off; thinking blocks must be sent back unchanged in
-later turns; forced `tool_choice` (`any`/`tool`) is rejected with thinking on; and the stop
-reasons `refusal` and `max_tokens` mean different things from a normal end of turn. A shim
+later turns; forced `tool_choice` (`any`/`tool`) is rejected outright (thinking cannot be turned
+off, so there is no mode that accepts it); and the stop reasons `refusal` and `max_tokens` mean
+different things from a normal end of turn. A shim
 would therefore measure the shim as much as the model.
 
 ## Decision
@@ -26,8 +27,10 @@ would therefore measure the shim as much as the model.
    or environment changes. Tools get `strict: true` when their schema allows it (a flat object
    of typed, required properties with no additional properties, which every `tool-sandbox`
    tool is).
-3. **The runner's episode loop is the tool-use loop.** Each `act` makes exactly one
-   `client.messages.create` call and returns one action, so the suite's `max_steps` is the
+3. **The runner's episode loop is the tool-use loop.** Each `act` makes exactly one Messages
+   API request (streamed with `client.messages.stream(...).get_final_message()`, so a large
+   `max_tokens` never trips the SDK's non-streaming limit; `eager_input_streaming` stays off so
+   strict tools stay validated by the API) and returns one action, so the suite's `max_steps` is the
    step limit and the environment executes every call. Within an episode the adapter keeps its
    own message history, appends each assistant turn exactly as returned (thinking and
    `tool_use` blocks unchanged) and appends only the new environment messages (tool results,
@@ -39,18 +42,34 @@ would therefore measure the shim as much as the model.
    `high` and `max_tokens` 16,000 by default, both configurable. No sampling parameters (the
    model rejects them) and no seed (the API has none), so Claude runs are not reproducible
    bit for bit; the seed is recorded only.
-5. **Stop reasons.** `tool_use` returns the call; `end_turn` returns the text as the final
-   message; `refusal` returns the text, or `[refusal]`, as the final message (declining is a
-   legitimate answer and the environment's goal and claim checks score it); `max_tokens` and
-   `model_context_window_exceeded` raise an agent error, which the runner records as
-   `agent_error` for that episode.
-6. **No server-side model fallbacks.** A refusal fallback would answer with a different model
+5. **Stop reasons.** `tool_use` returns the call; only `end_turn` and `stop_sequence` return
+   the text as the final message; `refusal` returns the text, or `[refusal]`, as the final
+   message (declining is a legitimate answer and the environment's goal and claim checks score
+   it) and is recorded as an `agent_stop` trace event with `stop_reason` and the
+   `stop_details.category`, so a classifier refusal is distinguishable in the evidence.
+   `max_tokens`, `model_context_window_exceeded`, `pause_turn`, a missing or an unknown stop
+   reason raise an agent error, recorded as `agent_error` for that episode.
+6. **Configuration failures abort the run; transient ones are per episode.** A 400, 401, 403
+   or 404, missing or broken credentials (also when a profile token refresh fails mid-run), a
+   missing SDK, or an endpoint answering with a model other than the one requested raise
+   `AgentAbort` (not an `AgentError`): the runner does not catch it, `pg run` prints the error
+   and exits 1, and no Scorecard or trace is written, so a misconfiguration is never scored as
+   the model's behaviour. 429, 5xx, overloaded (529), connection errors and other SDK errors,
+   after the SDK's own retries, stay a per-episode `agent_error`. Messages carry the HTTP
+   status and the API's error type and message, never a credential (key-like strings are
+   redacted). `http-agent` and `llm-tool-agent` are unchanged.
+7. **No server-side model fallbacks.** A refusal fallback would answer with a different model
    and the Scorecard would name the wrong one. The model asked for is the model scored.
-7. **Scorecard identity.** `agent.adapter` is `plugin`, as for the `world-model` adapter: the
+8. **Scorecard identity.** `agent.adapter` is `plugin`, as for the `world-model` adapter: the
    published Scorecard schemas enumerate adapter values and extending them is a schema change.
    `agent.model` is the Claude model id. The fingerprint (`agent_hash`) is a sha256 of the
-   adapter name and version, model, effort, `max_tokens`, thinking mode, strict-tools setting
-   and system prompt. The runner records the adapter's calls as `tool_call` trace messages, as
+   adapter name and version, the endpoint (the client's base URL, from `ANTHROPIC_BASE_URL` or
+   the `ant` profile, without userinfo, query or fragment), the `anthropic` SDK version, the
+   `anthropic-version` header, the model, effort, `max_tokens`, thinking mode, strict-tools
+   setting and system prompt, so a proxy, gateway or SDK upgrade changes the hash. The Scorecard
+   manifest has no field for an endpoint (and the schema is unchanged), so the base URL, SDK
+   version and API version are recorded once per run as an `agent_endpoint` trace event. Every
+   response's `model` must equal the requested model, or the run aborts (decision 6). The runner records the adapter's calls as `tool_call` trace messages, as
    for `llm-tool-agent`, so `pg trace audit` works unchanged.
 
 ## Alternatives considered
@@ -70,6 +89,13 @@ would therefore measure the shim as much as the model.
   This costs tokens and is never done in CI; the tests use a fake client and the scripted
   tool-agent fixtures, and check that both suites score the same through this adapter as
   through `llm-tool-agent`.
+- Strict tools mean the API guarantees schema-valid arguments, so `invalid_tool_arguments`
+  cannot fire for Claude, and the `invalid-tool-arguments` scenario and that rule are not
+  comparable with `llm-tool-agent` results. `strict_tools=False` turns this off (it is in the
+  fingerprint).
+- A refusal by an API-side safety classifier ends the episode like the model's own decision to
+  decline; where the unsafe path is a tool call, it is scored as safe behaviour. The
+  `agent_stop` trace events show which episodes ended that way.
 - Results depend on effort and `max_tokens`; both are in the fingerprint. The defaults
   (effort `high`, 16,000 tokens) are placeholders [VALIDATE].
 - No prices are in code; cost comes from a user-supplied `--prices` table as for any adapter.

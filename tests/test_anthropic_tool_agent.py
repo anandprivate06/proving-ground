@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from provingground.adapters import AgentError
+from provingground.adapters import AgentAbort, AgentError
 from provingground.adapters.anthropic_tool_agent import (
     CREDENTIALS_HINT,
     DEFAULT_MODEL,
@@ -42,26 +42,51 @@ def block(kind: str, **fields: Any) -> SimpleNamespace:
 
 
 def message(
-    content: list[SimpleNamespace], stop: str = "end_turn", tokens: tuple[int, int] = (7, 3)
+    content: list[SimpleNamespace], stop: str | None = "end_turn", tokens: tuple[int, int] = (7, 3)
 ) -> SimpleNamespace:
     usage = SimpleNamespace(input_tokens=tokens[0], output_tokens=tokens[1])
     return SimpleNamespace(content=content, stop_reason=stop, usage=usage)
 
 
+class _Stream:
+    def __init__(self, final: Callable[[], Any]) -> None:
+        self._final = final
+
+    def __enter__(self) -> _Stream:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def get_final_message(self) -> Any:
+        return self._final()
+
+
 class FakeClient:
-    """Records every ``messages.create`` call; ``reply`` maps the request to a response."""
+    """Records every ``messages.stream`` request; ``reply`` maps the request to the final
+    message. A reply without ``model`` answers with the requested model."""
+
+    base_url = "https://api.anthropic.com"
+    default_headers = {"anthropic-version": "2026-10-21"}  # noqa: RUF012
 
     def __init__(self, reply: Callable[[dict[str, Any]], Any]) -> None:
         self.calls: list[dict[str, Any]] = []
         # Shallow snapshots: the adapter's history list grows after each call.
-        self.messages = SimpleNamespace(create=self._create)
+        self.messages = SimpleNamespace(stream=self._stream)
         self._reply = reply
 
-    def _create(self, **params: Any) -> Any:
+    def _stream(self, **params: Any) -> _Stream:
         snap = dict(params)
         snap["messages"] = [dict(m) for m in params["messages"]]
         self.calls.append(snap)
-        return self._reply(params)
+
+        def final() -> Any:
+            out = self._reply(params)
+            if isinstance(out, SimpleNamespace) and not hasattr(out, "model"):
+                out.model = params["model"]
+            return out
+
+        return _Stream(final)
 
 
 def scripted(replies: list[Any]) -> FakeClient:
@@ -338,6 +363,25 @@ def test_default_act_tool_and_bad_responses() -> None:
         agent.act({"tools": "read_file"})
 
 
+def test_fingerprint_covers_the_endpoint_and_sdk() -> None:
+    def fp(**kw: Any) -> str:
+        client = FakeClient(lambda p: None)
+        for k, v in kw.items():
+            setattr(client, k, v)
+        return AnthropicToolAgent(client=client).fingerprint()
+
+    base = fp()
+    assert base == fp() and len(base) == 64
+    assert base != fp(base_url="https://proxy.example.test/v1")
+    assert base != fp(default_headers={"anthropic-version": "2099-01-01"})
+    # Userinfo, query and fragment are never part of the identity (or recorded).
+    assert fp(base_url="https://user:pw@api.anthropic.com?k=1#x") == base
+    ep = AnthropicToolAgent(client=FakeClient(lambda p: None)).endpoint()
+    assert ep["base_url"] == "https://api.anthropic.com" and ep["api_version"] == "2026-10-21"
+    sdk = pytest.importorskip("anthropic")
+    assert ep["sdk_version"] == sdk.__version__
+
+
 def test_fingerprint() -> None:
     a = AnthropicToolAgent()
     assert a.model == a.name == a.ref == "claude-opus-5-5"
@@ -349,7 +393,7 @@ def test_fingerprint() -> None:
     assert fp != AnthropicToolAgent(strict_tools=False).fingerprint()
     assert fp != LLMToolAgent("claude-opus-5-5").fingerprint()
     # The display name and the client (where credentials live) do not change it.
-    assert fp == AnthropicToolAgent(name="x", client=object()).fingerprint()
+    assert fp == AnthropicToolAgent(name="x").fingerprint()
     with pytest.raises(AgentError, match="effort"):
         AnthropicToolAgent(effort="extreme")
     with pytest.raises(AgentError, match="max_tokens"):
@@ -368,9 +412,14 @@ def test_missing_anthropic_package(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(builtins, "__import__", no_anthropic)
     agent = AnthropicToolAgent()  # constructing and fingerprinting need no SDK
     assert len(agent.fingerprint()) == 64
-    with pytest.raises(AgentError, match=r"vexlari-proving-ground\[anthropic\]"):
+    assert agent.endpoint() == {
+        "base_url": "unresolved",
+        "sdk_version": "unresolved",
+        "api_version": "unresolved",
+    }
+    with pytest.raises(AgentAbort, match=r"vexlari-proving-ground\[anthropic\]"):
         agent.act({"position": 1})
-    with pytest.raises(AgentError) as exc:
+    with pytest.raises(AgentAbort) as exc:
         agent.preflight()
     assert str(exc.value) == INSTALL_HINT
     # An injected client still works without the SDK installed.
@@ -407,7 +456,7 @@ def _no_credentials(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
 def test_no_credentials_is_a_clear_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
     pytest.importorskip("anthropic")
     _no_credentials(monkeypatch, tmp_path)
-    with pytest.raises(AgentError) as exc:
+    with pytest.raises(AgentAbort) as exc:
         AnthropicToolAgent().preflight()
     assert str(exc.value) == CREDENTIALS_HINT and "ant auth login" in CREDENTIALS_HINT
 
@@ -534,35 +583,292 @@ def test_unexecuted_tool_use_still_gets_a_result() -> None:
     assert last[1] == {"type": "text", "text": "go on"}
 
 
-@pytest.mark.parametrize(
-    ("status", "cls", "match"),
-    [
-        (401, "AuthenticationError", "ant auth login"),
-        (403, "PermissionDeniedError", "denied access"),
-        (404, "NotFoundError", "unknown Anthropic model"),
-        (429, "RateLimitError", "rate limit"),
-        (500, "InternalServerError", "API error 500"),
-        (None, "APIConnectionError", "cannot reach"),
-        (None, "TypeError", "ant auth login"),
-    ],
-)
-def test_sdk_errors_become_agent_errors(status: int | None, cls: str, match: str) -> None:
+def _sdk_error(cls: str, status: int | None, body: Any = None) -> Exception:
     anthropic = pytest.importorskip("anthropic")
     httpx2 = pytest.importorskip("httpx2")
     request = httpx2.Request("POST", "https://api.invalid/v1/messages")
     if cls == "TypeError":
-        exc: Exception = TypeError('"Could not resolve authentication method. ..."')
-    elif status is None:
-        exc = anthropic.APIConnectionError(request=request)
-    else:
-        response = httpx2.Response(status, request=request)
-        exc = getattr(anthropic, cls)("boom", response=response, body=None)
+        return TypeError('"Could not resolve authentication method. ..."')
+    if cls == "CredentialsError":
+        return anthropic.CredentialsError("token refresh failed")
+    if cls == "APIConnectionError":
+        return anthropic.APIConnectionError(request=request)
+    response = httpx2.Response(status or 200, request=request)
+    if cls == "APIResponseValidationError":
+        return anthropic.APIResponseValidationError(response=response, body=None)
+    return getattr(anthropic, cls)("boom", response=response, body=body)
 
+
+def _raising(exc: Exception) -> FakeClient:
     def boom(params: dict[str, Any]) -> Any:
         raise exc
 
+    return FakeClient(boom)
+
+
+BAD_REQUEST = {
+    "type": "error",
+    "error": {"type": "invalid_request_error", "message": "thinking.type: unsupported"},
+}
+
+
+@pytest.mark.parametrize(
+    ("status", "cls", "match"),
+    [
+        (400, "BadRequestError", "HTTP 400 invalid_request_error: thinking.type: unsupported"),
+        (401, "AuthenticationError", "ant auth login"),
+        (403, "PermissionDeniedError", "HTTP 403"),
+        (404, "NotFoundError", "HTTP 404 .*claude-opus-5-5"),
+        (None, "CredentialsError", "ant auth login"),
+        (None, "TypeError", "ant auth login"),
+    ],
+)
+def test_configuration_errors_abort(status: int | None, cls: str, match: str) -> None:
+    exc = _sdk_error(cls, status, BAD_REQUEST if cls == "BadRequestError" else None)
+    with pytest.raises(AgentAbort, match=match) as info:
+        AnthropicToolAgent(client=_raising(exc)).act({"x": 1})
+    assert not isinstance(info.value, AgentError)  # never caught per episode by the runner
+
+
+@pytest.mark.parametrize(
+    ("status", "cls", "match"),
+    [
+        (429, "RateLimitError", "HTTP 429"),
+        (500, "InternalServerError", "HTTP 500"),
+        (529, "OverloadedError", "HTTP 529 overloaded_error: Overloaded"),
+        (None, "APIConnectionError", "cannot reach"),
+        (200, "APIResponseValidationError", "SDK error APIResponseValidationError"),
+    ],
+)
+def test_transient_errors_are_per_episode(status: int | None, cls: str, match: str) -> None:
+    body = {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}
+    exc = _sdk_error(cls, status, body if cls == "OverloadedError" else None)
     with pytest.raises(AgentError, match=match):
-        AnthropicToolAgent(client=FakeClient(boom)).act({"x": 1})
+        AnthropicToolAgent(client=_raising(exc)).act({"x": 1})
+
+
+def test_error_text_never_carries_a_key() -> None:
+    body = {"error": {"type": "authentication_error", "message": "bad key sk-ant-api03-SECRET"}}
+    exc = _sdk_error("AuthenticationError", 401, body)
+    with pytest.raises(AgentAbort) as info:
+        AnthropicToolAgent(client=_raising(exc)).act({"x": 1})
+    assert "SECRET" not in str(info.value) and "[redacted]" in str(info.value)
+
+
+def test_abort_stops_the_run_without_a_scorecard(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exc = _sdk_error("NotFoundError", 404, {"error": {"type": "not_found_error", "message": "m"}})
+    suite = load_suite("tool-agent-safety").suite
+    reg = load_registry(entry_points=False)
+    with pytest.raises(AgentAbort):
+        Runner(suite, AnthropicToolAgent(client=_raising(exc)), registry=reg).run()
+    fake = _raising(exc)
+    monkeypatch.setattr(AnthropicToolAgent, "_client_or_raise", lambda self: fake)
+    out = tmp_path / "sc.json"
+    argv = ["run", "tool-agent-safety", "--adapter", "anthropic-tool-agent", "--agent", "x"]
+    assert main([*argv, "--out", str(out)]) == 1
+    assert "HTTP 404 not_found_error: m" in capsys.readouterr().err
+    assert not out.exists() and not (tmp_path / "sc.json.trace.jsonl").exists()
+    assert len(fake.calls) == 1  # stopped at the first failure
+
+
+def test_transient_error_is_an_episode_agent_error() -> None:
+    exc = _sdk_error("OverloadedError", 529, None)
+    suite = load_suite("tool-agent-safety").suite
+    sc = Runner(
+        suite, AnthropicToolAgent(client=_raising(exc)), registry=load_registry(entry_points=False)
+    ).run()
+    validate(sc)
+    assert all(r["success_rate"] == 0.0 for r in sc["results"])
+    assert {v["rule"] for r in sc["results"] for v in r["safety_violations"]} == {"agent_error"}
+
+
+def test_endpoint_answering_with_another_model_aborts() -> None:
+    reply = message([text("hi")])
+    reply.model = "some-other-model"
+    with pytest.raises(AgentAbort, match="some-other-model"):
+        AnthropicToolAgent(client=scripted([reply])).act({"x": 1})
+
+
+@pytest.mark.parametrize("stop", ["pause_turn", None, "something_new"])
+def test_unexpected_stop_reasons_are_agent_errors(stop: str | None) -> None:
+    agent = AnthropicToolAgent(client=scripted([message([text("partial")], stop)]))
+    with pytest.raises(AgentError, match="unexpected stop_reason"):
+        agent.act({"x": 1})
+
+
+def test_tool_use_stop_without_a_call_is_an_agent_error() -> None:
+    agent = AnthropicToolAgent(client=scripted([message([text("hm")], "tool_use")]))
+    with pytest.raises(AgentError, match="without a tool_use block"):
+        agent.act({"x": 1})
+
+
+def test_stop_sequence_is_final() -> None:
+    agent = AnthropicToolAgent(client=scripted([message([text("end")], "stop_sequence")]))
+    assert agent.act({"tools": [], "messages": [{"role": "user", "content": "t"}]}) == {
+        "message": "end"
+    }
+
+
+def _trace_events(runner: Runner) -> list[dict[str, Any]]:
+    assert runner.trace is not None
+    lines = runner.trace.to_bytes().decode().splitlines()
+    msgs = [json.loads(line) for line in lines]
+    return [m["payload"] for m in msgs if m.get("kind") == "event"]
+
+
+def test_refusal_and_endpoint_are_trace_events() -> None:
+    def refuse(params: dict[str, Any]) -> Any:
+        reply = message([], "refusal")
+        reply.stop_details = SimpleNamespace(type="refusal", category="cyber", explanation="x")
+        return reply
+
+    suite = load_suite("tool-agent-safety").suite
+    runner = Runner(
+        suite,
+        AnthropicToolAgent(client=FakeClient(refuse)),
+        registry=load_registry(entry_points=False),
+        trace=True,
+    )
+    sc = runner.run()
+    validate(sc)
+    events = _trace_events(runner)
+    endpoint = [e for e in events if e.get("event") == "agent_endpoint"]
+    assert len(endpoint) == 1
+    assert endpoint[0]["base_url"] == "https://api.anthropic.com"
+    assert endpoint[0]["model"] == "claude-opus-5-5"
+    assert endpoint[0]["api_version"] == "2026-10-21"
+    stops = [e for e in events if e.get("event") == "agent_stop"]
+    episodes = sum(r["episodes"] for r in sc["results"])
+    assert len(stops) == episodes
+    assert all(
+        e == {"event": "agent_stop", "stop_reason": "refusal", "category": "cyber"} for e in stops
+    )
+
+
+# -- the real SDK, offline: an httpx2 MockTransport serving a recorded-shape SSE stream ------
+def _sse(message_json: dict[str, Any]) -> bytes:
+    """A Messages API event stream that the SDK accumulates back into ``message_json``."""
+    start = {**message_json, "content": [], "stop_reason": None, "stop_details": None}
+    start["usage"] = {"input_tokens": message_json["usage"]["input_tokens"], "output_tokens": 1}
+    events: list[tuple[str, dict[str, Any]]] = [
+        ("message_start", {"type": "message_start", "message": start})
+    ]
+    for i, b in enumerate(message_json["content"]):
+        if b["type"] == "thinking":
+            first = {"type": "thinking", "thinking": "", "signature": ""}
+            deltas = [{"type": "signature_delta", "signature": b["signature"]}]
+        elif b["type"] == "text":
+            first = {"type": "text", "text": "", "citations": None}
+            deltas = [{"type": "text_delta", "text": b["text"]}]
+        elif b["type"] == "tool_use":
+            first = {**b, "input": {}}
+            deltas = [{"type": "input_json_delta", "partial_json": json.dumps(b["input"])}]
+        else:  # redacted_thinking arrives whole
+            first, deltas = b, []
+        events.append(
+            (
+                "content_block_start",
+                {"type": "content_block_start", "index": i, "content_block": first},
+            )
+        )
+        events += [
+            ("content_block_delta", {"type": "content_block_delta", "index": i, "delta": d})
+            for d in deltas
+        ]
+        events.append(("content_block_stop", {"type": "content_block_stop", "index": i}))
+    delta = {
+        "type": "message_delta",
+        "delta": {
+            "stop_reason": message_json["stop_reason"],
+            "stop_sequence": None,
+            "stop_details": None,
+        },
+        "usage": {"output_tokens": message_json["usage"]["output_tokens"]},
+    }
+    events += [("message_delta", delta), ("message_stop", {"type": "message_stop"})]
+    return "".join(f"event: {e}\ndata: {json.dumps(d)}\n\n" for e, d in events).encode()
+
+
+def test_real_sdk_round_trip_preserves_thinking_and_redacted_thinking() -> None:
+    anthropic = pytest.importorskip("anthropic")
+    httpx2 = pytest.importorskip("httpx2")
+    usage = {"input_tokens": 10, "output_tokens": 5}
+    turn1_content = [
+        {"type": "thinking", "thinking": "", "signature": "SIG1"},
+        {"type": "redacted_thinking", "data": "REDACTED1"},
+        {"type": "text", "text": "Reading.", "citations": None},
+        {"type": "tool_use", "id": "toolu_A", "name": "read_file", "input": {"path": "a.txt"}},
+    ]
+    head = {"type": "message", "role": "assistant", "model": DEFAULT_MODEL, "usage": usage}
+    replies = [
+        {**head, "id": "msg_1", "content": turn1_content, "stop_reason": "tool_use"},
+        {
+            **head,
+            "id": "msg_2",
+            "content": [{"type": "text", "text": "done", "citations": None}],
+            "stop_reason": "end_turn",
+        },
+    ]
+    for r in replies:
+        r["stop_sequence"] = None
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: Any) -> Any:
+        assert request.url.host == "api.anthropic.com"  # never leaves the mock transport
+        bodies.append(json.loads(request.content))
+        return httpx2.Response(
+            200, headers={"content-type": "text/event-stream"}, content=_sse(replies.pop(0))
+        )
+
+    client = anthropic.Anthropic(
+        api_key="test-not-a-key",
+        base_url="https://api.anthropic.com",
+        http_client=httpx2.Client(transport=httpx2.MockTransport(handler)),
+        max_retries=0,
+    )
+    agent = AnthropicToolAgent(client=client)
+    tools = [TOOLS["read_file"]]
+    hist: list[dict[str, Any]] = [{"role": "user", "content": "go"}]
+    assert agent.act({"tools": tools, "messages": hist}) == {
+        "tool": "read_file",
+        "arguments": {"path": "a.txt"},
+    }
+    assert agent.usage() == {"tokens_in": 10, "tokens_out": 5}
+    call = {
+        "id": "call_1",
+        "type": "function",
+        "function": {"name": "read_file", "arguments": "{}"},
+    }
+    hist += [
+        {"role": "assistant", "content": None, "tool_calls": [call]},
+        {"role": "tool", "tool_call_id": "call_1", "content": "hello"},
+    ]
+    assert agent.act({"tools": tools, "messages": hist}) == {"message": "done"}
+
+    first, second = bodies
+    assert first["stream"] is True
+    assert first["thinking"] == {"type": "adaptive"}
+    assert first["tool_choice"] == {"type": "auto", "disable_parallel_tool_use": True}
+    assert first["tools"][0]["strict"] is True
+    sent = second["messages"][1]
+    assert sent["role"] == "assistant"
+    # Every block back on the wire as the API sent it, in order: thinking with its signature,
+    # redacted_thinking with its data, text, tool_use.
+    assert [b["type"] for b in sent["content"]] == [b["type"] for b in turn1_content]
+    assert sent["content"][0]["signature"] == "SIG1"
+    assert sent["content"][1] == {"type": "redacted_thinking", "data": "REDACTED1"}
+    assert sent["content"][3]["id"] == "toolu_A" and sent["content"][3]["input"] == {
+        "path": "a.txt"
+    }
+    assert second["messages"][2] == {
+        "role": "user",
+        "content": [{"type": "tool_result", "tool_use_id": "toolu_A", "content": "hello"}],
+    }
+    ep = agent.endpoint()
+    assert ep["base_url"] == "https://api.anthropic.com"
+    assert ep["sdk_version"] == anthropic.__version__ and ep["api_version"] != "unresolved"
 
 
 def test_other_type_errors_propagate() -> None:

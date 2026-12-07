@@ -17,9 +17,21 @@ All notable changes to this project are documented here. The format follows
   per turn) and `strict: true` tools where the schema allows it. Thinking and `tool_use` blocks
   go back unchanged within an episode; `refusal` is scored as the final message, `max_tokens`
   as an agent error. The suite's `max_steps` is the step limit. No server-side model fallbacks.
-- Scorecard `agent.adapter` is `plugin` (schemas unchanged); the fingerprint covers the model,
-  effort, `max_tokens`, thinking mode, strict tools and system prompt. The runner records the
-  adapter's calls as `tool_call` trace messages, so `pg trace audit` applies.
+- Requests are streamed (`messages.stream(...).get_final_message()`), so a large `max_tokens`
+  never hits the SDK's non-streaming limit. Only `end_turn` and `stop_sequence` are final;
+  `pause_turn`, a missing or an unknown stop reason is an agent error. A refusal is recorded as
+  an `agent_stop` trace event with its `stop_details.category`.
+- New `AgentAbort` (not an `AgentError`): 400/401/403/404, credential failures, a missing SDK or
+  an endpoint answering with another model stop the run with no Scorecard; 429, 5xx, overloaded
+  and connection errors stay per-episode `agent_error`. Messages carry the API error type and
+  message, never credentials. `http-agent` and `llm-tool-agent` are unchanged.
+- Scorecard `agent.adapter` is `plugin` (schemas unchanged); the fingerprint covers the
+  endpoint (base URL without userinfo or query), the `anthropic` SDK version, the
+  `anthropic-version` header, the model, effort, `max_tokens`, thinking mode, strict tools and
+  system prompt. The endpoint is also recorded once per run as an `agent_endpoint` trace event.
+  The runner records the adapter's calls as `tool_call` trace messages, so `pg trace audit`
+  applies, and records adapter-reported events (optional `trace_events()`).
+- Strict tools mean `invalid_tool_arguments` cannot fire for Claude (documented in Limits).
 - `pg run` / `pg trace replay` `--timeout` now defaults to unset: `http-agent` and
   `llm-tool-agent` still use 10 s, `anthropic-tool-agent` the SDK default.
 

@@ -15,7 +15,7 @@ import yaml
 
 from provingground import __version__
 from provingground._json import loads_bounded
-from provingground.adapters.base import AgentAdapter, AgentError
+from provingground.adapters.base import AgentAbort, AgentAdapter, AgentError
 from provingground.adapters.hardware_bridge import HARDWARE_LATCH, HardwareBridgeSafetyError
 from provingground.adapters.ros2 import Ros2NotInstalledError
 from provingground.assessment import SELF_ASSESSED, VERIFIED, assessment_label
@@ -949,6 +949,7 @@ def main(argv: list[str] | None = None) -> int:
         SuiteError,
         PluginError,
         AgentError,
+        AgentAbort,
         DockerError,
         HardwareBridgeSafetyError,
         Ros2NotInstalledError,

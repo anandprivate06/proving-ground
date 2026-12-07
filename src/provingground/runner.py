@@ -105,6 +105,19 @@ of the trace file limit (``MAX_FILE_BYTES``, 64 MiB), so the harness's own messa
 A resource cap, not a validated value."""
 
 
+def _agent_trace_events(agent: Any) -> list[dict[str, Any]]:
+    """Events an adapter reports about its last action (``trace_events()``; optional). Each is
+    a mapping with a string ``event``; anything else is dropped."""
+    fn = getattr(agent, "trace_events", None)
+    if not callable(fn):
+        return []
+    out = []
+    for ev in fn() or ():
+        if isinstance(ev, Mapping) and isinstance(ev.get("event"), str):
+            out.append({str(k): v for k, v in ev.items()})
+    return out
+
+
 def _agent_extension(agent: Any) -> Mapping[str, Any]:
     """The agent's SAI v0.2 fields for the last action (adapters predating v0.2 report none)."""
     fn = getattr(agent, "sai_extension", None)
@@ -611,6 +624,9 @@ class Runner:
                 mode = (wm.get("adaptation_state") or {}).get("mode")
                 adaptation_mode = mode if isinstance(mode, str) else adaptation_mode
                 predicted = _predicted_vector(wm)
+                for event in _agent_trace_events(self.agent):
+                    if tr is not None:  # e.g. the endpoint, or a refusal's stop reason
+                        tr.append("event", env.name, event, shift_context=sc)
                 is_tool = (
                     self.agent.adapter in TOOL_ADAPTERS or getattr(self.agent, "tool_agent", False)
                 ) and _is_tool_call(action)

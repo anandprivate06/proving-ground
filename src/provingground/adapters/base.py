@@ -17,6 +17,13 @@ class AgentError(RuntimeError):
     """The agent could not be loaded or failed to produce an action."""
 
 
+class AgentAbort(RuntimeError):
+    """A configuration or infrastructure failure that invalidates the whole run (for example
+    rejected credentials, an unknown model, a request the API refuses as invalid, or an endpoint
+    answering with another model). Not an :class:`AgentError`: the runner does not catch it per
+    episode, so the run stops and no Scorecard is written."""
+
+
 def hash_path(path: Path) -> str:
     """sha256 of a file, or of a directory (sorted relative paths + contents)."""
     h = hashlib.sha256()

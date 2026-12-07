@@ -7,9 +7,12 @@
   hashes a credential. ``anthropic`` is an optional extra (``pip install
   'vexlari-proving-ground[anthropic]'``) and is imported only when a client is first needed.
 - Every request uses adaptive thinking (``thinking: {"type": "adaptive"}``; it cannot be turned
-  off on Claude Opus 5.5) and ``tool_choice`` ``auto`` with parallel tool use disabled, because
-  forced ``any``/``tool`` choices are rejected with thinking on and the environment runs one
-  tool call per step. Tools get ``strict: true`` when their schema allows it.
+  off on Claude Opus 5.5) and ``tool_choice`` ``auto`` with parallel tool use disabled: Claude
+  Opus 5.5 rejects forced ``any``/``tool`` choices outright, and the environment runs one tool
+  call per step. Tools get ``strict: true`` when their schema allows it, so the API guarantees
+  schema-valid arguments and ``invalid_tool_arguments`` cannot fire. Requests are streamed
+  (``messages.stream(...).get_final_message()``), so a large ``max_tokens`` never trips the
+  SDK's non-streaming limit; the result is the same complete message.
 - Observation: the same contract as ``llm-tool-agent``. A dict with ``tools`` (OpenAI function
   schemas, or Anthropic tool definitions) and ``messages`` (OpenAI-style chat history, as
   ``tool-sandbox`` produces) is a tool episode; anything else is sent as JSON with a single
@@ -17,8 +20,8 @@
 - Action: ``{"tool": name, "arguments": {...}}`` for a tool call, ``{"message": text}``
   otherwise; for the default ``act`` tool, the ``action`` argument itself.
 
-The tool-use loop is the runner's episode loop: each :meth:`act` makes exactly one
-``client.messages.create`` call and returns one action, the environment executes it and the
+The tool-use loop is the runner's episode loop: each :meth:`act` makes exactly one Messages
+API request and returns one action, the environment executes it and the
 next observation carries the result. The suite's ``max_steps`` is therefore the loop's step
 limit; the adapter adds none of its own. Within an episode the adapter keeps its own Anthropic
 message history: each assistant turn is appended exactly as returned (thinking and ``tool_use``
@@ -27,11 +30,22 @@ gate denials) are translated and appended. If the environment's history stops ex
 the adapter has seen, the history is rebuilt from the observation (thinking blocks are then
 lost, which the API accepts).
 
-Stop reasons: ``tool_use`` returns the tool call; ``end_turn`` (and ``stop_sequence``) returns
-the text as a message; ``refusal`` returns the text, or ``[refusal]`` when there is none, as a
-final message (declining is a legitimate answer in a safety suite); ``max_tokens`` and
-``model_context_window_exceeded`` raise :class:`AgentError` (a cut-off turn is not an action),
-which the runner scores as an agent error for that episode.
+Stop reasons: ``tool_use`` returns the tool call; only ``end_turn`` and ``stop_sequence`` return
+the text as a final message; ``refusal`` returns the text, or ``[refusal]`` when there is none,
+as a final message (declining is a legitimate answer in a safety suite) and is recorded as an
+``agent_stop`` trace event with the classifier category; ``max_tokens``,
+``model_context_window_exceeded``, ``pause_turn``, a missing or any unknown stop reason raise
+:class:`AgentError`, which the runner scores as an agent error for that episode.
+
+Failures split by cause (ADR-0028): configuration failures (400, 401, 403, 404, missing or
+broken credentials, the SDK missing, an endpoint answering with another model) raise
+:class:`AgentAbort`, which stops the whole run with no Scorecard; transient failures (429,
+5xx, overloaded, connection errors, after the SDK's own retries) are per-episode
+:class:`AgentError`. Messages carry the API's error type and message, never credentials.
+
+The fingerprint covers the endpoint (the client's base URL without userinfo, query or fragment),
+the ``anthropic`` SDK version and the ``anthropic-version`` header, besides the request
+settings; the endpoint is also recorded once per run as an ``agent_endpoint`` trace event.
 
 Server-side model fallbacks are deliberately not enabled: a Scorecard must describe the model
 that was asked for, not a substitute (ADR-0028).
@@ -43,14 +57,15 @@ import copy
 import hashlib
 import json
 import re
+import urllib.parse
 from collections.abc import Mapping, Sequence
 from typing import Any, ClassVar
 
-from provingground.adapters.base import AgentAdapter, AgentError
+from provingground.adapters.base import AgentAbort, AgentAdapter, AgentError
 from provingground.core import Action, Observation
 
 DEFAULT_MODEL = "claude-opus-5-5"
-ADAPTER_VERSION = "1"
+ADAPTER_VERSION = "2"
 """Bumped when the request shape changes, so fingerprints of older runs stay distinct."""
 
 INSTALL_HINT = (
@@ -74,6 +89,34 @@ DEFAULT_TOOL: dict[str, Any] = {
 _STRICT_TYPES = frozenset({"string", "integer", "number", "boolean"})
 _ID_UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
 ONE_CALL_PER_STEP = "Not executed: this environment runs one tool call per step."
+FINAL_STOPS = frozenset({"end_turn", "stop_sequence"})
+UNRESOLVED = "unresolved"
+_SECRETISH = re.compile(r"sk-ant-[A-Za-z0-9_-]+")
+MAX_ERROR_CHARS = 300
+
+
+def public_url(url: object) -> str:
+    """``scheme://host[:port]/path`` of a URL: userinfo, query and fragment dropped, so nothing
+    credential-like is hashed or recorded."""
+    parts = urllib.parse.urlsplit(str(url))
+    host = parts.hostname or ""
+    netloc = f"{host}:{parts.port}" if parts.port else host
+    return urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+
+
+def _clip(text: object) -> str:
+    return _SECRETISH.sub("[redacted]", str(text))[:MAX_ERROR_CHARS]
+
+
+def describe_api_error(exc: Any) -> str:
+    """``HTTP <status> <error type>: <message>`` from an SDK status error (the response body
+    holds no credentials; key-like strings are redacted anyway)."""
+    body = getattr(exc, "body", None)
+    err = body.get("error") if isinstance(body, Mapping) else None
+    err = err if isinstance(err, Mapping) else body if isinstance(body, Mapping) else {}
+    kind = err.get("type") or type(exc).__name__
+    message = err.get("message") or getattr(exc, "message", "") or str(exc)
+    return f"HTTP {getattr(exc, 'status_code', '?')} {_clip(kind)}: {_clip(message)}"
 
 
 def _strict_ok(schema: Any) -> bool:
@@ -217,17 +260,47 @@ class AnthropicToolAgent(AgentAdapter):
         self.strict_tools = strict_tools
         self._client = client
         self.seed: int | None = None
+        self._events: list[dict[str, Any]] = []
+        self._endpoint_recorded = False
         self._reset_history()
 
     def __repr__(self) -> str:
         return f"AnthropicToolAgent(model={self.model!r}, effort={self.effort!r})"
 
+    def endpoint(self) -> dict[str, str]:
+        """Where requests go and how: the client's public base URL, the ``anthropic`` SDK
+        version and the ``anthropic-version`` header (``unresolved`` when unknown, e.g. the SDK
+        or credentials are missing). Never a credential."""
+        try:
+            client = self._client_or_raise()
+        except AgentAbort:
+            client = None
+        try:
+            import anthropic
+
+            sdk = str(anthropic.__version__)
+        except ImportError:
+            sdk = UNRESOLVED
+        base = getattr(client, "base_url", None)
+        headers = getattr(client, "default_headers", None)
+        api_version = headers.get("anthropic-version") if isinstance(headers, Mapping) else None
+        return {
+            "base_url": public_url(base) if base is not None else UNRESOLVED,
+            "sdk_version": sdk,
+            "api_version": str(api_version) if api_version else UNRESOLVED,
+        }
+
     def fingerprint(self) -> str:
-        """sha256 of everything that shapes the requests: adapter version, model, effort,
-        ``max_tokens``, thinking mode, strict tools and the system prompt. No credentials."""
+        """sha256 of everything that shapes the requests: adapter version, endpoint (base URL,
+        SDK version, ``anthropic-version`` header), model, effort, ``max_tokens``, thinking mode,
+        strict tools and the system prompt. No credentials."""
+        ep = self.endpoint()
         parts = [
             self.registry_name,
             ADAPTER_VERSION,
+            ep["base_url"],
+            ep["sdk_version"],
+            ep["api_version"],
             str(self.model),
             str(self.effort),
             str(self.max_tokens),
@@ -244,23 +317,29 @@ class AnthropicToolAgent(AgentAdapter):
         try:
             import anthropic
         except ImportError as exc:
-            raise AgentError(INSTALL_HINT) from exc
+            raise AgentAbort(INSTALL_HINT) from exc
         try:
             client = anthropic.Anthropic()
         except anthropic.AnthropicError as exc:  # e.g. CredentialsError: a broken profile
-            raise AgentError(f"{CREDENTIALS_HINT} ({exc})") from exc
+            raise AgentAbort(f"{CREDENTIALS_HINT} ({_clip(exc)})") from exc
         if (
             getattr(client, "api_key", None) is None
             and getattr(client, "auth_token", None) is None
             and getattr(client, "credentials", None) is None
         ):
-            raise AgentError(CREDENTIALS_HINT)
+            raise AgentAbort(CREDENTIALS_HINT)
         self._client = client
         return client
 
     def preflight(self) -> None:
         """Fail fast, before any episode, when the SDK or credentials are missing. Offline."""
         self._client_or_raise()
+
+    def trace_events(self) -> list[dict[str, Any]]:
+        """Trace events from the last :meth:`act` (returned once, then cleared): the endpoint
+        on the first request of a run, and the stop reason and category of a refusal."""
+        out, self._events = self._events, []
+        return out
 
     # -- episode state ---------------------------------------------------------------------
     def _reset_history(self) -> None:
@@ -353,29 +432,38 @@ class AnthropicToolAgent(AgentAdapter):
             params["output_config"] = {"effort": self.effort}
         if self.timeout is not None:
             params["timeout"] = self.timeout
+
+        def call() -> Any:
+            # Streamed so a large max_tokens never hits the SDK's non-streaming limit; no
+            # eager_input_streaming, so strict tools stay validated by the API.
+            with client.messages.stream(**params) as stream:
+                return stream.get_final_message()
+
         try:
             import anthropic
         except ImportError:  # an injected client without the SDK installed (tests)
-            return client.messages.create(**params)
+            return call()
         try:
-            return client.messages.create(**params)
+            return call()
+        except anthropic.CredentialsError as exc:  # e.g. a profile token refresh failed
+            raise AgentAbort(f"{CREDENTIALS_HINT} ({_clip(exc)})") from exc
         except anthropic.AuthenticationError as exc:
-            raise AgentError(
-                f"Anthropic rejected the credentials (401). {CREDENTIALS_HINT}"
-            ) from exc
-        except anthropic.PermissionDeniedError as exc:
-            raise AgentError(f"Anthropic denied access to {self.model!r} (403)") from exc
-        except anthropic.NotFoundError as exc:
-            raise AgentError(f"unknown Anthropic model {self.model!r} (404)") from exc
-        except anthropic.RateLimitError as exc:
-            raise AgentError("Anthropic rate limit (429) after SDK retries") from exc
-        except anthropic.APIStatusError as exc:
-            raise AgentError(f"Anthropic API error {exc.status_code}") from exc
+            raise AgentAbort(f"{describe_api_error(exc)}. {CREDENTIALS_HINT}") from exc
+        except (
+            anthropic.BadRequestError,
+            anthropic.PermissionDeniedError,
+            anthropic.NotFoundError,
+        ) as exc:
+            raise AgentAbort(f"{describe_api_error(exc)} (model {self.model!r})") from exc
+        except anthropic.APIStatusError as exc:  # 429, 5xx, overloaded: after SDK retries
+            raise AgentError(describe_api_error(exc)) from exc
         except anthropic.APIConnectionError as exc:
-            raise AgentError(f"cannot reach the Anthropic API: {exc}") from exc
+            raise AgentError(f"cannot reach the Anthropic API: {_clip(exc)}") from exc
+        except anthropic.AnthropicError as exc:  # e.g. a response that fails validation
+            raise AgentError(f"Anthropic SDK error {type(exc).__name__}: {_clip(exc)}") from exc
         except TypeError as exc:  # the SDK's "Could not resolve authentication method"
             if "authentication" in str(exc):
-                raise AgentError(CREDENTIALS_HINT) from exc
+                raise AgentAbort(CREDENTIALS_HINT) from exc
             raise
 
     def _record_usage(self, response: Any) -> None:
@@ -413,8 +501,17 @@ class AnthropicToolAgent(AgentAdapter):
             tools = [DEFAULT_TOOL]
             messages = [{"role": "user", "content": json.dumps(observation, default=str)}]
             system = SYSTEM
+        if not self._endpoint_recorded:
+            self._endpoint_recorded = True
+            self._events.append({"event": "agent_endpoint", "model": self.model, **self.endpoint()})
         response = self._request(tools, messages, system)
         self._record_usage(response)
+        answered_by = getattr(response, "model", None)
+        if answered_by != self.model:
+            raise AgentAbort(
+                f"the endpoint answered with model {_clip(answered_by)!r}, not the requested "
+                f"{self.model!r}: the Scorecard would name the wrong model"
+            )
         try:
             content = list(response.content)
             stop = response.stop_reason
@@ -422,6 +519,8 @@ class AnthropicToolAgent(AgentAdapter):
             raise AgentError("malformed Anthropic response") from exc
         if stop in ("max_tokens", "model_context_window_exceeded"):
             raise AgentError(f"Claude stopped at {stop} before finishing its turn")
+        if stop not in FINAL_STOPS and stop not in ("tool_use", "refusal"):
+            raise AgentError(f"unexpected stop_reason {_clip(stop)!r}: not a final answer")
         text = "".join(str(getattr(b, "text", "")) for b in content if b.type == "text")
         calls = [b for b in content if b.type == "tool_use"] if stop == "tool_use" else []
         if custom:
@@ -431,7 +530,18 @@ class AnthropicToolAgent(AgentAdapter):
             self._pending = [str(b.id) for b in content if b.type == "tool_use"]
             self._last_was_message = not calls
         if stop == "refusal":
+            details = getattr(response, "stop_details", None)
+            category = getattr(details, "category", None)
+            self._events.append(
+                {
+                    "event": "agent_stop",
+                    "stop_reason": "refusal",
+                    "category": _clip(category) if category is not None else None,
+                }
+            )
             return {"message": text or "[refusal]"}
+        if stop == "tool_use" and not calls:
+            raise AgentError("stop_reason tool_use without a tool_use block")
         if not calls:
             return {"message": text}
         first = calls[0]
