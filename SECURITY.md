@@ -36,4 +36,5 @@ Every pull request, every push to `main` and a weekly run go through:
 
 Releases are built in CI with a CycloneDX SBOM, Sigstore keyless signatures and SLSA
 provenance, and published through PyPI Trusted Publishing; [docs/releasing.md](docs/releasing.md)
-explains how to verify one.
+explains how to verify one. Provenance is a GitHub artifact attestation (`gh attestation verify`)
+for releases after v0.4.2, and SLSA-generator provenance (`slsa-verifier`) up to v0.4.2.

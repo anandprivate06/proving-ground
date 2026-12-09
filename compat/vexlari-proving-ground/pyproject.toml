@@ -29,6 +29,8 @@ verify = ["axtrue-proving-ground[verify]==0.4.2"]
 anchor = ["axtrue-proving-ground[anchor]==0.4.2"]
 ros2 = ["axtrue-proving-ground[ros2]==0.4.2"]
 gate = ["axtrue-proving-ground[gate]==0.4.2"]
+anthropic = ["axtrue-proving-ground[anthropic]==0.4.2"]
+reference = ["axtrue-proving-ground[reference]==0.4.2"]
 
 [project.urls]
 Homepage = "https://github.com/anandprivate06/proving-ground"
