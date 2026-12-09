@@ -32,7 +32,7 @@ def _require(module: str, extra: str) -> Any:
     except ImportError as exc:
         raise MissingExtraError(
             f"this environment needs `{module}`; "
-            f"install it with: pip install 'vexlari-proving-ground[{extra}]'"
+            f"install it with: pip install 'axtrue-proving-ground[{extra}]'"
         ) from exc
 
 

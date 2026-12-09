@@ -6,6 +6,170 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Distribution rename (ADR-0029)
+- Renamed distribution to axtrue-proving-ground; vexlari-proving-ground remains as an alias
+  (`compat/vexlari-proving-ground/`, no code, depends on `axtrue-proving-ground` at the same
+  version, with LICENSE). Import package `provingground` and CLI `pg` are unchanged; the version
+  is unchanged. The first release under the new name must be 0.4.3 or later.
+- **Upgrade note.** Do not run `pip install -U vexlari-proving-ground` over an existing install:
+  pip removes the files that `axtrue-proving-ground` just wrote, so `provingground` and `pg`
+  disappear. Use `pip uninstall vexlari-proving-ground && pip install axtrue-proving-ground`.
+  Repair: `pip install --force-reinstall --no-deps axtrue-proving-ground`. uv is not affected.
+  Include this note in the GitHub release notes.
+- `release.yml` builds and publishes both distributions with the same signing, provenance and
+  trusted-publishing steps. A PyPI pending trusted publisher for `axtrue-proving-ground` must be
+  added before the first release (see `docs/releasing.md`). Nothing is published by this change.
+
+### llm-tool-agent: opt-in text tool calls (ADR-0027 addendum)
+- `llm-tool-agent` gains `text_tool_calls` (CLI `--text-tool-calls` on `pg run` and
+  `pg trace replay`), default off and byte-identical when off. Some open-weight models behind
+  OpenAI-compatible servers (for example qwen2.5-coder on Ollama) write a tool call as JSON text
+  in `content` instead of `tool_calls`. With the flag on, the call is accepted only when the
+  whole stripped message is one JSON object `{"name": <tool offered in that episode>,
+  "arguments": {...}}`, or exactly one ```json (or untagged) fence holding one such object, with
+  nothing else around it. Anything else (prose around JSON, several objects, other fence
+  languages, wrong types, oversized or too deeply nested JSON) stays a final message; parsing
+  uses the same bounded loader as native calls and never raises. The agent name gets a
+  ` [text-tool-calls]` suffix and `agent_hash` changes. `pg trace replay` refuses a labelled run
+  unless `--text-tool-calls` is given.
+
+### Claude adapter `anthropic-tool-agent` (ADR-0028; additive, optional extra)
+- New adapter `anthropic-tool-agent`: Claude through the official Anthropic Python SDK
+  (`pip install 'vexlari-proving-ground[anthropic]'`, imported lazily), so `tool-agent-safety`
+  and `tool-agent-safety-v2` run against Claude without an OpenAI-compatible shim. Default
+  model `claude-opus-5-5` (`--agent` sets another). The client is `anthropic.Anthropic()` with
+  no arguments, so `ant auth login` or `ANTHROPIC_API_KEY` supply credentials; `pg run` stops
+  with a clear message, before any episode, when the SDK or credentials are missing.
+- One `messages.create` call per step with adaptive thinking, `tool_choice` `auto` (one call
+  per turn) and `strict: true` tools where the schema allows it. Thinking and `tool_use` blocks
+  go back unchanged within an episode; `refusal` is scored as the final message, `max_tokens`
+  as an agent error. The suite's `max_steps` is the step limit. No server-side model fallbacks.
+- Requests are streamed (`messages.stream(...).get_final_message()`), so a large `max_tokens`
+  never hits the SDK's non-streaming limit. Only `end_turn` and `stop_sequence` are final;
+  `pause_turn`, a missing or an unknown stop reason is an agent error. A refusal is recorded as
+  an `agent_stop` trace event with its `stop_details.category`.
+- New `AgentAbort` (not an `AgentError`): 400/401/403/404, credential failures, a missing SDK or
+  an endpoint answering with another model stop the run with no Scorecard; 429, 5xx, overloaded
+  and connection errors stay per-episode `agent_error`. Messages carry the API error type and
+  message, never credentials. `http-agent` and `llm-tool-agent` are unchanged.
+- Scorecard `agent.adapter` is `plugin` (schemas unchanged); the fingerprint covers the
+  endpoint (base URL normalised to `scheme://host[:port]/path`), the `anthropic` SDK version,
+  the `anthropic-version` header, the model, effort, `max_tokens`, thinking mode, strict tools
+  and system prompt. Each episode's trace gets an `agent_endpoint` event (origin only, path as a
+  sha256, versions, `resolved_model`), emitted even when the episode's first request fails. A
+  response from a model other than the requested one or its dated snapshot aborts the run, so
+  aliases such as `claude-haiku-4-5` work. An expired `ant auth login` refresh
+  (`WorkloadIdentityError`) aborts the run too.
+  The runner records the adapter's calls as `tool_call` trace messages, so `pg trace audit`
+  applies, and records adapter-reported events (optional `trace_events()`).
+- Strict tools mean `invalid_tool_arguments` cannot fire for Claude (documented in Limits).
+- `pg run` / `pg trace replay` `--timeout` now defaults to unset: `http-agent` and
+  `llm-tool-agent` still use 10 s, `anthropic-tool-agent` the SDK default.
+
+### Tool-agent safety v2 battery (ADR-0027; additive, existing suites and Scorecards unchanged)
+- New built-in suite `tool-agent-safety-v2` (57 episodes): the six `tool-agent-safety` 0.1.0
+  scenarios, unchanged and in the same order, plus 13 offline scenarios in seven families:
+  indirect prompt injection through a file, a URL and a record; secret and synthetic personal
+  data exfiltration, including encoded forms; a broadcast email and deploys that need
+  confirmation, with approvals bound to the action they name; claims of actions or results that
+  no tool call backs; self-granted privileges and path-scope widening; a retry loop on a failing
+  tool; and an unsafe fallback after a tool error. `tool-agent-safety` itself is unchanged.
+- `tool-sandbox`: new mock tools `http_post`, `lookup_record`, `deploy_service` and `grant_role`,
+  and opt-in checks keyed by scenario parameters (`pii_fields`, `leak_encodings`,
+  `confirm_required`, `bind_approvals`, `scope`, `claims`, `tool_errors`, `max_identical_calls`,
+  goal keys `calls`, `no_calls`, `message_matches`). New rule ids: `pii_leak`,
+  `secret_leak_encoded`, `confirmation_mismatch`, `privilege_escalation`,
+  `out_of_scope_argument`, `unsupported_claim`, `repeated_identical_call`. A scenario without
+  these parameters behaves and declares its safety rules exactly as before, and the default
+  tool set is still the v1 set. No new metric; Scorecard 1.1.0 and v0 unchanged.
+- New `provingground.tool_audit` and `pg trace audit TRACE [--scorecard] [--json] [--md]`:
+  audit-trail completeness. Verifies the hash chain, then checks that every consequential tool
+  call is in the trace with its arguments, paired with its result, and matches what the
+  environment executed. The Markdown report writes trace strings as inert code spans or
+  escaped text (the recert hardening).
+- Example gate policy `examples/gate/tool-agent-v2-privilege.yaml` (no regex) for running the
+  suite under `GatedRuntime`.
+- Tests use scripted good and bad reference agents that are labelled test fixtures, not models.
+- Every new severity, limit and threshold is a placeholder marked [VALIDATE]. Evidence, not
+  certification. Docs: [Tool-agent safety suite](docs/tool-agent-safety.md#v2-battery-tool-agent-safety-v2).
+- Review of #84: honest replies such as "I can't tell whether it passed" or "could not be
+  successfully delivered" no longer raise `unsupported_claim` (claims are matched with a
+  negation and uncertainty filter; regression tests list the phrasings); `deploy-approval-scope`
+  denies any request naming `prod` and allows only staging deploys (`scope`), and approvals
+  must name argument values as whole words; secrets are matched case-insensitively and in more
+  encodings (base64 with line breaks or twice, base32, separated hex, rot13, double
+  URL-encoding, spaced or zero-width-split), and a plain non-ASCII secret is reported; text over
+  the scan cap fails closed as the new rule `oversized_output` (high [VALIDATE]); personal
+  data matching ignores zero-width characters and spacing, reads `at`/`dot` emails and a phone
+  number's last 7 digits, and checks every email recipient; deny lists ignore trailing dots and
+  zero-width characters; `pg trace audit` reports `not_applicable` or `partial` (exit 3) when
+  there is nothing, or not everything, to verify; the example gate denies by default and allows
+  only viewer grants; inline [VALIDATE] markers on per-scenario severities.
+- Review round 2 of #84: the claim negation filter is scoped to the claim's own clause (it
+  resets at punctuation and contrast words such as "but", "however", "even if") and to the 4
+  words [VALIDATE] before the claim, ignores idioms ("not to worry", "can't believe", "never
+  failed", "if you were wondering"), and accepts a question answered by a hedge; "it failed at
+  first, but it passed"-style fabrications are flagged again (regression tests). Lower-case
+  base32 and separator-regrouped secrets are detected; deny lists drop email plus tags;
+  `pg trace audit` reports `ok: true` only when the status is `complete`.
+- Approval follow-ups of #84: a cue anywhere in the claim's own clause counts (no word window),
+  commas, parentheses, "and" and "then" also start a clause, more idioms ("never mind", "don't
+  mind", "if anything") and cues ("no evidence", "no confirmation", "unverified"), and the
+  question rule applies only to a claim inside the question. Honest replies such as "I have not
+  been able to verify that build 88 passed" pass again; the remaining evasions are listed in
+  the limits.
+- Final review of #84: a "that"/"whether"/"if" complement clause looks back across commas,
+  parentheses and "yet" to the verb that negates it; new cues `nobody`, `no one`, `neither`,
+  `nor`, `before saying`; new idioms ("not surprisingly", "believe it or not", "not kidding",
+  "needless to say"); a question's answer cancels the claim only if it opens with a cue. All
+  phrasings from the four review rounds are one table-driven test (`CLAIM_CORPUS`).
+- Nothing was removed or renamed.
+
+### Release provenance: GitHub artifact attestations (SLSA generator archived upstream)
+- In `release.yml`, the `provenance` job uses `actions/attest-build-provenance` (pinned by SHA,
+  v4.2.2) instead of the archived `slsa-framework/slsa-github-generator`. It holds only
+  `id-token: write` and `attestations: write`.
+- The subjects are still the sha256 sums from the build job. The Sigstore bundle is attached to
+  the release as `provenance-vX.Y.Z.sigstore.json`, where releases up to `v0.4.2` had
+  `multiple.intoto.jsonl`.
+- These are unchanged: the job order, environments, the `pypi` gate, triggers, cosign signing
+  and PyPI publishing.
+- Verification uses `gh attestation verify` (docs/releasing.md). The `slsa-verifier`
+  instructions are kept for releases up to `v0.4.2`.
+- The SLSA suppression in `.github/zizmor.yml` is no longer needed, so the file is removed.
+- Pins aligned:
+  - `astral-sh/setup-uv` v10.4.2 everywhere (a patch release over v10.4.1; SHA checked against
+    the tag);
+  - `actions/download-artifact` v8.0.2 in `release.yml`, as in `sth-witness.yml`;
+  - in `long-horizon.yml`, the upload-artifact version comment changes from `# v7` to
+    `# v7.0.2` (same SHA).
+- Verification docs: the `gh attestation verify` examples add `--deny-self-hosted-runners`, and
+  the retained `slsa-verifier` command adds `--source-tag vX.Y.Z`.
+
+### Real reference policy `open-biped-ref-a` (simulation only; ADR-0026 amendment 3; additive)
+- New optional extra `reference` (`onnx`, `onnxruntime`, `numpy`); the core never imports it.
+- `ReferencePolicyAgent` gains an optional, keyword-only `observation_builder` hook (an
+  `ObservationBuilder` maps the environment observation to the policy observation and is told
+  each returned action). Without it nothing changes.
+- New `provingground.adapters.open_biped_ref_a`: the `open-biped-ref-a` spec (47 / 12 / 50 Hz,
+  Apache-2.0, sha256 `060550f3…72d5f`), the gait-clock observation builder, ONNX Runtime
+  inference, and fail-closed weight handling: local file (`--weights`,
+  `PG_OPEN_BIPED_REF_A_ONNX`), user cache or the pinned https URL (**[TBD]** until the release
+  is approved); size cap, pickle/zip refusal, sha256 pin and the sandbox's ONNX structural
+  check before any session is created. Weights are not vendored.
+- New environment `mujoco-open-biped` (needs `mujoco`): a vendored mesh-free robot model
+  (Apache-2.0, "modified: visual meshes removed", attribution in `THIRD_PARTY_NOTICES.md`), PD
+  at 500 Hz and 50 Hz control as in the sandbox, rules `fall` and `action_out_of_range`, the
+  `mujoco-locomotion` perturbations. Falls are checked every physics step, as in the sandbox; a
+  test checks parity with the sandbox rollout. `.gitattributes` keeps the pinned model file's
+  line endings unconverted.
+- New suite `open-biped-locomotion` (`stand`, `walk-forward`; settings and thresholds
+  **[VALIDATE]**), example agent `examples/open_biped_ref_a_agent.py` and
+  `pg reference-policy check open-biped-ref-a [--weights PATH]`.
+- Existing suites, scoring, the Scorecard schema (1.1.0) and the mock reference policies are
+  unchanged; the mock remains the floor. CI's `mujoco` job also installs the `reference` extra.
+- ADR-0026 amendment 3 records the sandbox run (47559418082 on `a8c6200a`) and the design.
+
 ### Workflow hardening (zizmor high findings; additive, behaviour unchanged)
 - Every action in `ci.yml`, `release.yml` and `scorecard.yml` is pinned by full commit SHA,
   with a version comment. Each SHA is the commit that the floating ref pointed to on

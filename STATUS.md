@@ -1,6 +1,6 @@
 # Status
 
-Roadmap detail: [docs/roadmap.md](docs/roadmap.md). Current release: **v0.4.2 (alpha)**.
+Roadmap detail: [docs/roadmap.md](docs/roadmap.md). Current release: **v0.4.2 (alpha)**. Updated 7 Dec 2026.
 
 | Stage | Scope | Status |
 |---|---|---|
@@ -21,6 +21,11 @@ Planned workstreams outside the R-numbering:
   ([ADR-0017](docs/adr/0017-real-to-sim-scene-import.md)). First slice shipped in v0.4.0 (scene interface, MJCF/URDF import, mock reconstructor; no real reconstruction tool integrated).
 - **India scenario pack** **[VALIDATE]**: scenarios for Indian deployment settings, reviewed by
   local domain experts before any claim. Shipped in v0.4.0 as `india-pack` **[VALIDATE]**; expert review is pending.
+
+- **Sim-to-real loop** (founder addendum, 5 Dec 2026): merged on `main` after v0.4.2 and not yet
+  released: `pg sysid` system-ID calibration score ([#72](https://github.com/anandprivate06/proving-ground/pull/72),
+  ADR-0023) and `pg recert` Scorecard diff / re-certification report ([#73](https://github.com/anandprivate06/proving-ground/pull/73),
+  ADR-0024). Evidence, not certification; both ADRs are still marked Proposed.
 
 Scorecards and tiers are evidence, not legal certification.
 

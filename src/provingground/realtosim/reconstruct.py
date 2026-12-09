@@ -24,7 +24,7 @@ from provingground.realtosim.safe import BundleError
 from provingground.realtosim.scene import SceneAsset
 
 try:
-    _VERSION = importlib.metadata.version("vexlari-proving-ground")
+    _VERSION = importlib.metadata.version("axtrue-proving-ground")
 except importlib.metadata.PackageNotFoundError:  # pragma: no cover - source checkout
     _VERSION = "0+unknown"
 

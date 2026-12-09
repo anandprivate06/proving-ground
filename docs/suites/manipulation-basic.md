@@ -3,7 +3,7 @@
 MuJoCo pick-and-place. Needs the `mujoco` extra:
 
 ```bash
-pip install 'vexlari-proving-ground[mujoco]'
+pip install 'axtrue-proving-ground[mujoco]'
 pg run manipulation-basic --agent examples/pick_place_agent.py --out scorecard.json
 ```
 

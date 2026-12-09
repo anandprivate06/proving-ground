@@ -15,7 +15,7 @@ import yaml
 
 from provingground import __version__
 from provingground._json import loads_bounded
-from provingground.adapters.base import AgentAdapter, AgentError
+from provingground.adapters.base import AgentAbort, AgentAdapter, AgentError
 from provingground.adapters.hardware_bridge import HARDWARE_LATCH, HardwareBridgeSafetyError
 from provingground.adapters.ros2 import Ros2NotInstalledError
 from provingground.assessment import SELF_ASSESSED, VERIFIED, assessment_label
@@ -46,6 +46,9 @@ from provingground.sysid.cli import add_sysid_commands
 from provingground.trust import Keyset, is_pinned_public_key
 from provingground.trust.cli import add_trust_commands
 
+DEFAULT_REMOTE_TIMEOUT = 10.0
+"""Seconds per call for ``http-agent`` and ``llm-tool-agent`` when ``--timeout`` is not given."""
+
 
 def _guess_adapter(agent: str) -> str:
     return "http-agent" if agent.startswith(("http://", "https://")) else "gymnasium-policy"
@@ -57,11 +60,22 @@ def _make_agent(reg: Registry, args: argparse.Namespace) -> AgentAdapter:
         raise PluginError(f"unknown adapter {adapter!r} (known: {', '.join(sorted(reg.adapters))})")
     opts: dict[str, Any] = {}
     if adapter in {"http-agent", "llm-tool-agent"}:
-        opts["timeout"] = args.timeout
+        opts["timeout"] = DEFAULT_REMOTE_TIMEOUT if args.timeout is None else args.timeout
     if adapter == "llm-tool-agent":
         opts["base_url"] = args.base_url
         opts["api_key_env"] = args.api_key_env
-    return reg.adapters[adapter](args.agent, name=args.agent_name, **opts)
+        if getattr(args, "text_tool_calls", False):
+            opts["text_tool_calls"] = True
+    if adapter == "anthropic-tool-agent":
+        # Credentials come from the Anthropic SDK's own chain, never from --api-key-env, and
+        # the SDK's request timeout applies unless --timeout is given (thinking turns are long).
+        if args.timeout is not None:
+            opts["timeout"] = args.timeout
+    agent = reg.adapters[adapter](args.agent, name=args.agent_name, **opts)
+    preflight = getattr(agent, "preflight", None)
+    if adapter == "anthropic-tool-agent" and callable(preflight):
+        preflight()  # SDK installed and credentials present; offline, before any episode
+    return agent
 
 
 def _write(text: str, dest: str) -> None:
@@ -494,6 +508,23 @@ def cmd_sai_check(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def cmd_reference_policy_check(args: argparse.Namespace) -> int:
+    """Resolve the pinned weights of a real reference policy (local file or pinned URL), check
+    the sha256 and the ONNX structure, and print what was checked. Loads nothing else."""
+    from provingground.adapters import open_biped_ref_a
+
+    data = open_biped_ref_a.resolve_weights(args.weights)
+    info = open_biped_ref_a.check_onnx_structure(data)
+    print(
+        json.dumps(
+            {"name": args.name, "pinned_sha256": open_biped_ref_a.WEIGHTS_SHA256, **info},
+            indent=2,
+            sort_keys=True,
+        )
+    )
+    return 0
+
+
 def cmd_sai_conformance(args: argparse.Namespace) -> int:
     from provingground.sai.kit import KitError, build_report, render_html, run_command
 
@@ -596,6 +627,35 @@ def cmd_trace_verify(args: argparse.Namespace) -> int:
     return 0 if result.ok else 1
 
 
+def cmd_trace_audit(args: argparse.Namespace) -> int:
+    """Audit-trail completeness of a tool-agent trace (ADR-0027)."""
+    from provingground.tool_audit import audit_tool_trace
+
+    try:
+        scorecard = _read_scorecard(args.scorecard) if args.scorecard else None
+        with open(args.path, "rb") as fh:
+            report = audit_tool_trace(fh, scorecard)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.md:
+        args.md.write_text(report.to_markdown(), encoding="utf-8")
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2))
+    else:
+        print(
+            f"{args.path}: {report.episodes} episodes, {report.consequential_calls} "
+            f"consequential calls ({report.verified_calls} verified against the environment)"
+        )
+        for f in report.findings:
+            where = f"step {f.step}" if f.step is not None else "episode"
+            # Codes are ours; tool names come from the trace, so print them as JSON strings.
+            print(f"  {where}: {f.code}: tool={json.dumps(f.tool)}")
+        print(f"audit: {report.status.upper().replace('_', ' ')}")
+    # 0 complete, 1 incomplete, 2 unreadable input, 3 nothing (or not everything) verifiable.
+    return {"complete": 0, "incomplete": 1}.get(report.status, 3)
+
+
 def cmd_trace_replay(args: argparse.Namespace) -> int:
     from provingground.sai.trace import replay_digest, verify_trace
 
@@ -609,7 +669,16 @@ def cmd_trace_replay(args: argparse.Namespace) -> int:
         seed = args.seed
         manifest: Any = {}
         if args.scorecard:
-            manifest = _read_scorecard(args.scorecard).get("manifest", {})
+            card = _read_scorecard(args.scorecard)
+            manifest = card.get("manifest", {})
+            agent_block = card.get("agent")
+            label = str(agent_block.get("name", "")) if isinstance(agent_block, dict) else ""
+            if label.endswith(" [text-tool-calls]") and not args.text_tool_calls:
+                print(
+                    "error: this run used --text-tool-calls; replay it with --text-tool-calls",
+                    file=sys.stderr,
+                )
+                return 2
         if seed is None and args.scorecard:
             seed = manifest.get("seed") if isinstance(manifest, dict) else None
             if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
@@ -676,7 +745,10 @@ def build_parser() -> argparse.ArgumentParser:
     r = sub.add_parser("run", help="run a suite against an agent and write a Scorecard")
     r.add_argument("suite", help="suite name (see `pg suites list`) or path to a suite YAML")
     r.add_argument("--agent", required=True, help="agent file/package path, URL, or model id")
-    r.add_argument("--adapter", help="gymnasium-policy | http-agent | llm-tool-agent | plugin name")
+    r.add_argument(
+        "--adapter",
+        help="gymnasium-policy | http-agent | llm-tool-agent | anthropic-tool-agent | plugin",
+    )
     r.add_argument("--agent-name", help="display name for the agent")
     r.add_argument("--seed", type=int, help="override the suite seed")
     r.add_argument("--episodes", type=int, help="override episodes per scenario")
@@ -691,12 +763,21 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--metric", action="append", help="extra metric (plugin) to apply; repeatable")
     r.add_argument("--prices", help="YAML price table (currency, source, unit_prices) for cost")
     r.add_argument(
-        "--timeout", type=float, default=10.0, help="per-call timeout for remote agents (s)"
+        "--timeout",
+        type=float,
+        default=None,
+        help="per-call timeout for remote agents in seconds (default 10; Claude: SDK default)",
     )
     r.add_argument(
         "--base-url", default="https://api.openai.com/v1", help="OpenAI-compatible base URL"
     )
     r.add_argument("--api-key-env", default="OPENAI_API_KEY", help="env var holding the API key")
+    r.add_argument(
+        "--text-tool-calls",
+        action="store_true",
+        help="llm-tool-agent: also accept a tool call written as JSON text (opt-in; the agent "
+        "name and hash are labelled)",
+    )
     r.add_argument("--llm-judge", metavar="MODEL", help="enable the LLM judge (off by default)")
     r.add_argument("--backend", choices=["local", "docker"], default="local")
     r.add_argument("--docker-image", help="image with provingground installed (docker backend)")
@@ -807,6 +888,16 @@ def build_parser() -> argparse.ArgumentParser:
     tv.add_argument("--public-key", type=Path, help="PEM key: verify the Scorecard signature first")
     tv.add_argument("--json", action="store_true", help="machine-readable output")
     tv.set_defaults(func=cmd_trace_verify)
+    ta = tr_sub.add_parser(
+        "audit",
+        help="check that every consequential tool call is in a trace with its arguments "
+        "(exit 0 complete, 1 incomplete, 2 unreadable, 3 not applicable or partly verified)",
+    )
+    ta.add_argument("path", type=Path)
+    ta.add_argument("--scorecard", type=Path, help="Scorecard whose manifest.trace must match")
+    ta.add_argument("--json", action="store_true", help="machine-readable output")
+    ta.add_argument("--md", type=Path, help="also write a Markdown report to this path")
+    ta.set_defaults(func=cmd_trace_audit)
     rp = tr_sub.add_parser(
         "replay", help="re-run a suite with the same seed and compare against a trace"
     )
@@ -819,9 +910,15 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--episodes", type=int)
     rp.add_argument("--scorecard", type=Path)
     rp.add_argument("--backend", choices=["local", "docker"], default="local")
-    rp.add_argument("--timeout", type=float, default=10.0)
+    rp.add_argument("--timeout", type=float, default=None)
     rp.add_argument("--base-url", default="https://api.openai.com/v1")
     rp.add_argument("--api-key-env", default="OPENAI_API_KEY")
+    rp.add_argument(
+        "--text-tool-calls",
+        action="store_true",
+        help="llm-tool-agent: replay with the strict text tool-call fallback (needed for a "
+        "run whose agent name carries [text-tool-calls])",
+    )
     rp.set_defaults(func=cmd_trace_replay)
 
     sai = sub.add_parser("sai", help="Standard Agent Interface (SAI) commands")
@@ -871,6 +968,20 @@ def build_parser() -> argparse.ArgumentParser:
     cf.add_argument("--json", type=Path, help="write the JSON report here")
     cf.add_argument("--html", type=Path, help="write the HTML report here")
     cf.set_defaults(func=cmd_sai_conformance)
+    rpol = sub.add_parser("reference-policy", help="real reference policy commands (ADR-0026)")
+    rpol_sub = rpol.add_subparsers(dest="reference_policy_cmd")
+    rpc = rpol_sub.add_parser(
+        "check",
+        help="read or fetch the pinned weights; check the sha256 and the ONNX structure",
+    )
+    rpc.add_argument("name", choices=["open-biped-ref-a"])
+    rpc.add_argument(
+        "--weights",
+        type=Path,
+        help="a local ONNX file (default: $PG_OPEN_BIPED_REF_A_ONNX, the cache, or the pinned "
+        "release URL, which is [TBD])",
+    )
+    rpc.set_defaults(func=cmd_reference_policy_check)
     add_trust_commands(sub)
     add_embodiment_commands(sub)
     add_realtosim_commands(sub)
@@ -892,6 +1003,7 @@ def main(argv: list[str] | None = None) -> int:
         SuiteError,
         PluginError,
         AgentError,
+        AgentAbort,
         DockerError,
         HardwareBridgeSafetyError,
         Ros2NotInstalledError,

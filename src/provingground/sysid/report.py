@@ -325,7 +325,7 @@ def build_report(
         flags[r["status"]] = flags.get(r["status"], 0) + 1
     report: dict[str, Any] = {
         "sysid_report_version": SYSID_REPORT_VERSION,
-        "tool": {"name": "vexlari-proving-ground", "version": __version__},
+        "tool": {"name": "axtrue-proving-ground", "version": __version__},
         "notice": NOTICE,
         "model": {
             "name": MODEL_NAME,

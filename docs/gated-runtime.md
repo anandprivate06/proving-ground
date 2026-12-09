@@ -218,7 +218,7 @@ violations.
 - When the manifest records a trace, every gate block must carry `evidence: trace`; a
   self-reported downgrade is rejected by `validate`.
 - Policy regexes are compiled with RE2 (the optional `gate` extra: `pip install
-  'vexlari-proving-ground[gate]'`), which matches in linear time, so no pattern can cause
+  'axtrue-proving-ground[gate]'`), which matches in linear time, so no pattern can cause
   catastrophic backtracking. Constructs RE2 does not support (lookaround, backreferences) are
   rejected at load with a clear error. If RE2 is not importable, a policy with regex rules is
   refused (fail closed); Python `re` is never used to match policy regexes. The loader

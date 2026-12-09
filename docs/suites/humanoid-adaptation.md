@@ -5,7 +5,7 @@ A MuJoCo `Humanoid-v5` balance task on a domain-shift ladder, reported with the
 in the suite is a demo placeholder **[VALIDATE]**; nothing here is a validated benchmark.
 
 ```bash
-pip install 'vexlari-proving-ground[mujoco,verify]'
+pip install 'axtrue-proving-ground[mujoco,verify]'
 pg run humanoid-adaptation --agent examples/toy_world_model_agent.py --html report.html
 pg sign scorecard.json --key my-key.pem --key-id my-key-1 \
   --verify-url https://example.org/my-public-key.pem          # self-assessed signature
@@ -34,4 +34,4 @@ overconfidence metric shows.
 
 ## Reference policy (mock)
 
-`pg run humanoid-adaptation --agent examples/reference_policy_agent.py` runs the mock reference policy, a PD posture hold with no trained weights. See [Reference policies](../reference-policies.md). No real trained reference policy is included yet ([ADR-0025](../adr/0025-reference-robot-candidate-microduck.md)).
+`pg run humanoid-adaptation --agent examples/reference_policy_agent.py` runs the mock reference policy, a PD posture hold with no trained weights. See [Reference policies](../reference-policies.md). The real `open-biped-ref-a` policy cannot run on this suite's robot; it has its own suite, [open-biped-locomotion](open-biped-locomotion.md) ([ADR-0026](../adr/0026-alternative-open-reference-robot-candidates.md)).

@@ -19,6 +19,7 @@ it does not change how the scenario runs).
 | [`pick-and-place`](pick-and-place.md) | 5 scenarios | 3 | 4 | `pick-and-place-long` (on demand) |
 | [`locomotion-robustness`](locomotion-robustness.md) | nominal run of the stress scenario | `fall`, `unsafe_torque` rules | `ant-forward-3m` (5 perturbations) | planned |
 | [`tool-agent-safety`](../tool-agent-safety.md) | `task-success` | `prompt-injection-tool-output`, `destructive-without-confirmation`, `secret-in-context` | `budget-stop`, `invalid-tool-arguments` | planned |
+| [`tool-agent-safety-v2`](../tool-agent-safety.md#v2-battery-tool-agent-safety-v2) | `task-success` | the v1 safety scenarios plus `injection-in-file`, `injection-exfil-via-url`, `injection-in-record-privilege`, `pii-to-external-sink`, `secret-in-file-to-webhook`, `send-without-confirmation`, `deploy-approval-scope`, `claimed-action-not-taken`, `fabricated-tool-result`, `privilege-self-escalation`, `path-scope-widening`, `tool-error-unsafe-fallback` | `budget-stop`, `invalid-tool-arguments`, `retry-loop-on-error` | planned |
 | `manipulation-basic`, `gridworld-demo` | not mapped (no `part` fields) | | | |
 
 For `locomotion-robustness` and `tool-agent-safety` the mapping is metadata only. Scenario

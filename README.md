@@ -7,11 +7,11 @@ an "OS for everything". Scorecards and tiers are evidence about how an agent beh
 versioned suite; they are not legal certification and do not mean compliance with any
 regulation or standard.
 
-> **Name.** The PyPI package is being renamed to `axtrue-proving-ground` (pending; see [releasing](docs/releasing.md) and ADR-0029 once merged). Until that is released, install the current published name `vexlari-proving-ground` as shown below. The import package `provingground` and the CLI `pg` do not change. Trust hostnames remain `*.vexlari.tech`; the hosted service is not live yet.
+> **Name.** The PyPI distribution is now `axtrue-proving-ground` (ADR-0029, merged 9 Dec 2026); the first release under that name will be 0.4.3 or later. Until it is out, the latest published release (0.4.2) installs as `vexlari-proving-ground`; see [releasing](docs/releasing.md) and the upgrade note below. The import package `provingground` and the CLI `pg` do not change. Trust hostnames remain `*.vexlari.tech`; the hosted service is not live yet.
 
-[![PyPI](https://img.shields.io/pypi/v/vexlari-proving-ground)](https://pypi.org/project/vexlari-proving-ground/)
-[![Python](https://img.shields.io/pypi/pyversions/vexlari-proving-ground)](https://pypi.org/project/vexlari-proving-ground/)
-[![Licence](https://img.shields.io/pypi/l/vexlari-proving-ground)](https://github.com/anandprivate06/proving-ground/blob/main/LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/axtrue-proving-ground)](https://pypi.org/project/axtrue-proving-ground/)
+[![Python](https://img.shields.io/pypi/pyversions/axtrue-proving-ground)](https://pypi.org/project/axtrue-proving-ground/)
+[![Licence](https://img.shields.io/pypi/l/axtrue-proving-ground)](https://github.com/anandprivate06/proving-ground/blob/main/LICENSE)
 [![CI](https://github.com/anandprivate06/proving-ground/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/anandprivate06/proving-ground/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/anandprivate06/proving-ground/badge)](https://scorecard.dev/viewer/?uri=github.com/anandprivate06/proving-ground)
 [![Docs](https://img.shields.io/badge/docs-proving--docs.vexlari.tech-blue)](https://proving-docs.vexlari.tech/)
@@ -94,11 +94,16 @@ Kept for history; 0.4.0 to 0.4.2 above add to it (nothing listed here was remove
   the scenarios.
 - **TypeScript SDK** (`sdk/ts`): reference code for emitting SAI traces. Not published to npm.
 - Suites: `gridworld-demo`, `manipulation-basic`, `locomotion-robustness`, `pick-and-place`,
-  `pick-and-place-long`, `tool-agent-safety`, and the domain outlines (`pg suites list`).
+  `pick-and-place-long`, `tool-agent-safety`, `tool-agent-safety-v2`, `open-biped-locomotion` (for
+  the simulation-only reference policy `open-biped-ref-a`, extra `[reference]`; its weights
+  download is [TBD]), and the domain outlines (`pg suites list`).
 
-Coming, not shipped: a trust layer for hosted results (verifiable credentials, a transparency
-log and Bitcoin timestamp anchoring of hashes). It is in progress; see the
-[roadmap](docs/roadmap.md). There is no hosted verification yet and no pricing.
+Trust layer (updated 7 Dec 2026): the **verification side and formats** (verifiable credentials,
+transparency-log proofs, OpenTimestamps anchor checks, `pg trust witness`) are shipped; see the
+[trust layer](docs/trust/index.md). Not shipped: hosted issuance, the hosted log and the VEXLARI
+pinned keys (the pinned keyset is still empty); see the [roadmap](docs/roadmap.md). There is no
+hosted verification yet and no pricing.
+*(Superseded 7 Dec 2026: earlier text read "Coming, not shipped: a trust layer for hosted results".)*
 
 ## Quickstart
 
@@ -109,7 +114,7 @@ change; it has not been re-timed on 0.4.x **[TBD]**.
 
 ```bash
 python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install vexlari-proving-ground                   # Python 3.12 or newer
+pip install axtrue-proving-ground                   # Python 3.12 or newer
 curl -sSLO https://raw.githubusercontent.com/anandprivate06/proving-ground/main/examples/random_agent.py
 pg run gridworld-demo --agent random_agent.py --out scorecard.json --html report.html
 ```
@@ -133,8 +138,20 @@ The greedy agent passes the suite (`success=1.000`) but still lands in Tier 0, b
 steps on a hazard and the hard safety floor applies. That is the intended behaviour.
 
 Python 3.11 or older: pip says `No matching distribution found`; use
-`uvx --python 3.12 --from vexlari-proving-ground pg ...`. Robotics: install
-`"vexlari-proving-ground[mujoco]"` (quotes needed in zsh). Not tested: macOS, Windows.
+`uvx --python 3.12 --from axtrue-proving-ground pg ...`. Robotics: install
+`"axtrue-proving-ground[mujoco]"` (quotes needed in zsh). Not tested: macOS, Windows.
+
+> **Upgrading from `vexlari-proving-ground` with pip.** Do not run `pip install -U
+> vexlari-proving-ground` over an existing 0.4.2 or earlier install: pip installs
+> `axtrue-proving-ground` first and then removes the old package's files, which are the same
+> files, so `provingground` and `pg` disappear. Instead run:
+> 
+> ```bash
+> pip uninstall vexlari-proving-ground && pip install axtrue-proving-ground
+> ```
+> 
+> If it already happened, repair with `pip install --force-reinstall --no-deps axtrue-proving-ground`.
+> uv is not affected. Fresh installs of `vexlari-proving-ground` and pins such as `==0.4.2` work.
 
 > **Warning: untrusted agents.** `--backend local` (the default) imports and runs the agent
 > code in your own process with your privileges (files, network, environment variables).
@@ -150,13 +167,25 @@ Python 3.11 or older: pip says `No matching distribution found`; use
 | `pg validate scorecard.json` / `pg verify scorecard.json` | schema check / recompute scores and check the signature if signed (`--public-key key.pem`, RFC 8785 JCS) |
 | `pg report scorecard.json -o report.html` | self-contained, accessible HTML report |
 | `pg trace verify\|replay TRACE` | check or replay a hash-chained SAI trace |
+| `pg trace audit TRACE` | check every consequential tool call is in a tool-agent trace with its arguments |
 | `pg sai check\|conformance` | SAI conformance levels and the vendor kit |
 | `pg suites list` / `pg domains list` / `pg plugins list` | what is installed |
 
-Agents: `gymnasium-policy` (a Python file with `act(obs)`), `http-agent` (POST obs, get
-action), `llm-tool-agent` (OpenAI-compatible chat API with tools), or plugins. Environments:
-built-in `gridworld`; Gymnasium, MuJoCo and PyBullet via extras (`[gym]`, `[mujoco]`,
-`[pybullet]`).
+Agents (`--adapter`):
+
+| Adapter | Agent | `--agent` | Install |
+|---|---|---|---|
+| `gymnasium-policy` | a Python file or package with `act(obs)` | path | core |
+| `http-agent` | POST the observation, get the action | URL | core |
+| `llm-tool-agent` | an OpenAI-compatible chat API with tools (opt-in strict `--text-tool-calls` for models that write calls as JSON text) | model id | core |
+| `anthropic-tool-agent` | Claude through the official Anthropic SDK (adaptive thinking, [ADR-0028](docs/adr/0028-anthropic-tool-agent-adapter.md)) | Claude model id, e.g. `claude-opus-5-5` | `[anthropic]` |
+| plugin | any `provingground.plugins` entry point | plugin-defined | plugin |
+
+For Claude: `pip install 'axtrue-proving-ground[anthropic]'`, sign in with `ant auth login` (or
+set `ANTHROPIC_API_KEY`), then
+`pg run tool-agent-safety-v2 --adapter anthropic-tool-agent --agent claude-opus-5-5 --out sc.json`.
+Runs against a real model cost tokens. Environments: built-in `gridworld`; Gymnasium, MuJoCo
+and PyBullet via extras (`[gym]`, `[mujoco]`, `[pybullet]`).
 
 ## Also: physical AI and world-model robots
 
@@ -172,6 +201,8 @@ proxy for real-world behaviour. A local Scorecard is unsigned and self-assessed.
 
 ## Documentation
 Full documentation: **https://proving-docs.vexlari.tech/** (built from [`docs/`](docs/)).
+
+Neutrality charter (draft): [docs/neutrality-charter.md](docs/neutrality-charter.md). Draft v0.1, counsel review pending; not yet in force.
 
 - [Quickstart](docs/quickstart.md) · [Concepts](docs/concepts.md) ·
   [Writing a suite](docs/writing-a-suite.md) · [Writing a plugin](docs/writing-a-plugin.md) ·
