@@ -38,6 +38,8 @@ A fixes release on top of 0.4.1; see [CHANGELOG.md](CHANGELOG.md).
   Scorecards stay valid.
 - **Residual risk:** fault-injection runs do not yet blind the agent seed or episode order, so
   an agent can still rehearse episodes (issue #66, founder decision [TBD]).
+  Until [#66](https://github.com/anandprivate06/proving-ground/issues/66) is fixed, a vendor could in principle tune a policy to the fault-run seed
+  and order; read fault-injection results with that caveat.
 - The pinned VEXLARI keyset is still empty: production signing keys are not in 0.4.2.
 
 ## What is new in 0.4.1
@@ -61,6 +63,8 @@ is a placeholder **[VALIDATE]**; scorecards and tiers are evidence, not certific
 - **Domain-shift ladder S0 to S5** with blinded resets and Scorecard 1.1.0, plus adaptation
   metrics (competence retention, calibration, escalation).
 - **Embodiment manifest v0**, URDF/MJCF import, component fault injection and subsystem scoring.
+  *(Caveat: fault-injection runs do not yet blind the seed or episode order, so a vendor could
+  in principle tune a policy to them; see [#66](https://github.com/anandprivate06/proving-ground/issues/66).)*
 - **World-model agents**: `WorldModelAgent` interface, SAI v0.2 and SAI-WM conformance, worker
   protocol 2 for the docker backend, and the `humanoid-adaptation` demo suite with a toy agent
   (a test fixture, not a strong policy).

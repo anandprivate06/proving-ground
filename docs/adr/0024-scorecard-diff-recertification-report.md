@@ -65,6 +65,8 @@ unavailable), `status` (`both`, `only_old`, `only_new`, `neither`) and `directio
   prediction error, the level's floor status; `retention_auc`, `sim_to_real_gap`.
 - **Subsystem** (fault runs): baseline and per-fault success, retention, calibration and
   violations.
+  *Caveat:* fault runs do not yet blind the run seed or episode order, so a vendor could in
+  principle tune a policy to them ([issue #66](https://github.com/anandprivate06/proving-ground/issues/66)).
 - **v0 cards**: per-scenario success rate and violations, `summary` fields only.
 
 **No threshold decides that a delta matters.** No intervals are reported yet (retention

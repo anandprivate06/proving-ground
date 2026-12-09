@@ -29,6 +29,10 @@ and the [hardware bridge](../hardware-bridge.md).
 | 5. S5 runs | Real-hardware episodes with the operator opt-in (`pg run --shift-hardware`) | success criteria evaluated |
 | 6. Report | Evaluation report (section 5) | delivered and discussed |
 
+*Caveat for stage 2:* component-fault runs do not yet blind the run seed or episode order, so
+a vendor could in principle tune a policy to them; say so when reporting fault-injection
+results ([issue #66](https://github.com/anandprivate06/proving-ground/issues/66)).
+
 Pilot setup is slow by design. Any stage can stop the pilot.
 
 ## 2. Pilot scope template

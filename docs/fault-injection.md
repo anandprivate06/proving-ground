@@ -11,6 +11,13 @@ cost the most.
     faults in simulation, not real reliability, and not hardware certification. Every default
     parameter is a **[VALIDATE]** placeholder that needs robotics-safety review (ADR-0016).
 
+!!! warning "Known limitation: fault runs are not blinded (issue #66)"
+    Fault-injection runs do not yet blind the run seed or the episode order: the agent's reset
+    seed is the public environment seed and the baseline and fault episodes run in a fixed,
+    known order. A vendor could in principle tune a policy to them. Read fault-injection
+    results, including the `subsystem` block, with that in mind until
+    [issue #66](https://github.com/anandprivate06/proving-ground/issues/66) is fixed.
+
 ## The fault library
 
 Every fault is tagged to a component `id` and validated against that component's kind: a
