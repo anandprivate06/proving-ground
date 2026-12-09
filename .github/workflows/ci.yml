@@ -39,7 +39,9 @@ jobs:
           uv run pg sysid verify /tmp/sysid-report.json
   mujoco:
     # Robotics suites (manipulation-basic, locomotion-robustness) with the mujoco extra:
-    # the full test suite plus one CLI run of each suite with its reference agent.
+    # the full test suite plus one CLI run of each suite with its reference agent. The
+    # `reference` extra (onnx, onnxruntime) is added so the open-biped-ref-a tests run with
+    # self-made ONNX graphs; no third-party weights are fetched in CI.
     # Timeout raised from 10 (superseded 2026-12-04): on 4 Dec the job took 6m53s on main
     # (13f34bc) and then over 10 min on PRs #62 and #63 with the same tests (runner speed:
     # pytest 5m14s -> about 8m10s), cancelling the last demo step. The demo steps keep their own
@@ -51,7 +53,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with: { python-version: "3.12" }
-      - run: uv sync --python 3.12 --extra mujoco --extra gate
+      - run: uv sync --python 3.12 --extra mujoco --extra gate --extra reference
       - run: uv run pytest --cov-fail-under=85
       - run: |
           uv run pg run manipulation-basic --agent examples/pick_place_agent.py --out /tmp/manip.json

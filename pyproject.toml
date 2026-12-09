@@ -35,6 +35,10 @@ ros2 = []
 gate = [
     "google-re2>=1.1.20251105",
 ]
+# Real reference policies (ADR-0026): ONNX inference only (never torch or pickle). Imported
+# lazily by provingground.adapters.open_biped_ref_a; the core never imports it. The lower bounds
+# are the versions the sandbox verify container ran (scripts/sandbox/biped_ref_a).
+reference = ["onnx>=1.22", "onnxruntime>=1.24.4", "numpy>=2"]
 # isaac: future extra (Isaac Lab), not implemented; see docs/concepts.md
 
 [project.urls]
