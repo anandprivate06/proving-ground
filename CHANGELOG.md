@@ -16,6 +16,9 @@ All notable changes to this project are documented here. The format follows
   disappear. Use `pip uninstall vexlari-proving-ground && pip install axtrue-proving-ground`.
   Repair: `pip install --force-reinstall --no-deps axtrue-proving-ground`. uv is not affected.
   Include this note in the GitHub release notes.
+- `pg verify` install hints and the Gymnasium adapter docstring name the distribution
+  (`axtrue-proving-ground[verify]`, `[gym]`) instead of the import package `provingground[...]`,
+  which was never installable.
 - `release.yml` builds and publishes both distributions with the same signing, provenance and
   trusted-publishing steps. A PyPI pending trusted publisher for `axtrue-proving-ground` must be
   added before the first release (see `docs/releasing.md`). Nothing is published by this change.
