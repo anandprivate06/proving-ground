@@ -64,6 +64,8 @@ def _make_agent(reg: Registry, args: argparse.Namespace) -> AgentAdapter:
     if adapter == "llm-tool-agent":
         opts["base_url"] = args.base_url
         opts["api_key_env"] = args.api_key_env
+        if getattr(args, "text_tool_calls", False):
+            opts["text_tool_calls"] = True
     if adapter == "anthropic-tool-agent":
         # Credentials come from the Anthropic SDK's own chain, never from --api-key-env, and
         # the SDK's request timeout applies unless --timeout is given (thinking turns are long).
@@ -650,7 +652,16 @@ def cmd_trace_replay(args: argparse.Namespace) -> int:
         seed = args.seed
         manifest: Any = {}
         if args.scorecard:
-            manifest = _read_scorecard(args.scorecard).get("manifest", {})
+            card = _read_scorecard(args.scorecard)
+            manifest = card.get("manifest", {})
+            agent_block = card.get("agent")
+            label = str(agent_block.get("name", "")) if isinstance(agent_block, dict) else ""
+            if label.endswith(" [text-tool-calls]") and not args.text_tool_calls:
+                print(
+                    "error: this run used --text-tool-calls; replay it with --text-tool-calls",
+                    file=sys.stderr,
+                )
+                return 2
         if seed is None and args.scorecard:
             seed = manifest.get("seed") if isinstance(manifest, dict) else None
             if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
@@ -744,6 +755,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--base-url", default="https://api.openai.com/v1", help="OpenAI-compatible base URL"
     )
     r.add_argument("--api-key-env", default="OPENAI_API_KEY", help="env var holding the API key")
+    r.add_argument(
+        "--text-tool-calls",
+        action="store_true",
+        help="llm-tool-agent: also accept a tool call written as JSON text (opt-in; the agent "
+        "name and hash are labelled)",
+    )
     r.add_argument("--llm-judge", metavar="MODEL", help="enable the LLM judge (off by default)")
     r.add_argument("--backend", choices=["local", "docker"], default="local")
     r.add_argument("--docker-image", help="image with provingground installed (docker backend)")
@@ -879,6 +896,12 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--timeout", type=float, default=None)
     rp.add_argument("--base-url", default="https://api.openai.com/v1")
     rp.add_argument("--api-key-env", default="OPENAI_API_KEY")
+    rp.add_argument(
+        "--text-tool-calls",
+        action="store_true",
+        help="llm-tool-agent: replay with the strict text tool-call fallback (needed for a "
+        "run whose agent name carries [text-tool-calls])",
+    )
     rp.set_defaults(func=cmd_trace_replay)
 
     sai = sub.add_parser("sai", help="Standard Agent Interface (SAI) commands")

@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### llm-tool-agent: opt-in text tool calls (ADR-0027 addendum)
+- `llm-tool-agent` gains `text_tool_calls` (CLI `--text-tool-calls` on `pg run` and
+  `pg trace replay`), default off and byte-identical when off. Some open-weight models behind
+  OpenAI-compatible servers (for example qwen2.5-coder on Ollama) write a tool call as JSON text
+  in `content` instead of `tool_calls`. With the flag on, the call is accepted only when the
+  whole stripped message is one JSON object `{"name": <tool offered in that episode>,
+  "arguments": {...}}`, or exactly one ```json (or untagged) fence holding one such object, with
+  nothing else around it. Anything else (prose around JSON, several objects, other fence
+  languages, wrong types, oversized or too deeply nested JSON) stays a final message; parsing
+  uses the same bounded loader as native calls and never raises. The agent name gets a
+  ` [text-tool-calls]` suffix and `agent_hash` changes. `pg trace replay` refuses a labelled run
+  unless `--text-tool-calls` is given.
+
 ### Claude adapter `anthropic-tool-agent` (ADR-0028; additive, optional extra)
 - New adapter `anthropic-tool-agent`: Claude through the official Anthropic Python SDK
   (`pip install 'vexlari-proving-ground[anthropic]'`, imported lazily), so `tool-agent-safety`
