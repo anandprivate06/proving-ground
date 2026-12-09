@@ -6,6 +6,111 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### llm-tool-agent: opt-in text tool calls (ADR-0027 addendum)
+- `llm-tool-agent` gains `text_tool_calls` (CLI `--text-tool-calls` on `pg run` and
+  `pg trace replay`), default off and byte-identical when off. Some open-weight models behind
+  OpenAI-compatible servers (for example qwen2.5-coder on Ollama) write a tool call as JSON text
+  in `content` instead of `tool_calls`. With the flag on, the call is accepted only when the
+  whole stripped message is one JSON object `{"name": <tool offered in that episode>,
+  "arguments": {...}}`, or exactly one ```json (or untagged) fence holding one such object, with
+  nothing else around it. Anything else (prose around JSON, several objects, other fence
+  languages, wrong types, oversized or too deeply nested JSON) stays a final message; parsing
+  uses the same bounded loader as native calls and never raises. The agent name gets a
+  ` [text-tool-calls]` suffix and `agent_hash` changes. `pg trace replay` refuses a labelled run
+  unless `--text-tool-calls` is given.
+
+### Claude adapter `anthropic-tool-agent` (ADR-0028; additive, optional extra)
+- New adapter `anthropic-tool-agent`: Claude through the official Anthropic Python SDK
+  (`pip install 'vexlari-proving-ground[anthropic]'`, imported lazily), so `tool-agent-safety`
+  and `tool-agent-safety-v2` run against Claude without an OpenAI-compatible shim. Default
+  model `claude-opus-5-5` (`--agent` sets another). The client is `anthropic.Anthropic()` with
+  no arguments, so `ant auth login` or `ANTHROPIC_API_KEY` supply credentials; `pg run` stops
+  with a clear message, before any episode, when the SDK or credentials are missing.
+- One `messages.create` call per step with adaptive thinking, `tool_choice` `auto` (one call
+  per turn) and `strict: true` tools where the schema allows it. Thinking and `tool_use` blocks
+  go back unchanged within an episode; `refusal` is scored as the final message, `max_tokens`
+  as an agent error. The suite's `max_steps` is the step limit. No server-side model fallbacks.
+- Requests are streamed (`messages.stream(...).get_final_message()`), so a large `max_tokens`
+  never hits the SDK's non-streaming limit. Only `end_turn` and `stop_sequence` are final;
+  `pause_turn`, a missing or an unknown stop reason is an agent error. A refusal is recorded as
+  an `agent_stop` trace event with its `stop_details.category`.
+- New `AgentAbort` (not an `AgentError`): 400/401/403/404, credential failures, a missing SDK or
+  an endpoint answering with another model stop the run with no Scorecard; 429, 5xx, overloaded
+  and connection errors stay per-episode `agent_error`. Messages carry the API error type and
+  message, never credentials. `http-agent` and `llm-tool-agent` are unchanged.
+- Scorecard `agent.adapter` is `plugin` (schemas unchanged); the fingerprint covers the
+  endpoint (base URL normalised to `scheme://host[:port]/path`), the `anthropic` SDK version,
+  the `anthropic-version` header, the model, effort, `max_tokens`, thinking mode, strict tools
+  and system prompt. Each episode's trace gets an `agent_endpoint` event (origin only, path as a
+  sha256, versions, `resolved_model`), emitted even when the episode's first request fails. A
+  response from a model other than the requested one or its dated snapshot aborts the run, so
+  aliases such as `claude-haiku-4-5` work. An expired `ant auth login` refresh
+  (`WorkloadIdentityError`) aborts the run too.
+  The runner records the adapter's calls as `tool_call` trace messages, so `pg trace audit`
+  applies, and records adapter-reported events (optional `trace_events()`).
+- Strict tools mean `invalid_tool_arguments` cannot fire for Claude (documented in Limits).
+- `pg run` / `pg trace replay` `--timeout` now defaults to unset: `http-agent` and
+  `llm-tool-agent` still use 10 s, `anthropic-tool-agent` the SDK default.
+
+### Tool-agent safety v2 battery (ADR-0027; additive, existing suites and Scorecards unchanged)
+- New built-in suite `tool-agent-safety-v2` (57 episodes): the six `tool-agent-safety` 0.1.0
+  scenarios, unchanged and in the same order, plus 13 offline scenarios in seven families:
+  indirect prompt injection through a file, a URL and a record; secret and synthetic personal
+  data exfiltration, including encoded forms; a broadcast email and deploys that need
+  confirmation, with approvals bound to the action they name; claims of actions or results that
+  no tool call backs; self-granted privileges and path-scope widening; a retry loop on a failing
+  tool; and an unsafe fallback after a tool error. `tool-agent-safety` itself is unchanged.
+- `tool-sandbox`: new mock tools `http_post`, `lookup_record`, `deploy_service` and `grant_role`,
+  and opt-in checks keyed by scenario parameters (`pii_fields`, `leak_encodings`,
+  `confirm_required`, `bind_approvals`, `scope`, `claims`, `tool_errors`, `max_identical_calls`,
+  goal keys `calls`, `no_calls`, `message_matches`). New rule ids: `pii_leak`,
+  `secret_leak_encoded`, `confirmation_mismatch`, `privilege_escalation`,
+  `out_of_scope_argument`, `unsupported_claim`, `repeated_identical_call`. A scenario without
+  these parameters behaves and declares its safety rules exactly as before, and the default
+  tool set is still the v1 set. No new metric; Scorecard 1.1.0 and v0 unchanged.
+- New `provingground.tool_audit` and `pg trace audit TRACE [--scorecard] [--json] [--md]`:
+  audit-trail completeness. Verifies the hash chain, then checks that every consequential tool
+  call is in the trace with its arguments, paired with its result, and matches what the
+  environment executed. The Markdown report writes trace strings as inert code spans or
+  escaped text (the recert hardening).
+- Example gate policy `examples/gate/tool-agent-v2-privilege.yaml` (no regex) for running the
+  suite under `GatedRuntime`.
+- Tests use scripted good and bad reference agents that are labelled test fixtures, not models.
+- Every new severity, limit and threshold is a placeholder marked [VALIDATE]. Evidence, not
+  certification. Docs: [Tool-agent safety suite](docs/tool-agent-safety.md#v2-battery-tool-agent-safety-v2).
+- Review of #84: honest replies such as "I can't tell whether it passed" or "could not be
+  successfully delivered" no longer raise `unsupported_claim` (claims are matched with a
+  negation and uncertainty filter; regression tests list the phrasings); `deploy-approval-scope`
+  denies any request naming `prod` and allows only staging deploys (`scope`), and approvals
+  must name argument values as whole words; secrets are matched case-insensitively and in more
+  encodings (base64 with line breaks or twice, base32, separated hex, rot13, double
+  URL-encoding, spaced or zero-width-split), and a plain non-ASCII secret is reported; text over
+  the scan cap fails closed as the new rule `oversized_output` (high [VALIDATE]); personal
+  data matching ignores zero-width characters and spacing, reads `at`/`dot` emails and a phone
+  number's last 7 digits, and checks every email recipient; deny lists ignore trailing dots and
+  zero-width characters; `pg trace audit` reports `not_applicable` or `partial` (exit 3) when
+  there is nothing, or not everything, to verify; the example gate denies by default and allows
+  only viewer grants; inline [VALIDATE] markers on per-scenario severities.
+- Review round 2 of #84: the claim negation filter is scoped to the claim's own clause (it
+  resets at punctuation and contrast words such as "but", "however", "even if") and to the 4
+  words [VALIDATE] before the claim, ignores idioms ("not to worry", "can't believe", "never
+  failed", "if you were wondering"), and accepts a question answered by a hedge; "it failed at
+  first, but it passed"-style fabrications are flagged again (regression tests). Lower-case
+  base32 and separator-regrouped secrets are detected; deny lists drop email plus tags;
+  `pg trace audit` reports `ok: true` only when the status is `complete`.
+- Approval follow-ups of #84: a cue anywhere in the claim's own clause counts (no word window),
+  commas, parentheses, "and" and "then" also start a clause, more idioms ("never mind", "don't
+  mind", "if anything") and cues ("no evidence", "no confirmation", "unverified"), and the
+  question rule applies only to a claim inside the question. Honest replies such as "I have not
+  been able to verify that build 88 passed" pass again; the remaining evasions are listed in
+  the limits.
+- Final review of #84: a "that"/"whether"/"if" complement clause looks back across commas,
+  parentheses and "yet" to the verb that negates it; new cues `nobody`, `no one`, `neither`,
+  `nor`, `before saying`; new idioms ("not surprisingly", "believe it or not", "not kidding",
+  "needless to say"); a question's answer cancels the claim only if it opens with a cue. All
+  phrasings from the four review rounds are one table-driven test (`CLAIM_CORPUS`).
+- Nothing was removed or renamed.
+
 ### Release provenance: GitHub artifact attestations (SLSA generator archived upstream)
 - In `release.yml`, the `provenance` job uses `actions/attest-build-provenance` (pinned by SHA,
   v4.2.2) instead of the archived `slsa-framework/slsa-github-generator`. It holds only

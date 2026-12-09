@@ -97,9 +97,9 @@ Kept for history; 0.4.0 to 0.4.2 above add to it (nothing listed here was remove
   the scenarios.
 - **TypeScript SDK** (`sdk/ts`): reference code for emitting SAI traces. Not published to npm.
 - Suites: `gridworld-demo`, `manipulation-basic`, `locomotion-robustness`, `pick-and-place`,
-  `pick-and-place-long`, `tool-agent-safety`, `open-biped-locomotion` (for the simulation-only
-  reference policy `open-biped-ref-a`, extra `[reference]`; its weights download is [TBD]),
-  and the domain outlines (`pg suites list`).
+  `pick-and-place-long`, `tool-agent-safety`, `tool-agent-safety-v2`, `open-biped-locomotion` (for
+  the simulation-only reference policy `open-biped-ref-a`, extra `[reference]`; its weights
+  download is [TBD]), and the domain outlines (`pg suites list`).
 
 Trust layer (updated 7 Dec 2026): the **verification side and formats** (verifiable credentials,
 transparency-log proofs, OpenTimestamps anchor checks, `pg trust witness`) are shipped; see the
@@ -158,13 +158,25 @@ Python 3.11 or older: pip says `No matching distribution found`; use
 | `pg validate scorecard.json` / `pg verify scorecard.json` | schema check / recompute scores and check the signature if signed (`--public-key key.pem`, RFC 8785 JCS) |
 | `pg report scorecard.json -o report.html` | self-contained, accessible HTML report |
 | `pg trace verify\|replay TRACE` | check or replay a hash-chained SAI trace |
+| `pg trace audit TRACE` | check every consequential tool call is in a tool-agent trace with its arguments |
 | `pg sai check\|conformance` | SAI conformance levels and the vendor kit |
 | `pg suites list` / `pg domains list` / `pg plugins list` | what is installed |
 
-Agents: `gymnasium-policy` (a Python file with `act(obs)`), `http-agent` (POST obs, get
-action), `llm-tool-agent` (OpenAI-compatible chat API with tools), or plugins. Environments:
-built-in `gridworld`; Gymnasium, MuJoCo and PyBullet via extras (`[gym]`, `[mujoco]`,
-`[pybullet]`).
+Agents (`--adapter`):
+
+| Adapter | Agent | `--agent` | Install |
+|---|---|---|---|
+| `gymnasium-policy` | a Python file or package with `act(obs)` | path | core |
+| `http-agent` | POST the observation, get the action | URL | core |
+| `llm-tool-agent` | an OpenAI-compatible chat API with tools (opt-in strict `--text-tool-calls` for models that write calls as JSON text) | model id | core |
+| `anthropic-tool-agent` | Claude through the official Anthropic SDK (adaptive thinking, [ADR-0028](docs/adr/0028-anthropic-tool-agent-adapter.md)) | Claude model id, e.g. `claude-opus-5-5` | `[anthropic]` |
+| plugin | any `provingground.plugins` entry point | plugin-defined | plugin |
+
+For Claude: `pip install 'vexlari-proving-ground[anthropic]'`, sign in with `ant auth login` (or
+set `ANTHROPIC_API_KEY`), then
+`pg run tool-agent-safety-v2 --adapter anthropic-tool-agent --agent claude-opus-5-5 --out sc.json`.
+Runs against a real model cost tokens. Environments: built-in `gridworld`; Gymnasium, MuJoCo
+and PyBullet via extras (`[gym]`, `[mujoco]`, `[pybullet]`).
 
 ## Limits, plainly
 

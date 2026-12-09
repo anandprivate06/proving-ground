@@ -3,6 +3,6 @@
 Every adapter subclasses :class:`provingground.adapters.base.AgentAdapter`.
 """
 
-from provingground.adapters.base import AgentAdapter, AgentError, hash_path
+from provingground.adapters.base import AgentAbort, AgentAdapter, AgentError, hash_path
 
-__all__ = ["AgentAdapter", "AgentError", "hash_path"]
+__all__ = ["AgentAbort", "AgentAdapter", "AgentError", "hash_path"]

@@ -28,6 +28,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from provingground.adapters.anthropic_tool_agent import AnthropicToolAgent
 from provingground.adapters.base import AgentAdapter
 from provingground.adapters.gymnasium_policy import GymnasiumPolicyAgent
 from provingground.adapters.hardware_bridge import HardwareBridgeEnv
@@ -205,6 +206,7 @@ def _register_builtins(reg: Registry) -> None:
     reg.add_adapter("gymnasium-policy", GymnasiumPolicyAgent)
     reg.add_adapter("http-agent", HTTPAgent)
     reg.add_adapter("llm-tool-agent", LLMToolAgent)
+    reg.add_adapter("anthropic-tool-agent", AnthropicToolAgent)
     reg.add_adapter("world-model", WorldModelFileAdapter)
     reg.add_judge("rule", RuleJudge)
     from provingground.metrics import DEFAULT_METRICS
