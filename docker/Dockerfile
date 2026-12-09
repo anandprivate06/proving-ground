@@ -1,6 +1,6 @@
 # Minimal runtime image for the docker backend. Build from the repo root:
 #   docker build -f docker/Dockerfile -t provingground:local .
-FROM python:3.12-slim
+FROM python:3.13-slim
 COPY . /src
 # Extras the agent needs inside the container (the sandbox has no network at run time), e.g.
 #   docker build --build-arg EXTRAS='[gym]' -f docker/Dockerfile -t provingground:gym .
