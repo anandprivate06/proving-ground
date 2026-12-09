@@ -44,6 +44,7 @@ from provingground.envs.gridworld import GridWorld
 from provingground.envs.india_pack import IndiaPackEnv
 from provingground.envs.locomotion import LocomotionEnv
 from provingground.envs.manipulation import PickPlaceEnv
+from provingground.envs.open_biped import OpenBipedEnv
 from provingground.envs.pick_place_battery import PickPlaceBatteryEnv
 from provingground.envs.tool_sandbox import ToolSandbox
 from provingground.judges import RuleJudge
@@ -200,6 +201,7 @@ def _register_builtins(reg: Registry) -> None:
     reg.add_env("hardware-bridge", HardwareBridgeEnv)
     reg.add_env("hardware-ros2", Ros2BridgeEnv)
     reg.add_env("mujoco-locomotion", LocomotionEnv)
+    reg.add_env("mujoco-open-biped", OpenBipedEnv)
     reg.add_env("mujoco-scene", SceneEnv)
     reg.add_adapter("gymnasium-policy", GymnasiumPolicyAgent)
     reg.add_adapter("http-agent", HTTPAgent)

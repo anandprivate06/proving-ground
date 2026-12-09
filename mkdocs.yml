@@ -28,7 +28,7 @@ nav:
   - Writing a suite: writing-a-suite.md
   - Writing a plugin: writing-a-plugin.md
   - World-model agents: world-model-agents.md
-  - Reference policies (mock): reference-policies.md
+  - Reference policies: reference-policies.md
   - Gated runtime: gated-runtime.md
   - Domains:
       - Contract: domains.md
@@ -42,6 +42,7 @@ nav:
       - locomotion-robustness: suites/locomotion-robustness.md
       - pick-and-place: suites/pick-and-place.md
       - humanoid-adaptation: suites/humanoid-adaptation.md
+      - open-biped-locomotion: suites/open-biped-locomotion.md
       - India scenario pack [VALIDATE]: suites/india-pack.md
       - Four-part template: suites/four-part-template.md
   - Scoring v1: scoring.md

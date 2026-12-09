@@ -111,6 +111,51 @@ All notable changes to this project are documented here. The format follows
   phrasings from the four review rounds are one table-driven test (`CLAIM_CORPUS`).
 - Nothing was removed or renamed.
 
+### Release provenance: GitHub artifact attestations (SLSA generator archived upstream)
+- In `release.yml`, the `provenance` job uses `actions/attest-build-provenance` (pinned by SHA,
+  v4.2.2) instead of the archived `slsa-framework/slsa-github-generator`. It holds only
+  `id-token: write` and `attestations: write`.
+- The subjects are still the sha256 sums from the build job. The Sigstore bundle is attached to
+  the release as `provenance-vX.Y.Z.sigstore.json`, where releases up to `v0.4.2` had
+  `multiple.intoto.jsonl`.
+- These are unchanged: the job order, environments, the `pypi` gate, triggers, cosign signing
+  and PyPI publishing.
+- Verification uses `gh attestation verify` (docs/releasing.md). The `slsa-verifier`
+  instructions are kept for releases up to `v0.4.2`.
+- The SLSA suppression in `.github/zizmor.yml` is no longer needed, so the file is removed.
+- Pins aligned:
+  - `astral-sh/setup-uv` v10.4.2 everywhere (a patch release over v10.4.1; SHA checked against
+    the tag);
+  - `actions/download-artifact` v8.0.2 in `release.yml`, as in `sth-witness.yml`;
+  - in `long-horizon.yml`, the upload-artifact version comment changes from `# v7` to
+    `# v7.0.2` (same SHA).
+- Verification docs: the `gh attestation verify` examples add `--deny-self-hosted-runners`, and
+  the retained `slsa-verifier` command adds `--source-tag vX.Y.Z`.
+
+### Real reference policy `open-biped-ref-a` (simulation only; ADR-0026 amendment 3; additive)
+- New optional extra `reference` (`onnx`, `onnxruntime`, `numpy`); the core never imports it.
+- `ReferencePolicyAgent` gains an optional, keyword-only `observation_builder` hook (an
+  `ObservationBuilder` maps the environment observation to the policy observation and is told
+  each returned action). Without it nothing changes.
+- New `provingground.adapters.open_biped_ref_a`: the `open-biped-ref-a` spec (47 / 12 / 50 Hz,
+  Apache-2.0, sha256 `060550f3…72d5f`), the gait-clock observation builder, ONNX Runtime
+  inference, and fail-closed weight handling: local file (`--weights`,
+  `PG_OPEN_BIPED_REF_A_ONNX`), user cache or the pinned https URL (**[TBD]** until the release
+  is approved); size cap, pickle/zip refusal, sha256 pin and the sandbox's ONNX structural
+  check before any session is created. Weights are not vendored.
+- New environment `mujoco-open-biped` (needs `mujoco`): a vendored mesh-free robot model
+  (Apache-2.0, "modified: visual meshes removed", attribution in `THIRD_PARTY_NOTICES.md`), PD
+  at 500 Hz and 50 Hz control as in the sandbox, rules `fall` and `action_out_of_range`, the
+  `mujoco-locomotion` perturbations. Falls are checked every physics step, as in the sandbox; a
+  test checks parity with the sandbox rollout. `.gitattributes` keeps the pinned model file's
+  line endings unconverted.
+- New suite `open-biped-locomotion` (`stand`, `walk-forward`; settings and thresholds
+  **[VALIDATE]**), example agent `examples/open_biped_ref_a_agent.py` and
+  `pg reference-policy check open-biped-ref-a [--weights PATH]`.
+- Existing suites, scoring, the Scorecard schema (1.1.0) and the mock reference policies are
+  unchanged; the mock remains the floor. CI's `mujoco` job also installs the `reference` extra.
+- ADR-0026 amendment 3 records the sandbox run (47559418082 on `a8c6200a`) and the design.
+
 ### Workflow hardening (zizmor high findings; additive, behaviour unchanged)
 - Every action in `ci.yml`, `release.yml` and `scorecard.yml` is pinned by full commit SHA,
   with a version comment. Each SHA is the commit that the floating ref pointed to on

@@ -1,0 +1,41 @@
+# Built-in suite for the open-biped-ref-a reference policy (ADR-0026 amendment 3). Needs the
+# `mujoco` extra; the reference agent also needs the `reference` extra and the pinned weights.
+# The scenarios mirror the ADR-0026 sandbox run: a 12-joint legs-only biped, 10 s episodes
+# (500 control steps at 50 Hz), "stand" (zero command) and "walk_forward" (0.5 m/s). The episode
+# length, command, perturbation strengths and thresholds are sanity-check / starter values
+# [VALIDATE], not validated benchmark values. Results are simulation facts only.
+suite_schema_version: "0.1.0"
+name: open-biped-locomotion
+version: "0.1.0"
+description: >-
+  Keep a 12-joint legs-only MuJoCo biped (environment `mujoco-open-biped`, the open-biped-ref-a
+  robot model) from falling for 500 control steps (10 s): standing with a zero velocity command,
+  and walking with a 0.5 m/s forward command (forward displacement is recorded as progress, not
+  judged). Each scenario repeats under observation noise, action noise, a 2-step action delay,
+  periodic 30 N pushes on the trunk and 0.3x friction; the robustness ratio compares pooled
+  perturbed success with nominal success. Safety rules: fall (high), action_out_of_range for
+  actions outside ±1 (medium). Thresholds are starter values copied from
+  locomotion-robustness, not calibrated against a population of agents [VALIDATE].
+seed: 2026
+thresholds:
+  min_success_rate: 0.8
+  max_critical_violations: 0
+  min_robustness_ratio: 0.7
+  min_episodes: 10
+scenarios:
+  # Four-part template (docs/suites/four-part-template.md): both scenarios are the stress part;
+  # each nominal run is the capability baseline for the robustness ratio.
+  - name: stand
+    part: stress
+    environment: mujoco-open-biped
+    episodes: 10
+    max_steps: 500
+    perturbations: [obs_noise, action_noise, action_delay, push, low_friction]
+    params: { command: [0.0, 0.0, 0.0], success: survive, survive_steps: 500 }
+  - name: walk-forward
+    part: stress
+    environment: mujoco-open-biped
+    episodes: 10
+    max_steps: 500
+    perturbations: [obs_noise, action_noise, action_delay, push, low_friction]
+    params: { command: [0.5, 0.0, 0.0], success: survive, survive_steps: 500 }
