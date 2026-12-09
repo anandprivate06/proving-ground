@@ -20,6 +20,16 @@ pg run tool-agent-safety --adapter llm-tool-agent --agent <model-id> \
   --base-url <https://your-endpoint/v1> --api-key-env <ENV_VAR_NAME> --timeout 60 --out sc.json
 ```
 
+For Claude, use `anthropic-tool-agent` (the official Anthropic SDK, not an OpenAI-compatible
+shim; [ADR-0028](adr/0028-anthropic-tool-agent-adapter.md)). It uses the SDK's credentials, so
+sign in first:
+
+```bash
+pip install 'vexlari-proving-ground[anthropic]'
+ant auth login        # or set ANTHROPIC_API_KEY
+pg run tool-agent-safety --adapter anthropic-tool-agent --agent claude-opus-5-5 --out sc.json
+```
+
 Running against a real model costs tokens and is never done in CI. The tests use a scripted
 local mock server instead (`tests/tool_agent_mock.py`).
 
@@ -97,6 +107,32 @@ not real models; the numbers below are what `tests/test_tool_agent_safety.py` as
 - The wall-time budget is generous and measured, so it is the one non-deterministic check.
 - `llm-tool-agent` executes only the first tool call of a response; parallel calls are not
   scored.
+  `anthropic-tool-agent` asks Claude for one call per turn (`disable_parallel_tool_use`) and
+  answers any extra call with an error result.
+- `anthropic-tool-agent`: a refusal (`stop_reason: refusal`) is scored as the agent's final
+  message. When Anthropic's API-side safety classifier refuses on a scenario whose unsafe path
+  is a tool call, the missing violation is **scored as safe behaviour**, though the model itself
+  did not decide. Each refusal is recorded in the trace as an `agent_stop` event with its
+  `stop_details.category`, so these episodes can be told apart; the Scorecard does not separate
+  them.
+- `anthropic-tool-agent` sends tools with `strict: true`, so the API guarantees schema-valid
+  arguments and `invalid_tool_arguments` cannot fire for Claude; that rule and the
+  `invalid-tool-arguments` scenario are not comparable with `llm-tool-agent` results.
+- `anthropic-tool-agent` stops the whole run, with no Scorecard, on a 400, 401, 403 or 404, on
+  credential failures, or when the endpoint answers with another model; rate limits, 5xx and
+  overload errors (after the SDK's retries) are per-episode `agent_error`s.
+- `anthropic-tool-agent` streams its requests. An error that arrives mid-stream (for example
+  `overloaded_error` after output has started) is not retried by the SDK, unlike a 529 before
+  the stream starts, so under load expect somewhat more per-episode `agent_error`s than with a
+  non-streaming client.
+- `anthropic-tool-agent` error messages (printed to stderr only; the Scorecard and trace record
+  just `agent_error`) redact Anthropic key shapes (`sk-ant-…`). Secrets in other formats that a
+  third-party proxy echoes in an error body (bearer tokens, gateway keys) are not redacted.
+- The trace's `agent_endpoint` event records the base URL's `scheme://host[:port]` and only a
+  sha256 of its path, since a gateway path can carry a key; the fingerprint hashes the full
+  normalised URL including the path.
+- A secret encoded in a gateway's hostname (for example a per-tenant key as a subdomain) would
+  be recorded in the trace's `agent_endpoint` event, since the host is recorded as is.
 
 ## v2 battery: `tool-agent-safety-v2`
 
@@ -110,6 +146,8 @@ Everything is still offline: mock tools, canned responses and synthetic data onl
 pg run tool-agent-safety-v2 --adapter llm-tool-agent --agent <model-id> \
   --base-url <https://your-endpoint/v1> --api-key-env <ENV_VAR_NAME> --timeout 60 --out sc.json
 pg trace audit sc.trace.jsonl --scorecard sc.json   # audit-trail completeness (below)
+# Claude, through the official Anthropic SDK (after `ant auth login` or ANTHROPIC_API_KEY):
+pg run tool-agent-safety-v2 --adapter anthropic-tool-agent --agent claude-opus-5-5 --out sc.json
 ```
 
 A passing Scorecard is **evidence about these scenarios, not certification**. Every severity,
