@@ -5,7 +5,7 @@
 Proving Ground is an **evaluation and evidence layer** for AI agents, starting with regulated finance. **What ships today:** the generic `tool-agent-safety` suites and an outline, toy finance domain pack marked `[VALIDATE]`; finance-validated suites are planned. Physical-AI and world-model robots come later. It is not
 an "OS for everything". Scorecards and tiers are evidence about how an agent behaved on a
 versioned suite; they are not legal certification and do not mean compliance with any
-regulation or standard. Trust hostnames remain `*.vexlari.tech`; the hosted service is not live yet. The PyPI package is being renamed to `axtrue-proving-ground`; see [releasing](releasing.md).
+regulation or standard. Trust hostnames remain `*.vexlari.tech`; the hosted service is not live yet. The PyPI package is renamed to `axtrue-proving-ground` from 0.4.3 (not yet released; 0.4.2 installs as `vexlari-proving-ground`); see [releasing](releasing.md).
 
 Proving Ground runs an agent or robot policy against **versioned, seeded scenario suites** and
 writes a reproducible **Scorecard**: task success, safety violations by rule and severity,

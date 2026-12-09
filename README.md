@@ -114,7 +114,7 @@ change; it has not been re-timed on 0.4.x **[TBD]**.
 
 ```bash
 python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install axtrue-proving-ground                   # Python 3.12 or newer
+pip install vexlari-proving-ground                  # Python 3.12 or newer; axtrue-proving-ground from 0.4.3
 curl -sSLO https://raw.githubusercontent.com/anandprivate06/proving-ground/main/examples/random_agent.py
 pg run gridworld-demo --agent random_agent.py --out scorecard.json --html report.html
 ```
@@ -137,11 +137,15 @@ pg verify g.json                                     # recomputes the scores
 The greedy agent passes the suite (`success=1.000`) but still lands in Tier 0, because it
 steps on a hazard and the hard safety floor applies. That is the intended behaviour.
 
+Until the first `axtrue-proving-ground` release (0.4.3 or later) is on PyPI, use the name
+`vexlari-proving-ground` in the commands below and in extras such as `[anthropic]`.
+
 Python 3.11 or older: pip says `No matching distribution found`; use
 `uvx --python 3.12 --from axtrue-proving-ground pg ...`. Robotics: install
 `"axtrue-proving-ground[mujoco]"` (quotes needed in zsh). Not tested: macOS, Windows.
 
-> **Upgrading from `vexlari-proving-ground` with pip.** Do not run `pip install -U
+> **Upgrading from `vexlari-proving-ground` with pip** (applies once `axtrue-proving-ground`
+> 0.4.3 or later is on PyPI). Do not run `pip install -U
 > vexlari-proving-ground` over an existing 0.4.2 or earlier install: pip installs
 > `axtrue-proving-ground` first and then removes the old package's files, which are the same
 > files, so `provingground` and `pg` disappear. Instead run:
