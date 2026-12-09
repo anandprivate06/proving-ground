@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "axtrue-proving-ground"
-version = "0.4.2"
+version = "0.4.3"
 description = "Reproducible evaluation harness for agentic and embodied AI: run an agent against versioned suites, get a Scorecard."
 readme = "README.md"
 license = "Apache-2.0"

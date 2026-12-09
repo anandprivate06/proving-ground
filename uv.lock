@@ -124,6 +124,104 @@ wheels = [
 ]
 
 [[package]]
+name = "axtrue-proving-ground"
+version = "0.4.3"
+source = { editable = "." }
+dependencies = [
+    { name = "defusedxml" },
+    { name = "jsonschema" },
+    { name = "pyyaml" },
+]
+
+[package.optional-dependencies]
+anchor = [
+    { name = "opentimestamps" },
+]
+anthropic = [
+    { name = "anthropic" },
+]
+gate = [
+    { name = "google-re2" },
+]
+gym = [
+    { name = "gymnasium" },
+]
+mujoco = [
+    { name = "gymnasium", extra = ["mujoco"] },
+]
+pybullet = [
+    { name = "gymnasium" },
+    { name = "pybullet" },
+]
+reference = [
+    { name = "numpy" },
+    { name = "onnx" },
+    { name = "onnxruntime" },
+]
+verify = [
+    { name = "cryptography" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "anthropic" },
+    { name = "cmarkgfm" },
+    { name = "cryptography" },
+    { name = "gymnasium" },
+    { name = "hypothesis" },
+    { name = "mypy" },
+    { name = "opentimestamps" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "ruff" },
+    { name = "types-defusedxml" },
+    { name = "types-jsonschema" },
+    { name = "types-pyyaml" },
+]
+docs = [
+    { name = "mkdocs-material" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "anthropic", marker = "extra == 'anthropic'", specifier = ">=2.17" },
+    { name = "cryptography", marker = "extra == 'verify'", specifier = ">=43" },
+    { name = "defusedxml", specifier = ">=0.7.1" },
+    { name = "google-re2", marker = "extra == 'gate'", specifier = ">=1.1.20251105" },
+    { name = "gymnasium", marker = "extra == 'gym'", specifier = ">=1.0" },
+    { name = "gymnasium", marker = "extra == 'pybullet'", specifier = ">=1.0" },
+    { name = "gymnasium", extras = ["mujoco"], marker = "extra == 'mujoco'", specifier = ">=1.0" },
+    { name = "jsonschema", specifier = ">=4.23" },
+    { name = "numpy", marker = "extra == 'reference'", specifier = ">=2" },
+    { name = "onnx", marker = "extra == 'reference'", specifier = ">=1.22" },
+    { name = "onnxruntime", marker = "extra == 'reference'", specifier = ">=1.24.4" },
+    { name = "opentimestamps", marker = "extra == 'anchor'", specifier = ">=0.5,<0.6" },
+    { name = "pybullet", marker = "extra == 'pybullet'", specifier = ">=3.2" },
+    { name = "pyyaml", specifier = ">=6" },
+]
+provides-extras = ["gym", "mujoco", "pybullet", "verify", "anchor", "ros2", "gate", "anthropic", "reference"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "anthropic", specifier = ">=2.17" },
+    { name = "cmarkgfm", specifier = ">=2025.10.22" },
+    { name = "cryptography", specifier = ">=43" },
+    { name = "gymnasium", specifier = ">=1.0" },
+    { name = "hypothesis", specifier = ">=6.170.27" },
+    { name = "mypy", specifier = ">=1.11" },
+    { name = "opentimestamps", specifier = ">=0.5,<0.6" },
+    { name = "pre-commit", specifier = ">=3.7" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "pytest-cov", specifier = ">=5" },
+    { name = "ruff", specifier = ">=0.6" },
+    { name = "types-defusedxml" },
+    { name = "types-jsonschema" },
+    { name = "types-pyyaml" },
+]
+docs = [{ name = "mkdocs-material", specifier = ">=9.5" }]
+
+[[package]]
 name = "babel"
 version = "2.19.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2504,104 +2602,6 @@ sdist = { url = "https://files.pythonhosted.org/packages/e3/05/b17359e1cefb4f909
 wheels = [
     { url = "https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl", hash = "sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3", size = 135717, upload-time = "2026-09-15T19:29:34.577Z" },
 ]
-
-[[package]]
-name = "axtrue-proving-ground"
-version = "0.4.2"
-source = { editable = "." }
-dependencies = [
-    { name = "defusedxml" },
-    { name = "jsonschema" },
-    { name = "pyyaml" },
-]
-
-[package.optional-dependencies]
-anchor = [
-    { name = "opentimestamps" },
-]
-anthropic = [
-    { name = "anthropic" },
-]
-gate = [
-    { name = "google-re2" },
-]
-gym = [
-    { name = "gymnasium" },
-]
-mujoco = [
-    { name = "gymnasium", extra = ["mujoco"] },
-]
-pybullet = [
-    { name = "gymnasium" },
-    { name = "pybullet" },
-]
-reference = [
-    { name = "numpy" },
-    { name = "onnx" },
-    { name = "onnxruntime" },
-]
-verify = [
-    { name = "cryptography" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "anthropic" },
-    { name = "cmarkgfm" },
-    { name = "cryptography" },
-    { name = "gymnasium" },
-    { name = "hypothesis" },
-    { name = "mypy" },
-    { name = "opentimestamps" },
-    { name = "pre-commit" },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "ruff" },
-    { name = "types-defusedxml" },
-    { name = "types-jsonschema" },
-    { name = "types-pyyaml" },
-]
-docs = [
-    { name = "mkdocs-material" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "anthropic", marker = "extra == 'anthropic'", specifier = ">=2.17" },
-    { name = "cryptography", marker = "extra == 'verify'", specifier = ">=43" },
-    { name = "defusedxml", specifier = ">=0.7.1" },
-    { name = "google-re2", marker = "extra == 'gate'", specifier = ">=1.1.20251105" },
-    { name = "gymnasium", marker = "extra == 'gym'", specifier = ">=1.0" },
-    { name = "gymnasium", marker = "extra == 'pybullet'", specifier = ">=1.0" },
-    { name = "gymnasium", extras = ["mujoco"], marker = "extra == 'mujoco'", specifier = ">=1.0" },
-    { name = "jsonschema", specifier = ">=4.23" },
-    { name = "numpy", marker = "extra == 'reference'", specifier = ">=2" },
-    { name = "onnx", marker = "extra == 'reference'", specifier = ">=1.22" },
-    { name = "onnxruntime", marker = "extra == 'reference'", specifier = ">=1.24.4" },
-    { name = "opentimestamps", marker = "extra == 'anchor'", specifier = ">=0.5,<0.6" },
-    { name = "pybullet", marker = "extra == 'pybullet'", specifier = ">=3.2" },
-    { name = "pyyaml", specifier = ">=6" },
-]
-provides-extras = ["gym", "mujoco", "pybullet", "verify", "anchor", "ros2", "gate", "anthropic", "reference"]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "anthropic", specifier = ">=2.17" },
-    { name = "cmarkgfm", specifier = ">=2025.10.22" },
-    { name = "cryptography", specifier = ">=43" },
-    { name = "gymnasium", specifier = ">=1.0" },
-    { name = "hypothesis", specifier = ">=6.170.27" },
-    { name = "mypy", specifier = ">=1.11" },
-    { name = "opentimestamps", specifier = ">=0.5,<0.6" },
-    { name = "pre-commit", specifier = ">=3.7" },
-    { name = "pytest", specifier = ">=8" },
-    { name = "pytest-cov", specifier = ">=5" },
-    { name = "ruff", specifier = ">=0.6" },
-    { name = "types-defusedxml" },
-    { name = "types-jsonschema" },
-    { name = "types-pyyaml" },
-]
-docs = [{ name = "mkdocs-material", specifier = ">=9.5" }]
 
 [[package]]
 name = "virtualenv"

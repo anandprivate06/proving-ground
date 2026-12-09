@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.3] - [TBD release date]
+
 ### Distribution rename (ADR-0029)
 - Renamed distribution to axtrue-proving-ground; vexlari-proving-ground remains as an alias
   (`compat/vexlari-proving-ground/`, no code, depends on `axtrue-proving-ground` at the same
