@@ -52,6 +52,9 @@ evidence a person uses to change the suite.
 | Signing (`pg sign`, ES256/PS256 over RFC 8785 JCS), `pg verify`, pinned keyset | ADR-0011, `provingground.verify` | the scheme a new report artefact reuses |
 | Hardened parsing of untrusted input (`loads_bounded`, size and depth caps, defusedxml, safe paths) | [Security model](security-model.md) | the pattern for parsing customer logs |
 
+*Caveat on fault-injection results:* fault runs do not yet blind the run seed or episode
+order, so a vendor could in principle tune a policy to them ([issue #66](https://github.com/anandprivate06/proving-ground/issues/66)).
+
 ## Gaps
 
 | # | Gap | Decided in |
