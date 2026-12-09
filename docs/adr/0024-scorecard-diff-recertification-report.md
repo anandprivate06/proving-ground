@@ -127,3 +127,11 @@ report itself).
 
 ## Amendment (5 Dec 2026): review of #73
 Additive; the decision above is unchanged. Markdown output escapes untrusted strings; a custom keyset validates and labels VEXLARI-verified cards; the floor block adds `increased`, `decreased` and `scenario_levels`, and the headline covers a breach on one side when the other card has no floor block; environment, container image, hardware and judge differences are warnings; the banner names skipped checks. See [Re-certification report](../recert.md).
+
+## Amendment (9 Dec 2026): fault runs are not blinded (issue #66)
+Additive; the decision above is unchanged. The **Subsystem** (fault runs) section of a recert
+report inherits a known limitation: fault-injection runs do not yet blind the run seed or the
+episode order, so an agent could in principle rehearse them, for example to game its step-0
+confidence and calibration. Read subsystem deltas with that in mind until
+[issue #66](https://github.com/anandprivate06/proving-ground/issues/66) is fixed (also recorded
+in ADR-0016).

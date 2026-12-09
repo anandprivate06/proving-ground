@@ -83,6 +83,11 @@ and `direction` (`better`, `worse`, `same`, `n/a`).
 | `subsystem` | baseline, summary and per-fault success rate, competence retention, calibration, high and critical violations |
 | `scenarios` | overall success rate and per-scenario success rate (v0 fields) |
 
+!!! warning "Subsystem deltas: fault runs are not blinded (issue #66)"
+    Fault-injection runs do not yet blind the run seed or the episode order, so an agent could
+    in principle rehearse them. Read `subsystem` deltas with that in mind until
+    [issue #66](https://github.com/anandprivate06/proving-ground/issues/66) is fixed.
+
 The headline lists new hard-floor breaches first, then tier and verdict changes, then counts
 per group. Calibration drift, confidence gap, adaptation speed and the sim-to-real gap have no
 "better" direction (`n/a`).

@@ -443,6 +443,8 @@ sub-metric still uses the **last** confidence of each episode (published v0.2 be
 unchanged), which an agent can game by reporting confidence in hindsight. The fault-injection
 `subsystem` block follows the before-acting rule since issue #50 (`confidence_step: 0`, see
 [Fault injection](fault-injection.md)); only Scoring v1 `calibration` is still open.
+*Caveat:* fault-injection runs do not yet blind the run seed or episode order, so a vendor
+could in principle tune a policy to them ([issue #66](https://github.com/anandprivate06/proving-ground/issues/66)).
 
 **Config pinning.** The run records the sha256 of the JCS form of `adaptation.config` in
 `manifest.shift_ladder.adaptation_config_sha256`; `pg validate` rejects a block whose settings

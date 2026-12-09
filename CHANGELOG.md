@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ## [0.4.3] - [TBD release date]
+### Docs: fault-injection caveat (issue #66)
+- Docs that describe fault-injection results now carry a plain caveat: the run seed and episode order are not yet blinded, so a vendor could in principle tune a policy to them ([#66](https://github.com/anandprivate06/proving-ground/issues/66)).
 
 ### Distribution rename (ADR-0029)
 - Renamed distribution to axtrue-proving-ground; vexlari-proving-ground remains as an alias
