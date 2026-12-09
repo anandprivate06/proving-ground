@@ -1,4 +1,4 @@
-"""Gymnasium adapter (optional extra ``provingground[gym]``) with lazy imports.
+"""Gymnasium adapter (optional extra ``axtrue-proving-ground[gym]``) with lazy imports.
 
 MuJoCo (``[mujoco]``) and PyBullet (``[pybullet]``) environments are Gymnasium environments
 that need an extra package imported first; they are exposed as the ``mujoco`` and

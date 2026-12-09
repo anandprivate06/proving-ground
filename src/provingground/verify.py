@@ -2,7 +2,7 @@
 
 The signature covers the RFC 8785 canonical JSON of the Scorecard without its ``signature``
 member. ``value`` is base64url (no padding). ES256 values are JWS-style raw ``r||s`` (64 bytes).
-Needs the optional extra: ``pip install 'provingground[verify]'``.
+Needs the optional extra: ``pip install 'axtrue-proving-ground[verify]'``.
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ def verify_signature_bytes(alg: object, raw: bytes, data: bytes, public_key_pem:
         exceptions = importlib.import_module("cryptography.exceptions")
     except ImportError as exc:  # pragma: no cover - depends on installed extras
         raise SignatureError(
-            "install the verify extra: pip install 'provingground[verify]'"
+            "install the verify extra: pip install 'axtrue-proving-ground[verify]'"
         ) from exc
     key = serialization.load_pem_public_key(public_key_pem)
     try:
@@ -234,7 +234,7 @@ def self_sign(
         utils = importlib.import_module("cryptography.hazmat.primitives.asymmetric.utils")
     except ImportError as exc:  # pragma: no cover - depends on installed extras
         raise SignatureError(
-            "install the verify extra: pip install 'provingground[verify]'"
+            "install the verify extra: pip install 'axtrue-proving-ground[verify]'"
         ) from exc
     if "scoring" not in scorecard:
         raise SignatureError("only Scorecard v1 / v1.1 can be self-signed (no scoring block)")
@@ -311,7 +311,7 @@ def sign_json_document(
         utils = importlib.import_module("cryptography.hazmat.primitives.asymmetric.utils")
     except ImportError as exc:  # pragma: no cover - depends on installed extras
         raise SignatureError(
-            "install the verify extra: pip install 'provingground[verify]'"
+            "install the verify extra: pip install 'axtrue-proving-ground[verify]'"
         ) from exc
     check_self_signing_key_id(key_id, keyset)
     if not verify_url.startswith("https://"):
