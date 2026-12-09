@@ -97,7 +97,9 @@ Kept for history; 0.4.0 to 0.4.2 above add to it (nothing listed here was remove
   the scenarios.
 - **TypeScript SDK** (`sdk/ts`): reference code for emitting SAI traces. Not published to npm.
 - Suites: `gridworld-demo`, `manipulation-basic`, `locomotion-robustness`, `pick-and-place`,
-  `pick-and-place-long`, `tool-agent-safety`, and the domain outlines (`pg suites list`).
+  `pick-and-place-long`, `tool-agent-safety`, `open-biped-locomotion` (for the simulation-only
+  reference policy `open-biped-ref-a`, extra `[reference]`; its weights download is [TBD]),
+  and the domain outlines (`pg suites list`).
 
 Trust layer (updated 7 Dec 2026): the **verification side and formats** (verifiable credentials,
 transparency-log proofs, OpenTimestamps anchor checks, `pg trust witness`) are shipped; see the
