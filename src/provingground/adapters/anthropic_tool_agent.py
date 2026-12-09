@@ -6,7 +6,7 @@
   ``ant auth login``, or workload identity federation. The adapter never reads, stores or logs a
   credential, and hashes none it knows of; a credential carried in the base-URL path is part of
   the fingerprint's sha256 (not recoverable from it) and is never recorded. ``anthropic`` is
-  an optional extra (``pip install 'vexlari-proving-ground[anthropic]'``) and is imported only
+  an optional extra (``pip install 'axtrue-proving-ground[anthropic]'``) and is imported only
   when a client is first needed.
 - Every request uses adaptive thinking (``thinking: {"type": "adaptive"}``; it cannot be turned
   off on Claude Opus 5.5) and ``tool_choice`` ``auto`` with parallel tool use disabled: Claude
@@ -75,7 +75,7 @@ ADAPTER_VERSION = "2"
 
 INSTALL_HINT = (
     "the anthropic-tool-agent adapter needs the Anthropic SDK: "
-    "pip install 'vexlari-proving-ground[anthropic]'"
+    "pip install 'axtrue-proving-ground[anthropic]'"
 )
 CREDENTIALS_HINT = (
     "missing or expired Anthropic credentials: run `ant auth login` (or set ANTHROPIC_API_KEY) "

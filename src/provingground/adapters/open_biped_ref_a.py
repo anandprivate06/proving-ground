@@ -300,7 +300,7 @@ def _require(module: str) -> Any:
     except ImportError as exc:
         raise WeightsError(
             f"{NAME} needs `{module}`; install it with: "
-            "pip install 'vexlari-proving-ground[reference]'"
+            "pip install 'axtrue-proving-ground[reference]'"
         ) from exc
 
 

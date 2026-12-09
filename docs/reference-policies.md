@@ -22,7 +22,7 @@ Two kinds exist:
     candidate robot could not be used.
 
 ```bash
-pip install 'vexlari-proving-ground[mujoco]'
+pip install 'axtrue-proving-ground[mujoco]'
 pg run humanoid-adaptation --agent examples/reference_policy_agent.py
 pg run locomotion-robustness --agent examples/reference_policy_agent.py
 ```
@@ -45,7 +45,7 @@ The example agent picks the mock that matches the observation length on its firs
     implies no endorsement. Trademark wording is **[verify]**.
 
 ```bash
-pip install 'vexlari-proving-ground[mujoco,reference]'
+pip install 'axtrue-proving-ground[mujoco,reference]'
 pg reference-policy check open-biped-ref-a --weights /path/to/open-biped-ref-a.onnx
 PG_OPEN_BIPED_REF_A_ONNX=/path/to/open-biped-ref-a.onnx \
   pg run open-biped-locomotion --agent examples/open_biped_ref_a_agent.py

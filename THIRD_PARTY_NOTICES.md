@@ -9,7 +9,7 @@ safely. Installed from PyPI, not bundled. Licence: Python Software Foundation Li
 (PSF-2.0, permissive). Source: https://github.com/tiran/defusedxml
 
 ## Optional extra `[anchor]` (not installed by default)
-`pip install 'vexlari-proving-ground[anchor]'` installs these separately distributed
+`pip install 'axtrue-proving-ground[anchor]'` installs these separately distributed
 libraries. They are not bundled in this package; they are imported only by `pg anchor` and
 `provingground.trust.anchor`, and each keeps its own licence:
 
@@ -32,7 +32,7 @@ Used by the reference policy gate to match policy regexes in linear time (no cat
 backtracking). The harness uses only its public `re2` Python API.
 
 ## Optional extra `reference` (not installed by default)
-`pip install 'vexlari-proving-ground[reference]'` installs these separately distributed
+`pip install 'axtrue-proving-ground[reference]'` installs these separately distributed
 libraries, used only to run real reference policies (`provingground.adapters.open_biped_ref_a`,
 imported lazily; the core never imports them). They are not bundled:
 

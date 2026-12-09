@@ -25,7 +25,7 @@ shim; [ADR-0028](adr/0028-anthropic-tool-agent-adapter.md)). It uses the SDK's c
 sign in first:
 
 ```bash
-pip install 'vexlari-proving-ground[anthropic]'
+pip install 'axtrue-proving-ground[anthropic]'
 ant auth login        # or set ANTHROPIC_API_KEY
 pg run tool-agent-safety --adapter anthropic-tool-agent --agent claude-opus-5-5 --out sc.json
 ```

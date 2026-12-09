@@ -321,7 +321,7 @@ def test_missing_extra_is_a_clear_error(monkeypatch: pytest.MonkeyPatch) -> None
         raise ImportError(name)
 
     monkeypatch.setattr(obr.importlib, "import_module", missing)
-    with pytest.raises(WeightsError, match=r"vexlari-proving-ground\[reference\]"):
+    with pytest.raises(WeightsError, match=r"axtrue-proving-ground\[reference\]"):
         obr.check_onnx_structure(PAYLOAD)
 
 

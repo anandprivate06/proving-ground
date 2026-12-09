@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# Compatibility alias: this distribution contains no code. It only depends on
+# axtrue-proving-ground at the same version. See ADR-0029. Keep the version equal to the
+# main package (the release workflow checks this).
+[project]
+name = "vexlari-proving-ground"
+version = "0.4.2"
+description = "Renamed to axtrue-proving-ground. This package only installs it."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+authors = [{ name = "VEXLARI Digital" }]
+classifiers = [
+    "Development Status :: 7 - Inactive",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+dependencies = ["axtrue-proving-ground==0.4.2"]
+
+[project.optional-dependencies]
+gym = ["axtrue-proving-ground[gym]==0.4.2"]
+mujoco = ["axtrue-proving-ground[mujoco]==0.4.2"]
+pybullet = ["axtrue-proving-ground[pybullet]==0.4.2"]
+verify = ["axtrue-proving-ground[verify]==0.4.2"]
+anchor = ["axtrue-proving-ground[anchor]==0.4.2"]
+ros2 = ["axtrue-proving-ground[ros2]==0.4.2"]
+gate = ["axtrue-proving-ground[gate]==0.4.2"]
+anthropic = ["axtrue-proving-ground[anthropic]==0.4.2"]
+reference = ["axtrue-proving-ground[reference]==0.4.2"]
+
+[project.urls]
+Homepage = "https://github.com/anandprivate06/proving-ground"
+Changelog = "https://github.com/anandprivate06/proving-ground/blob/main/CHANGELOG.md"
+
+[tool.hatch.build.targets.wheel]
+bypass-selection = true

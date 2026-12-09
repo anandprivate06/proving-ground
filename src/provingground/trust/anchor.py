@@ -10,7 +10,7 @@ show that the Scorecards behind the log are correct, only that the log's state a
 was fixed by then.
 
 Proof parsing uses the reference ``opentimestamps`` library (LGPL-3.0-or-later), an optional
-extra: ``pip install 'vexlari-proving-ground[anchor]'``. It is imported only here, lazily.
+extra: ``pip install 'axtrue-proving-ground[anchor]'``. It is imported only here, lazily.
 
 Verification is honest about what it can check offline:
 
@@ -89,7 +89,7 @@ def _ots() -> tuple[Any, Any, Any, Any]:
         op = importlib.import_module("opentimestamps.core.op")
     except ImportError as exc:  # pragma: no cover - depends on installed extras
         raise AnchorError(
-            "install the anchor extra: pip install 'vexlari-proving-ground[anchor]'"
+            "install the anchor extra: pip install 'axtrue-proving-ground[anchor]'"
         ) from exc
     return ts, ser, notary, op
 

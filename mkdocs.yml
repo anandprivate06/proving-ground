@@ -122,3 +122,4 @@ nav:
       - "ADR-0026 Alternative open reference robots": adr/0026-alternative-open-reference-robot-candidates.md
       - "ADR-0027 Tool-agent safety v2": adr/0027-tool-agent-safety-v2.md
       - "ADR-0028 Claude adapter (anthropic-tool-agent)": adr/0028-anthropic-tool-agent-adapter.md
+      - "ADR-0029 Distribution rename": adr/0029-rename-distribution-axtrue.md

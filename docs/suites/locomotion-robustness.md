@@ -3,7 +3,7 @@
 Gymnasium MuJoCo locomotion under perturbations. Needs the `mujoco` extra:
 
 ```bash
-pip install 'vexlari-proving-ground[mujoco]'
+pip install 'axtrue-proving-ground[mujoco]'
 pg run locomotion-robustness --agent examples/ant_gait_agent.py --out scorecard.json
 ```
 

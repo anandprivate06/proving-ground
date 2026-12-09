@@ -9,7 +9,7 @@ weights. Every number in the suite is a sanity-check or starter value **[VALIDAT
 results are simulation facts, not claims about any physical robot.
 
 ```bash
-pip install 'vexlari-proving-ground[mujoco,reference]'
+pip install 'axtrue-proving-ground[mujoco,reference]'
 # The release download is [TBD] until the founder approves it; use a local copy meanwhile.
 PG_OPEN_BIPED_REF_A_ONNX=/path/to/open-biped-ref-a.onnx \
   pg run open-biped-locomotion --agent examples/open_biped_ref_a_agent.py

@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Distribution rename (ADR-0029)
+- Renamed distribution to axtrue-proving-ground; vexlari-proving-ground remains as an alias
+  (`compat/vexlari-proving-ground/`, no code, depends on `axtrue-proving-ground` at the same
+  version, with LICENSE). Import package `provingground` and CLI `pg` are unchanged; the version
+  is unchanged. The first release under the new name must be 0.4.3 or later.
+- **Upgrade note.** Do not run `pip install -U vexlari-proving-ground` over an existing install:
+  pip removes the files that `axtrue-proving-ground` just wrote, so `provingground` and `pg`
+  disappear. Use `pip uninstall vexlari-proving-ground && pip install axtrue-proving-ground`.
+  Repair: `pip install --force-reinstall --no-deps axtrue-proving-ground`. uv is not affected.
+  Include this note in the GitHub release notes.
+- `release.yml` builds and publishes both distributions with the same signing, provenance and
+  trusted-publishing steps. A PyPI pending trusted publisher for `axtrue-proving-ground` must be
+  added before the first release (see `docs/releasing.md`). Nothing is published by this change.
+
 ### llm-tool-agent: opt-in text tool calls (ADR-0027 addendum)
 - `llm-tool-agent` gains `text_tool_calls` (CLI `--text-tool-calls` on `pg run` and
   `pg trace replay`), default off and byte-identical when off. Some open-weight models behind

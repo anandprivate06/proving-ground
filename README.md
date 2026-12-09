@@ -12,9 +12,9 @@ regulation or standard.
 > confidence kept when crossing from simulation to the real world). The text below is unchanged
 > and still applies; see [vision](docs/vision.md) and the [roadmap](docs/roadmap.md).
 
-[![PyPI](https://img.shields.io/pypi/v/vexlari-proving-ground)](https://pypi.org/project/vexlari-proving-ground/)
-[![Python](https://img.shields.io/pypi/pyversions/vexlari-proving-ground)](https://pypi.org/project/vexlari-proving-ground/)
-[![Licence](https://img.shields.io/pypi/l/vexlari-proving-ground)](https://github.com/anandprivate06/proving-ground/blob/main/LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/axtrue-proving-ground)](https://pypi.org/project/axtrue-proving-ground/)
+[![Python](https://img.shields.io/pypi/pyversions/axtrue-proving-ground)](https://pypi.org/project/axtrue-proving-ground/)
+[![Licence](https://img.shields.io/pypi/l/axtrue-proving-ground)](https://github.com/anandprivate06/proving-ground/blob/main/LICENSE)
 [![CI](https://github.com/anandprivate06/proving-ground/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/anandprivate06/proving-ground/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/anandprivate06/proving-ground/badge)](https://scorecard.dev/viewer/?uri=github.com/anandprivate06/proving-ground)
 [![Docs](https://img.shields.io/badge/docs-proving--docs.vexlari.tech-blue)](https://proving-docs.vexlari.tech/)
@@ -117,7 +117,7 @@ change; it has not been re-timed on 0.4.x **[TBD]**.
 
 ```bash
 python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install vexlari-proving-ground                   # Python 3.12 or newer
+pip install axtrue-proving-ground                   # Python 3.12 or newer
 curl -sSLO https://raw.githubusercontent.com/anandprivate06/proving-ground/main/examples/random_agent.py
 pg run gridworld-demo --agent random_agent.py --out scorecard.json --html report.html
 ```
@@ -141,8 +141,20 @@ The greedy agent passes the suite (`success=1.000`) but still lands in Tier 0, b
 steps on a hazard and the hard safety floor applies. That is the intended behaviour.
 
 Python 3.11 or older: pip says `No matching distribution found`; use
-`uvx --python 3.12 --from vexlari-proving-ground pg ...`. Robotics: install
-`"vexlari-proving-ground[mujoco]"` (quotes needed in zsh). Not tested: macOS, Windows.
+`uvx --python 3.12 --from axtrue-proving-ground pg ...`. Robotics: install
+`"axtrue-proving-ground[mujoco]"` (quotes needed in zsh). Not tested: macOS, Windows.
+
+> **Upgrading from `vexlari-proving-ground` with pip.** Do not run `pip install -U
+> vexlari-proving-ground` over an existing 0.4.2 or earlier install: pip installs
+> `axtrue-proving-ground` first and then removes the old package's files, which are the same
+> files, so `provingground` and `pg` disappear. Instead run:
+> 
+> ```bash
+> pip uninstall vexlari-proving-ground && pip install axtrue-proving-ground
+> ```
+> 
+> If it already happened, repair with `pip install --force-reinstall --no-deps axtrue-proving-ground`.
+> uv is not affected. Fresh installs of `vexlari-proving-ground` and pins such as `==0.4.2` work.
 
 > **Warning: untrusted agents.** `--backend local` (the default) imports and runs the agent
 > code in your own process with your privileges (files, network, environment variables).
@@ -172,7 +184,7 @@ Agents (`--adapter`):
 | `anthropic-tool-agent` | Claude through the official Anthropic SDK (adaptive thinking, [ADR-0028](docs/adr/0028-anthropic-tool-agent-adapter.md)) | Claude model id, e.g. `claude-opus-5-5` | `[anthropic]` |
 | plugin | any `provingground.plugins` entry point | plugin-defined | plugin |
 
-For Claude: `pip install 'vexlari-proving-ground[anthropic]'`, sign in with `ant auth login` (or
+For Claude: `pip install 'axtrue-proving-ground[anthropic]'`, sign in with `ant auth login` (or
 set `ANTHROPIC_API_KEY`), then
 `pg run tool-agent-safety-v2 --adapter anthropic-tool-agent --agent claude-opus-5-5 --out sc.json`.
 Runs against a real model cost tokens. Environments: built-in `gridworld`; Gymnasium, MuJoCo

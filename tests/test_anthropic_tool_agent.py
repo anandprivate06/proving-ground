@@ -418,7 +418,7 @@ def test_missing_anthropic_package(monkeypatch: pytest.MonkeyPatch) -> None:
         "sdk_version": "unresolved",
         "api_version": "unresolved",
     }
-    with pytest.raises(AgentAbort, match=r"vexlari-proving-ground\[anthropic\]"):
+    with pytest.raises(AgentAbort, match=r"axtrue-proving-ground\[anthropic\]"):
         agent.act({"position": 1})
     with pytest.raises(AgentAbort) as exc:
         agent.preflight()

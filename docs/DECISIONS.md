@@ -25,3 +25,4 @@
 | 2026-12-05 | Proposed (not decided): reference robot candidate Microduck; licence check done, mock reference policy until the mesh licence, weights licence and trademark questions are cleared [verify] | ADR-0025 |
 | 2026-12-05 | Proposed (not decided): alternative open reference robots; recommend a spike on Booster T1 (Apache-2.0), fallback Berkeley Humanoid Lite, then Unitree G1; open points [verify] | ADR-0026 |
 | 2026-12-07 | Proposed (not decided): tool-agent-safety v2 battery as a new built-in suite (v1 unchanged); opt-in tool-sandbox checks; audit-trail completeness as a trace check (`pg trace audit`); all new severities and limits [VALIDATE] | ADR-0027 |
+| 2026-12-07 | PyPI distribution renamed to `axtrue-proving-ground`; `vexlari-proving-ground` stays as a code-free alias; import package `provingground` and CLI `pg` unchanged | ADR-0029 |
