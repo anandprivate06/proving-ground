@@ -7,7 +7,7 @@ an "OS for everything". Scorecards and tiers are evidence about how an agent beh
 versioned suite; they are not legal certification and do not mean compliance with any
 regulation or standard.
 
-> **Positioning update, 4 Dec 2026.** The current release is v0.4.2. Proving Ground is being
+> **Positioning update, 4 Dec 2026.** The current release is v0.4.2 (updated 7 Dec 2026). Proving Ground is being
 > positioned as the crash-test rating for world-model robots (competence and calibrated
 > confidence kept when crossing from simulation to the real world). The text below is unchanged
 > and still applies; see [vision](docs/vision.md) and the [roadmap](docs/roadmap.md).
@@ -101,9 +101,12 @@ Kept for history; 0.4.0 to 0.4.2 above add to it (nothing listed here was remove
   reference policy `open-biped-ref-a`, extra `[reference]`; its weights download is [TBD]),
   and the domain outlines (`pg suites list`).
 
-Coming, not shipped: a trust layer for hosted results (verifiable credentials, a transparency
-log and Bitcoin timestamp anchoring of hashes). It is in progress; see the
-[roadmap](docs/roadmap.md). There is no hosted verification yet and no pricing.
+Trust layer (updated 7 Dec 2026): the **verification side and formats** (verifiable credentials,
+transparency-log proofs, OpenTimestamps anchor checks, `pg trust witness`) are shipped; see the
+[trust layer](docs/trust/index.md). Not shipped: hosted issuance, the hosted log and the VEXLARI
+pinned keys (the pinned keyset is still empty); see the [roadmap](docs/roadmap.md). There is no
+hosted verification yet and no pricing.
+*(Superseded 7 Dec 2026: earlier text read "Coming, not shipped: a trust layer for hosted results".)*
 
 ## Quickstart
 

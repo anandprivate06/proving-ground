@@ -32,8 +32,11 @@ robustness under perturbations, latency, compute and (with your own price table)
 
 Start with the [Quickstart](quickstart.md), then read [Concepts](concepts.md).
 
-Coming, not shipped: a trust layer for hosted results (verifiable credentials, a transparency
-log, Bitcoin timestamp anchoring of hashes); see the [roadmap](roadmap.md).
+Trust layer (updated 7 Dec 2026): the **verification side and formats** (verifiable credentials,
+transparency-log proofs, OpenTimestamps anchor checks, `pg trust witness`) are shipped; see the
+[trust layer](trust/index.md). Not shipped: hosted issuance, the hosted log and the VEXLARI pinned
+keys (the pinned keyset is still empty); see the [roadmap](roadmap.md).
+*(Superseded 7 Dec 2026: earlier text read "Coming, not shipped: a trust layer for hosted results".)*
 
 Status: **alpha (v0.4.2)**. Scoring, SAI and the domain contracts are drafts and may change
 before 1.0; all thresholds are placeholders pending expert review.
