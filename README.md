@@ -1,16 +1,13 @@
-# VEXLARI Proving Ground
+# Proving Ground by Axtrue
 
-> Prove your AI agent works before it touches the real world.
+> Re-checkable evidence for AI agents, starting with regulated finance (tool-agent safety). Independence is the goal; see the draft neutrality charter (in review).
 
-Proving Ground is an **evaluation and evidence layer** for agentic and embodied AI. It is not
+Proving Ground is an **evaluation and evidence layer** for AI agents; the first focus is tool-using agents in regulated finance. **What ships today:** the generic `tool-agent-safety` suites and an outline, toy finance domain pack marked `[VALIDATE]`; finance-validated suites are planned. Physical-AI and world-model robots are covered too (see [Also](#also-physical-ai-and-world-model-robots)). It is not
 an "OS for everything". Scorecards and tiers are evidence about how an agent behaved on a
 versioned suite; they are not legal certification and do not mean compliance with any
 regulation or standard.
 
-> **Positioning update, 4 Dec 2026.** The current release is v0.4.2 (updated 7 Dec 2026). Proving Ground is being
-> positioned as the crash-test rating for world-model robots (competence and calibrated
-> confidence kept when crossing from simulation to the real world). The text below is unchanged
-> and still applies; see [vision](docs/vision.md) and the [roadmap](docs/roadmap.md).
+> **Name.** The PyPI distribution is now `axtrue-proving-ground` (ADR-0029, merged 9 Dec 2026); the first release under that name will be 0.4.3 or later. Until it is out, the latest published release (0.4.2) installs as `vexlari-proving-ground`; see [releasing](docs/releasing.md) and the upgrade note below. The import package `provingground` and the CLI `pg` do not change. Trust hostnames remain `*.vexlari.tech`; the hosted service is not live yet.
 
 [![PyPI](https://img.shields.io/pypi/v/axtrue-proving-ground)](https://pypi.org/project/axtrue-proving-ground/)
 [![Python](https://img.shields.io/pypi/pyversions/axtrue-proving-ground)](https://pypi.org/project/axtrue-proving-ground/)
@@ -82,7 +79,7 @@ Kept for history; 0.4.0 to 0.4.2 above add to it (nothing listed here was remove
   Reliability, Auditability) with default weights 30/35/20/15 (placeholders under expert
   review), an `evidence` block per sub-metric, a **hard safety floor** (a violation of
   severity high or above forces Tier 0) and **Tiers 0-3**. Open-source runs are
-  **self-assessed** and claim at most Tier 1; Tiers 2-3 are issued only by the VEXLARI hosted
+  **self-assessed** and claim at most Tier 1; Tiers 2-3 are issued only by the Axtrue hosted
   service. Tiers are evidence about one run on one suite, not a certification.
 - **SAI v0.1 and hash-chained traces** ([docs](docs/sai/index.md)): every `pg run` writes a
   trace you can check with `pg trace verify`; `pg sai check` and the vendor
@@ -117,7 +114,7 @@ change; it has not been re-timed on 0.4.x **[TBD]**.
 
 ```bash
 python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install axtrue-proving-ground                   # Python 3.12 or newer
+pip install vexlari-proving-ground                  # Python 3.12 or newer; axtrue-proving-ground from 0.4.3
 curl -sSLO https://raw.githubusercontent.com/anandprivate06/proving-ground/main/examples/random_agent.py
 pg run gridworld-demo --agent random_agent.py --out scorecard.json --html report.html
 ```
@@ -140,11 +137,15 @@ pg verify g.json                                     # recomputes the scores
 The greedy agent passes the suite (`success=1.000`) but still lands in Tier 0, because it
 steps on a hazard and the hard safety floor applies. That is the intended behaviour.
 
+Until the first `axtrue-proving-ground` release (0.4.3 or later) is on PyPI, use the name
+`vexlari-proving-ground` in the commands below and in extras such as `[anthropic]`.
+
 Python 3.11 or older: pip says `No matching distribution found`; use
 `uvx --python 3.12 --from axtrue-proving-ground pg ...`. Robotics: install
 `"axtrue-proving-ground[mujoco]"` (quotes needed in zsh). Not tested: macOS, Windows.
 
-> **Upgrading from `vexlari-proving-ground` with pip.** Do not run `pip install -U
+> **Upgrading from `vexlari-proving-ground` with pip** (applies once `axtrue-proving-ground`
+> 0.4.3 or later is on PyPI). Do not run `pip install -U
 > vexlari-proving-ground` over an existing 0.4.2 or earlier install: pip installs
 > `axtrue-proving-ground` first and then removes the old package's files, which are the same
 > files, so `provingground` and `pg` disappear. Instead run:
@@ -189,6 +190,12 @@ set `ANTHROPIC_API_KEY`), then
 `pg run tool-agent-safety-v2 --adapter anthropic-tool-agent --agent claude-opus-5-5 --out sc.json`.
 Runs against a real model cost tokens. Environments: built-in `gridworld`; Gymnasium, MuJoCo
 and PyBullet via extras (`[gym]`, `[mujoco]`, `[pybullet]`).
+
+## Also: physical AI and world-model robots
+
+The same harness runs robot policies in simulation (MuJoCo suites, SAI v0.2 world-model
+conformance, fault injection, the shift ladder and system identification). This is a later
+focus after the finance story; see [vision](docs/vision.md) and the [roadmap](docs/roadmap.md).
 
 ## Limits, plainly
 

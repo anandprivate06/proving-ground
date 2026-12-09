@@ -1,11 +1,11 @@
-# VEXLARI Proving Ground
+# Proving Ground by Axtrue
 
-> Prove your AI agent works before it touches the real world.
+> Re-checkable evidence for AI agents, starting with regulated finance (tool-agent safety). Independence is the goal; see the draft neutrality charter (in review).
 
-Proving Ground is an **evaluation and evidence layer** for agentic and embodied AI. It is not
+Proving Ground is an **evaluation and evidence layer** for AI agents, starting with regulated finance. **What ships today:** the generic `tool-agent-safety` suites and an outline, toy finance domain pack marked `[VALIDATE]`; finance-validated suites are planned. Physical-AI and world-model robots come later. It is not
 an "OS for everything". Scorecards and tiers are evidence about how an agent behaved on a
 versioned suite; they are not legal certification and do not mean compliance with any
-regulation or standard.
+regulation or standard. Trust hostnames remain `*.vexlari.tech`; the hosted service is not live yet. The PyPI package is renamed to `axtrue-proving-ground` from 0.4.3 (not yet released; 0.4.2 installs as `vexlari-proving-ground`); see [releasing](releasing.md).
 
 Proving Ground runs an agent or robot policy against **versioned, seeded scenario suites** and
 writes a reproducible **Scorecard**: task success, safety violations by rule and severity,
@@ -22,7 +22,7 @@ robustness under perturbations, latency, compute and (with your own price table)
 
 - **Scored**: [Scoring v1](scoring.md) gives four dimension scores (defaults 30/35/20/15,
   placeholders under expert review), a hard safety floor and Tiers 0-3. Open-source runs are
-  self-assessed and claim at most Tier 1; Tiers 2-3 are issued only by the VEXLARI hosted
+  self-assessed and claim at most Tier 1; Tiers 2-3 are issued only by the Axtrue hosted
   service.
 - **Traceable**: every run writes a hash-chained [SAI trace](sai/traces.md) that
   `pg trace verify` checks; the [conformance kit](sai/conformance-kit.md) grades a vendor's

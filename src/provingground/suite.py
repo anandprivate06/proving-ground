@@ -54,7 +54,7 @@ def refuse_holdout(suite: Suite) -> None:
             f"suite {suite.name!r} is a holdout suite: its scenarios and seeds are not "
             "distributed and the open-source runner never runs it (reference only: "
             f"{suite.name} {suite.version} sha256:{suite.holdout_sha256}). Holdout runs happen "
-            "only on the VEXLARI hosted service."
+            "only on the Axtrue hosted service."
         )
 
 

@@ -4,7 +4,9 @@ The trust layer lets anyone check a VEXLARI result **offline**, without trusting
 a web page or our database. This release ships the **verification side and the formats**; the
 hosted service will issue credentials, run the log and anchor it later. Until then the pinned
 keyset (`provingground/trust/vexlari_keys.json`) is empty, so nothing verifies as VEXLARI.
-Design record: [ADR-0011](../adr/0011-trust-layer.md).
+Design record: [ADR-0011](../adr/0011-trust-layer.md). Trust hostnames remain `*.vexlari.tech`; the hosted service is not live yet.
+
+The labels `VEXLARI-verified`, the key ids and the log names are kept for compatibility with signed formats and existing verifiers; they are names, not the current brand.
 
 | Piece | What it proves | What it does not prove | Page |
 |---|---|---|---|

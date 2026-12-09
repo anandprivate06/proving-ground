@@ -738,7 +738,7 @@ def cmd_trace_replay(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="pg", description="VEXLARI Proving Ground")
+    p = argparse.ArgumentParser(prog="pg", description="Proving Ground by Axtrue")
     p.add_argument("--version", action="version", version=f"pg {__version__}")
     sub = p.add_subparsers(dest="cmd")
 

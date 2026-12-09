@@ -9,7 +9,7 @@ description = "Reproducible evaluation harness for agentic and embodied AI: run 
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
-authors = [{ name = "VEXLARI Digital" }]
+authors = [{ name = "HECOD Blockchain Inc." }]
 keywords = ["evaluation", "agents", "robotics", "benchmark", "safety", "gymnasium"]
 classifiers = [
     "Development Status :: 3 - Alpha",

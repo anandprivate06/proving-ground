@@ -1,6 +1,6 @@
 # Pilot playbook (forward-deployed engineering)
 
-How a partner pilot runs: from scope to evaluation report. Written for the VEXLARI team and the
+How a partner pilot runs: from scope to evaluation report. Written for the Axtrue team and the
 partner's engineers together. It follows [ADR-0020](../adr/0020-hardware-bridge-over-ros2.md)
 and the [hardware bridge](../hardware-bridge.md).
 
@@ -39,7 +39,7 @@ is pending; do not guess.
 ```text
 Pilot name:
 Partner:                          Partner safety lead (name, role):
-VEXLARI lead:                     VEXLARI engineer(s):
+Axtrue lead:                      Axtrue engineer(s):
 Agreement reference (signed):     Dates / window:
 
 Robot

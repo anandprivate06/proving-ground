@@ -1,6 +1,6 @@
 # Third-party notices
 
-VEXLARI Proving Ground is licensed under Apache-2.0 (see `LICENSE`). The core package does not
+Proving Ground by Axtrue is licensed under Apache-2.0 (see `LICENSE`). The core package does not
 depend on any of the components below unless stated.
 
 ## Runtime dependency `defusedxml`
