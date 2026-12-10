@@ -1,6 +1,6 @@
 # Architecture
 
-## Current (core pipeline; updated 7 Dec 2026 for v0.4.2)
+## Current (core pipeline; updated 10 Dec 2026 for v0.4.3)
 
 *(Heading previously read "Current (v0.1.x)"; superseded 7 Dec 2026. The core pipeline below is unchanged; later additions are in the pages linked from the [index](index.md).)*
 

@@ -4,7 +4,7 @@ Status is tracked in [STATUS.md](https://github.com/anandprivate06/proving-groun
 Dates are targets, not commitments. Items marked **[VALIDATE]** need expert review before they
 are presented as anything more than a draft.
 
-Current release: **v0.4.2**. Updated 7 Dec 2026.
+Current release: **v0.4.3** (published 10 Dec 2026). Updated 10 Dec 2026.
 
 | Stage | Scope | Status |
 |---|---|---|
@@ -30,7 +30,7 @@ Planned workstreams outside the R-numbering:
   the [gap analysis](sim-to-real-loop.md), [ADR-0023](adr/0023-system-id-calibration-score.md) and
   [ADR-0024](adr/0024-scorecard-diff-recertification-report.md) (Proposed); evidence, not certification.
   Status (7 Dec 2026): `pg sysid` ([system-ID](system-id.md)) and `pg recert` ([re-certification](recert.md))
-  are merged on `main` after v0.4.2 and are not yet in a release.
+  are merged on `main` after v0.4.2 and are released in v0.4.3.
 
 Scorecards and tiers are evidence, not legal certification.
 

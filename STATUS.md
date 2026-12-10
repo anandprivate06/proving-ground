@@ -1,6 +1,6 @@
 # Status
 
-Roadmap detail: [docs/roadmap.md](docs/roadmap.md). Current release: **v0.4.2 (alpha)**. Updated 7 Dec 2026.
+Roadmap detail: [docs/roadmap.md](docs/roadmap.md). Current release: **v0.4.3 (alpha)**, published 10 Dec 2026 as `axtrue-proving-ground` and the `vexlari-proving-ground` alias. Updated 10 Dec 2026.
 
 | Stage | Scope | Status |
 |---|---|---|
@@ -22,8 +22,8 @@ Planned workstreams outside the R-numbering:
 - **India scenario pack** **[VALIDATE]**: scenarios for Indian deployment settings, reviewed by
   local domain experts before any claim. Shipped in v0.4.0 as `india-pack` **[VALIDATE]**; expert review is pending.
 
-- **Sim-to-real loop** (founder addendum, 5 Dec 2026): merged on `main` after v0.4.2 and not yet
-  released: `pg sysid` system-ID calibration score ([#72](https://github.com/anandprivate06/proving-ground/pull/72),
+- **Sim-to-real loop** (founder addendum, 5 Dec 2026): merged on `main` after v0.4.2 and released
+  in v0.4.3: `pg sysid` system-ID calibration score ([#72](https://github.com/anandprivate06/proving-ground/pull/72),
   ADR-0023) and `pg recert` Scorecard diff / re-certification report ([#73](https://github.com/anandprivate06/proving-ground/pull/73),
   ADR-0024). Evidence, not certification; both ADRs are still marked Proposed.
 

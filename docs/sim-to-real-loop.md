@@ -38,7 +38,7 @@ evidence a person uses to change the suite.
 **Update (5 Dec 2026):** item 1 is implemented as `pg sysid`; see
 [System-ID calibration score](system-id.md).
 
-## What exists today (v0.4.2)
+## What exists today (v0.4.3)
 
 | Piece | Where | Relevance |
 |---|---|---|
