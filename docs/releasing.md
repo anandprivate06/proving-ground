@@ -102,6 +102,12 @@ cosign verify-blob --bundle axtrue_proving_ground-X.Y.Z-py3-none-any.whl.cosign.
 # repeat for the alias: vexlari_proving_ground-X.Y.Z-py3-none-any.whl and both sdists
 ```
 
+Bundle format: releases after `v0.4.3` are signed by cosign v3 and carry Sigstore protobuf bundles
+(v0.3) in the `.cosign.bundle` files. Verify those with cosign v3 or newer, or with cosign v2.4 or
+newer and `--new-bundle-format`; older cosign v2 cannot read them. The `verify-blob` command above
+(identity regexp and OIDC issuer) is unchanged, and cosign v3 still verifies the legacy bundles of
+`v0.4.3` and earlier.
+
 Provenance for releases after `v0.4.2` (GitHub artifact attestations, needs the GitHub CLI):
 ```bash
 gh attestation verify axtrue_proving_ground-X.Y.Z-py3-none-any.whl \
