@@ -40,6 +40,8 @@ evidence a person uses to change the suite.
 
 ## What exists today (v0.4.2)
 
+Since v0.4.3, `pg sysid` ([System-ID calibration score](system-id.md)) and `pg recert` ([Re-certification report](recert.md)) close parts of these gaps.
+
 | Piece | Where | Relevance |
 |---|---|---|
 | Embodiment manifest v0: components, limits, `binding` to simulator actuators, JCS hash | [Embodiment](embodiment.md), ADR-0016 | names the components a fit is reported per; nominal limits |

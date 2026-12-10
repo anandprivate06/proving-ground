@@ -7,7 +7,7 @@ an "OS for everything". Scorecards and tiers are evidence about how an agent beh
 versioned suite; they are not legal certification and do not mean compliance with any
 regulation or standard.
 
-> **Name.** The PyPI distribution is now `axtrue-proving-ground` (ADR-0029, merged 9 Dec 2026); the first release under that name will be 0.4.3 or later. Until it is out, the latest published release (0.4.2) installs as `vexlari-proving-ground`; see [releasing](docs/releasing.md) and the upgrade note below. The import package `provingground` and the CLI `pg` do not change. Trust hostnames remain `*.vexlari.tech`; the hosted service is not live yet.
+> **Name.** The PyPI distribution is now `axtrue-proving-ground` (ADR-0029, merged 9 Dec 2026); 0.4.3 (10 Dec 2026) is the first release under that name. The old name `vexlari-proving-ground` still works as a code-free alias that installs the same version; see [releasing](docs/releasing.md) and the upgrade note below. The import package `provingground` and the CLI `pg` do not change. Trust hostnames remain `*.vexlari.tech`; the hosted service is not live yet.
 
 [![PyPI](https://img.shields.io/pypi/v/axtrue-proving-ground)](https://pypi.org/project/axtrue-proving-ground/)
 [![Python](https://img.shields.io/pypi/pyversions/axtrue-proving-ground)](https://pypi.org/project/axtrue-proving-ground/)
@@ -21,8 +21,24 @@ regulation or standard.
 violations by rule and severity, robustness, latency, compute and cost per task, plus a
 hash-chained trace of the run.
 
-**Status: alpha (0.4.2).** The scoring rules, SAI and the domain contracts are drafts, and every
+**Status: alpha (0.4.3).** The scoring rules, SAI and the domain contracts are drafts, and every
 weight, penalty and threshold is a placeholder `[VALIDATE]` pending expert review.
+
+## What is new in 0.4.3
+
+See [CHANGELOG.md](CHANGELOG.md) for the full list.
+
+- **Rename:** the PyPI distribution is now `axtrue-proving-ground`; `vexlari-proving-ground`
+  remains as a code-free alias at the same version. The import package `provingground` and the
+  CLI `pg` are unchanged.
+- **Sim-to-real loop:** `pg sysid` (system-ID calibration score) and `pg recert` (Scorecard diff
+  and re-certification report). Evidence, not certification.
+- **Tool-agent safety v2:** new built-in suite `tool-agent-safety-v2`, and an opt-in
+  `anthropic-tool-agent` adapter (optional `[anthropic]` extra).
+- **Reference policy:** `open-biped-ref-a`, simulation only (optional `reference` extra).
+- **Release provenance:** GitHub artifact attestations replace the archived SLSA generator.
+- The pinned VEXLARI keyset is still empty: production signing keys are not pinned in 0.4.3
+  (planned for a later release).
 
 ## What is new in 0.4.2
 
@@ -118,7 +134,7 @@ change; it has not been re-timed on 0.4.x **[TBD]**.
 
 ```bash
 python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install vexlari-proving-ground                  # Python 3.12 or newer; axtrue-proving-ground from 0.4.3
+pip install axtrue-proving-ground                   # Python 3.12 or newer
 curl -sSLO https://raw.githubusercontent.com/anandprivate06/proving-ground/main/examples/random_agent.py
 pg run gridworld-demo --agent random_agent.py --out scorecard.json --html report.html
 ```
@@ -141,15 +157,15 @@ pg verify g.json                                     # recomputes the scores
 The greedy agent passes the suite (`success=1.000`) but still lands in Tier 0, because it
 steps on a hazard and the hard safety floor applies. That is the intended behaviour.
 
-Until the first `axtrue-proving-ground` release (0.4.3 or later) is on PyPI, use the name
-`vexlari-proving-ground` in the commands below and in extras such as `[anthropic]`.
+The old name `vexlari-proving-ground` still works as an alias (same version, no code); extras
+such as `[verify]` and `[anthropic]` are installed from `axtrue-proving-ground`.
 
 Python 3.11 or older: pip says `No matching distribution found`; use
 `uvx --python 3.12 --from axtrue-proving-ground pg ...`. Robotics: install
 `"axtrue-proving-ground[mujoco]"` (quotes needed in zsh). Not tested: macOS, Windows.
 
-> **Upgrading from `vexlari-proving-ground` with pip** (applies once `axtrue-proving-ground`
-> 0.4.3 or later is on PyPI). Do not run `pip install -U
+> **Upgrading from `vexlari-proving-ground` with pip** (`axtrue-proving-ground`
+> 0.4.3 is on PyPI). Do not run `pip install -U
 > vexlari-proving-ground` over an existing 0.4.2 or earlier install: pip installs
 > `axtrue-proving-ground` first and then removes the old package's files, which are the same
 > files, so `provingground` and `pg` disappear. Instead run:

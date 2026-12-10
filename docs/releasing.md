@@ -16,8 +16,9 @@ Releases run from `.github/workflows/release.yml` when a tag `vX.Y.Z` is pushed:
    `pypi`) via PyPI Trusted Publishing (`pypa/gh-action-pypi-publish`, no API tokens).
 5. **github-release**: attaches dist files, SBOM, signature bundles and provenance.
 
-Published so far: `vexlari-proving-ground` `v0.1.0`, `v0.1.1`, `v0.2.0`, `v0.3.0`, `v0.3.1`, `v0.4.0`, `v0.4.1` and `v0.4.2` (latest, 5 Dec 2026),
-released through PyPI Trusted Publishing. Nothing is published yet under `axtrue-proving-ground`.
+Published so far: `vexlari-proving-ground` `v0.1.0`, `v0.1.1`, `v0.2.0`, `v0.3.0`, `v0.3.1`, `v0.4.0`, `v0.4.1` and `v0.4.2` (5 Dec 2026),
+released through PyPI Trusted Publishing. `v0.4.3` (latest, 10 Dec 2026) is published under both names,
+`axtrue-proving-ground` and the `vexlari-proving-ground` alias, on PyPI and TestPyPI.
 *(Earlier text listed only v0.1.0 and v0.1.1; superseded 7 Dec 2026.)*
 
 Distribution name: `axtrue-proving-ground` (the import package is `provingground`, the CLI
@@ -75,6 +76,7 @@ attestations, so the files uploaded that way have no provenance; say so in the r
 ## One-time setup (maintainer)
 `vexlari-proving-ground` is already registered. **`axtrue-proving-ground` is not yet: add it
 before the first release under the new name.**
+*(Update 10 Dec 2026: done; `axtrue-proving-ground` 0.4.3 is published.)*
 
 On both https://test.pypi.org and https://pypi.org, add a pending Trusted Publisher for
 `axtrue-proving-ground` (Account settings > Publishing > Add a new pending publisher):
@@ -99,6 +101,12 @@ cosign verify-blob --bundle axtrue_proving_ground-X.Y.Z-py3-none-any.whl.cosign.
   axtrue_proving_ground-X.Y.Z-py3-none-any.whl
 # repeat for the alias: vexlari_proving_ground-X.Y.Z-py3-none-any.whl and both sdists
 ```
+
+Bundle format: releases after `v0.4.3` are signed by cosign v3 and carry Sigstore protobuf bundles
+(v0.3) in the `.cosign.bundle` files. Verify those with cosign v3 or newer, or with cosign v2.4 or
+newer and `--new-bundle-format` **[verify]**; older cosign v2 cannot read them. The `verify-blob` command above
+(identity regexp and OIDC issuer) is unchanged, and cosign v3 still verifies the legacy bundles of
+`v0.4.3` and earlier.
 
 Provenance for releases after `v0.4.2` (GitHub artifact attestations, needs the GitHub CLI):
 ```bash

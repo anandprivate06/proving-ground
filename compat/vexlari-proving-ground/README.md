@@ -19,6 +19,9 @@ the old one deletes the files in the same way.
 If it already happened, repair with `pip install --force-reinstall --no-deps axtrue-proving-ground`.
 uv is not affected. Fresh installs of `vexlari-proving-ground` and pins such as `==0.4.2` work.
 
+Version 0.4.3 (10 Dec 2026) is published, and it is the first release of this alias that depends
+on `axtrue-proving-ground`.
+
 Please install the new name:
 
     pip install axtrue-proving-ground
