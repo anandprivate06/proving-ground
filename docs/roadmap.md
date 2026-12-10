@@ -29,7 +29,7 @@ Planned workstreams outside the R-numbering:
   actuator logs and a Scorecard diff / re-certification report across policy versions. Design in
   the [gap analysis](sim-to-real-loop.md), [ADR-0023](adr/0023-system-id-calibration-score.md) and
   [ADR-0024](adr/0024-scorecard-diff-recertification-report.md) (Proposed); evidence, not certification.
-  Status (7 Dec 2026): `pg sysid` ([system-ID](system-id.md)) and `pg recert` ([re-certification](recert.md))
+  Status (10 Dec 2026): `pg sysid` ([system-ID](system-id.md)) and `pg recert` ([re-certification](recert.md))
   are merged on `main` after v0.4.2 and are released in v0.4.3.
 
 Scorecards and tiers are evidence, not legal certification.

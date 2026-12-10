@@ -38,7 +38,9 @@ evidence a person uses to change the suite.
 **Update (5 Dec 2026):** item 1 is implemented as `pg sysid`; see
 [System-ID calibration score](system-id.md).
 
-## What exists today (v0.4.3)
+## What exists today (v0.4.2)
+
+Since v0.4.3, `pg sysid` ([System-ID calibration score](system-id.md)) and `pg recert` ([Re-certification report](recert.md)) close parts of these gaps.
 
 | Piece | Where | Relevance |
 |---|---|---|

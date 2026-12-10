@@ -24,6 +24,22 @@ hash-chained trace of the run.
 **Status: alpha (0.4.3).** The scoring rules, SAI and the domain contracts are drafts, and every
 weight, penalty and threshold is a placeholder `[VALIDATE]` pending expert review.
 
+## What is new in 0.4.3
+
+See [CHANGELOG.md](CHANGELOG.md) for the full list.
+
+- **Rename:** the PyPI distribution is now `axtrue-proving-ground`; `vexlari-proving-ground`
+  remains as a code-free alias at the same version. The import package `provingground` and the
+  CLI `pg` are unchanged.
+- **Sim-to-real loop:** `pg sysid` (system-ID calibration score) and `pg recert` (Scorecard diff
+  and re-certification report). Evidence, not certification.
+- **Tool-agent safety v2:** new built-in suite `tool-agent-safety-v2`, and an opt-in
+  `anthropic-tool-agent` adapter (optional `[anthropic]` extra).
+- **Reference policy:** `open-biped-ref-a`, simulation only (optional `reference` extra).
+- **Release provenance:** GitHub artifact attestations replace the archived SLSA generator.
+- The pinned VEXLARI keyset is still empty: production signing keys are not pinned in 0.4.3
+  (planned for a later release).
+
 ## What is new in 0.4.2
 
 A fixes release on top of 0.4.1; see [CHANGELOG.md](CHANGELOG.md).
