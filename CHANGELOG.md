@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Documentation
+- README and docs no longer say the hosted service is not live. The hosted cloud (Proving Ground
+  Cloud by Axtrue) is live as an invite-only beta at https://proving-api.vexlari.tech and
+  Scorecard signing with production keys is live; the trust layer (transparency log, verifiable
+  credentials, anchoring) is not live yet. Offline verification of production-signed Scorecards
+  needs 0.4.4 or later, which pins the production public keys; 0.4.4 publishing is pending.
+
 ### Changed
 - CI: the release `sign` job now retries each `cosign sign-blob` call up to 6 times (sleeps of
   15/30/60/120/240 s, partial bundle removed before each attempt) because the public Rekor v1
