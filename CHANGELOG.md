@@ -6,6 +6,37 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-11
+### Trust: production keys pinned
+- `src/provingground/trust/vexlari_keys.json` now carries the hosted service's three
+  production public keys, exported from `https://proving-api.vexlari.tech/v1/signing-key/keyset`
+  (`vexlari-keyset/1`). Up to 0.4.3 the keyset was empty. Fingerprints are the SHA-256 of each
+  key's DER SubjectPublicKeyInfo (`openssl pkey -pubin -outform DER | sha256sum`):
+
+  | key_id | alg | purposes | status | SHA-256 (DER SPKI) |
+  |---|---|---|---|---|
+  | `vexlari-prod-1` | PS256 | `scorecard` | active | `432ab40e3988af1f78119590ddb95520d0558fe7fe3de6185bc6077406dbadae` |
+  | `vexlari-log-1` | ES256 | `sth` | active | `0de1dfc0d2897a9f2c49b19a3ff14da27fa60b776207bf201b20f27d81d0977a` |
+  | `vexlari-cred-1` | ES256 | `credential` | active | `597ea514dfafcfccd73a52f9b67a82b1f50da3a785b60494199a1ea79e032f2b` |
+
+- Keys verified against Azure Key Vault by the operator on 11 Dec 2026 (the fingerprints above
+  were compared with the Key Vault keys at their pinned versions).
+- Effect: a `vexlari-verified` Scorecard whose signature verifies against `vexlari-prod-1` is
+  accepted by `pg verify`, `pg validate`, `pg report` and `check_scoring` without passing a
+  keyset; credentials and status lists verify against `vexlari-cred-1`, signed tree heads
+  against `vexlari-log-1`. Each key verifies only its purpose. A Scorecard that claims one of
+  these labels but was signed by another key is still rejected.
+- `pg trust witness` now contacts the default base URL (the keyset has an `sth` key). Until the
+  hosted log is live it answers 404, reported as "log not live yet" (exit 0, nothing written).
+- New regression test `tests/test_trust_prod_keyset.py` pins each key's label, algorithm,
+  purposes, status and fingerprint; tests that assumed an empty shipped keyset were updated.
+
+### HTTP: named User-Agent on GET
+- GET requests made by `pg trust witness` and the credential verifier send
+  `User-Agent: axtrue-proving-ground/<version>`. The hosted service's edge answers urllib's
+  default `Python-urllib/x.y` User-Agent with HTTP 403, which the witness reported as an error
+  instead of the 404 "log not live yet".
+
 ## [0.4.3] - 2026-12-10
 ### Docs: fault-injection caveat (issue #66)
 - Docs that describe fault-injection results now carry a plain caveat: the run seed and episode order are not yet blinded, so a vendor could in principle tune a policy to them ([#66](https://github.com/anandprivate06/proving-ground/issues/66)).

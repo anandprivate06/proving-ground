@@ -161,6 +161,13 @@ reviewed release at production go-live. There is no environment variable or conf
 override; libraries and tests pass a keyset explicitly (`check_scoring(sc, keyset=...)`,
 `render_html(sc, keyset=...)`). Format:
 
+*(Update 11 Dec 2026: from 0.4.4 the keyset is no longer empty. It carries the hosted service's
+production keys `vexlari-prod-1` (PS256, `["scorecard"]`), `vexlari-log-1` (ES256, `["sth"]`)
+and `vexlari-cred-1` (ES256, `["credential"]`), with their fingerprints in the
+[changelog](https://github.com/anandprivate06/proving-ground/blob/main/CHANGELOG.md). It still
+changes only through a reviewed release. The example below shows the format, not the shipped
+keys.)*
+
 ```json
 {
   "format": "vexlari-keyset/1",

@@ -24,6 +24,15 @@ hash-chained trace of the run.
 **Status: alpha (0.4.3).** The scoring rules, SAI and the domain contracts are drafts, and every
 weight, penalty and threshold is a placeholder `[VALIDATE]` pending expert review.
 
+## What is new in 0.4.4 (prepared, not yet released)
+
+See [CHANGELOG.md](CHANGELOG.md).
+
+- **Production keys pinned:** the pinned VEXLARI keyset carries the hosted service's
+  production public keys from 0.4.4, namely `vexlari-prod-1` (PS256, `scorecard`), `vexlari-log-1` (ES256, `sth`)
+  and `vexlari-cred-1` (ES256, `credential`). Their SHA-256 fingerprints are listed in the
+  changelog and pinned by a test.
+
 ## What is new in 0.4.3
 
 See [CHANGELOG.md](CHANGELOG.md) for the full list.
@@ -38,7 +47,8 @@ See [CHANGELOG.md](CHANGELOG.md) for the full list.
 - **Reference policy:** `open-biped-ref-a`, simulation only (optional `reference` extra).
 - **Release provenance:** GitHub artifact attestations replace the archived SLSA generator.
 - The pinned VEXLARI keyset is still empty: production signing keys are not pinned in 0.4.3
-  (planned for a later release).
+  (planned for a later release). *(Update 11 Dec 2026: the keyset carries the production keys
+  from 0.4.4; see "What is new in 0.4.4".)*
 
 ## What is new in 0.4.2
 
@@ -123,6 +133,7 @@ transparency-log proofs, OpenTimestamps anchor checks, `pg trust witness`) are s
 [trust layer](docs/trust/index.md). Not shipped: hosted issuance, the hosted log and the VEXLARI
 pinned keys (the pinned keyset is still empty); see the [roadmap](docs/roadmap.md). There is no
 hosted verification yet and no pricing.
+*(Update 11 Dec 2026: the pinned keyset carries the production keys from 0.4.4.)*
 *(Superseded 7 Dec 2026: earlier text read "Coming, not shipped: a trust layer for hosted results".)*
 
 ## Quickstart

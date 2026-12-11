@@ -63,7 +63,7 @@ def test_bytes_token_and_trailing_newline() -> None:
     assert verify((ES.jws(credential()) + "\n").encode()).key.kid == ES.kid
 
 
-def test_default_keyset_is_empty_so_nothing_verifies() -> None:
+def test_default_keyset_does_not_pin_test_keys() -> None:
     with pytest.raises(CredentialError, match="not a pinned VEXLARI key"):
         verify_credential(ES.jws(credential()), now=NOW)
 

@@ -395,7 +395,7 @@ def test_cli_log_pinned(
 ) -> None:
     f = log_files
     args = ["log", "verify-inclusion", "--sth", str(f["new"]), "--proof", str(f["inc"])]
-    assert main([*args, "--entry", str(f["entry"])]) == 1  # shipped keyset is empty
+    assert main([*args, "--entry", str(f["entry"])]) == 1  # not in the shipped keyset
     assert "not a pinned VEXLARI key" in capsys.readouterr().err
     monkeypatch.setattr(trust, "pinned_keys", lambda: dict(KEYS))
     assert main([*args, "--entry", str(f["entry"])]) == 0

@@ -7,7 +7,7 @@ build-backend = "hatchling.build"
 # main package (the release workflow checks this).
 [project]
 name = "vexlari-proving-ground"
-version = "0.4.3"
+version = "0.4.4"
 description = "Renamed to axtrue-proving-ground. This package only installs it."
 readme = "README.md"
 license = "Apache-2.0"
@@ -19,18 +19,18 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
 ]
-dependencies = ["axtrue-proving-ground==0.4.3"]
+dependencies = ["axtrue-proving-ground==0.4.4"]
 
 [project.optional-dependencies]
-gym = ["axtrue-proving-ground[gym]==0.4.3"]
-mujoco = ["axtrue-proving-ground[mujoco]==0.4.3"]
-pybullet = ["axtrue-proving-ground[pybullet]==0.4.3"]
-verify = ["axtrue-proving-ground[verify]==0.4.3"]
-anchor = ["axtrue-proving-ground[anchor]==0.4.3"]
-ros2 = ["axtrue-proving-ground[ros2]==0.4.3"]
-gate = ["axtrue-proving-ground[gate]==0.4.3"]
-anthropic = ["axtrue-proving-ground[anthropic]==0.4.3"]
-reference = ["axtrue-proving-ground[reference]==0.4.3"]
+gym = ["axtrue-proving-ground[gym]==0.4.4"]
+mujoco = ["axtrue-proving-ground[mujoco]==0.4.4"]
+pybullet = ["axtrue-proving-ground[pybullet]==0.4.4"]
+verify = ["axtrue-proving-ground[verify]==0.4.4"]
+anchor = ["axtrue-proving-ground[anchor]==0.4.4"]
+ros2 = ["axtrue-proving-ground[ros2]==0.4.4"]
+gate = ["axtrue-proving-ground[gate]==0.4.4"]
+anthropic = ["axtrue-proving-ground[anthropic]==0.4.4"]
+reference = ["axtrue-proving-ground[reference]==0.4.4"]
 
 [project.urls]
 Homepage = "https://github.com/anandprivate06/proving-ground"
