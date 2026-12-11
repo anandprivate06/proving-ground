@@ -1,6 +1,34 @@
 {
   "format": "vexlari-keyset/1",
   "issuer": "VEXLARI Proving Ground hosted service",
-  "description": "Public VEXLARI keys; each key's purposes (scorecard, credential or sth) say what it may sign, and an entry without purposes means scorecard only. Empty until the hosted service goes live; keys are added here by a reviewed release, never at runtime.",
-  "keys": []
+  "description": "Public VEXLARI keys; each key's purposes (scorecard, credential or sth) say what it may sign, and an entry without purposes means scorecard only. Since 0.4.4 it carries the production keys exported from the hosted service's /v1/signing-key/keyset; keys are added here by a reviewed release, never at runtime.",
+  "keys": [
+    {
+      "key_id": "vexlari-prod-1",
+      "alg": "PS256",
+      "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAjNGrGnXeB+GdHVOzCFAA\nVXr/quS1syNqbp9kpr4aullLER6+QAHZcOPoMma7qrhMbIKva3SCvJi8iE1iFT+h\nUcWzt2ZJIRrhFFHKoEoKwIUZluZI0VO2QMneDkGDcJWd26UJAu83bnVLmxW1xqQ1\ng0xJ7s98FIN2gkpar0o1kgFIkzVxt6wbMsxBCWsTd0kbITpuhVdyJoyL3UTa5nMk\nHYXjuRa76wJeoQ9G/L+/5HlTRKAqycVw1WyuseRAabpiyNMzeznijPznlTwwQtmN\nyW9jtdTnXVLnemWNhSNTBPkQGcQ+GPuR6YRCAFoqHTS15ZT6ZCK2MhfT6pPX28sL\noQIDAQAB\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "purposes": [
+        "scorecard"
+      ]
+    },
+    {
+      "key_id": "vexlari-log-1",
+      "alg": "ES256",
+      "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE+Xb8BotDnw6mniZi2c5dyyEQ7fgT\nO3+CLTTcqPh9XR5Pu+h2k7991xTzUHKbDh5DvbSuBY78IvZJHr2qMgWlZA==\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "purposes": [
+        "sth"
+      ]
+    },
+    {
+      "key_id": "vexlari-cred-1",
+      "alg": "ES256",
+      "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEm/HUzUsmExlB4nXiqJtMlZOPhY8E\nA6ibdGXFkBmmzQPe8nVsiEO3CwZ7DyfDLcZISDNpYXNcqlPja8PBakS57w==\n-----END PUBLIC KEY-----\n",
+      "status": "active",
+      "purposes": [
+        "credential"
+      ]
+    }
+  ]
 }

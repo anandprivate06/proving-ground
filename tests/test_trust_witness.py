@@ -374,6 +374,7 @@ class FakeOpener:
 
     def open(self, req: Any, timeout: float) -> Any:
         self.urls.append(req.full_url)
+        self.user_agent = req.get_header("User-agent")
         if isinstance(self.result, Exception):
             raise self.result
         return FakeResp(self.result)
@@ -383,6 +384,9 @@ def test_default_fetch_ok_and_oversize(monkeypatch: pytest.MonkeyPatch) -> None:
     op = FakeOpener(b"x" * 100)
     monkeypatch.setattr(_http, "_OPENER", op)
     assert w.default_fetch(BASE + "/a", 100) == b"x" * 100
+    # Named client: the hosted service's edge answers urllib's default User-Agent with 403.
+    assert op.user_agent == _http.USER_AGENT
+    assert _http.USER_AGENT.startswith("axtrue-proving-ground/")
     with pytest.raises(w.WitnessError, match="exceeds"):
         w.default_fetch(BASE + "/a", 99)
 
@@ -447,12 +451,32 @@ def test_failed_write_leaves_no_temp_files(tmp_path: Path, monkeypatch: pytest.M
 # --- CLI ----------------------------------------------------------------------------------
 
 
-def test_cli_not_live_with_shipped_empty_keyset(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+def test_cli_not_live_with_empty_keyset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    import provingground.trust as trust
+
+    # The shipped keyset was empty up to 0.4.3; an empty keyset makes no request at all.
+    monkeypatch.setattr(trust, "pinned_keys", dict)
+    net = Net(routes(5))
+    monkeypatch.setattr(w, "default_fetch", net)
     assert main(["trust", "witness", "--state-dir", str(tmp_path / "s")]) == 0
     out = capsys.readouterr().out
     assert "::notice" in out and "log not live yet" in out
+    assert net.calls == [] and not (tmp_path / "s").exists()
+
+
+def test_cli_not_live_with_shipped_keyset_and_404(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Since 0.4.4 the shipped keyset has an sth key, so the witness asks the default base URL;
+    # until the hosted log is live it answers 404, which is "not live yet", never a failure.
+    net = Net({})
+    monkeypatch.setattr(w, "default_fetch", net)
+    assert main(["trust", "witness", "--state-dir", str(tmp_path / "s")]) == 0
+    out = capsys.readouterr().out
+    assert "::notice" in out and "log not live yet" in out
+    assert net.calls and all(u.startswith(w.DEFAULT_BASE_URL + "/") for u in net.calls)
     assert not (tmp_path / "s").exists()
 
 

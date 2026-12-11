@@ -12,7 +12,7 @@ Roadmap detail: [docs/roadmap.md](docs/roadmap.md). Current release: **v0.4.3 (a
 | R4 | GatedRuntime backend + HardwareBridge interface + pilot playbook | HardwareBridge over ROS 2 and pilot playbook done (v0.4.0; no real-hardware validation claimed); GatedRuntime released in v0.4.1 (experimental; ADR-0021) |
 | R5 | First partner pilot (S5 on partner hardware) **[VALIDATE]** | Planned |
 | R6 | DomainSuite outlines (finance, education, power) | Stay outline-only |
-| R7 | Trust layer | Signing and transparency log built (the hosted log goes live with hosted issuance); tree-head witness operated by us (an outside witness is planned); OpenTimestamps anchoring optional, off by default |
+| R7 | Trust layer | Signing and transparency log built (the hosted log goes live with hosted issuance); tree-head witness operated by us (an outside witness is planned); OpenTimestamps anchoring optional, off by default. *(Update 11 Dec 2026: production keys pinned in the keyset from 0.4.4.)* |
 | R8 | Ecosystem / standard | Needs a robotics-safety advisor first |
 
 Planned workstreams outside the R-numbering:

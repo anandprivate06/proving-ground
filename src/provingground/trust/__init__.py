@@ -21,7 +21,8 @@ Format (``format: vexlari-keyset/1``)::
 key without that purpose is treated exactly like an unknown key, so a log key can never make
 a Scorecard VEXLARI-verified.
 
-The keyset ships **empty** until the hosted service's production key exists; it is changed
+The keyset shipped **empty** up to 0.4.3; from 0.4.4 it carries the hosted service's
+production keys (``vexlari-prod-1``, ``vexlari-log-1``, ``vexlari-cred-1``). It is changed
 only by a reviewed release. There is deliberately no environment variable or config file
 override: tests and tools pass a keyset explicitly (the ``keyset`` parameters).
 """
