@@ -7,7 +7,8 @@ an "OS for everything". Scorecards and tiers are evidence about how an agent beh
 versioned suite; they are not legal certification and do not mean compliance with any
 regulation or standard.
 
-> **Name.** The PyPI distribution is now `axtrue-proving-ground` (ADR-0029, merged 9 Dec 2026); 0.4.3 (10 Dec 2026) is the first release under that name. The old name `vexlari-proving-ground` still works as a code-free alias that installs the same version; see [releasing](docs/releasing.md) and the upgrade note below. The import package `provingground` and the CLI `pg` do not change. Trust hostnames remain `*.vexlari.tech`; the hosted service is not live yet.
+> **Name.** The PyPI distribution is now `axtrue-proving-ground` (ADR-0029, merged 9 Dec 2026); 0.4.3 (10 Dec 2026) is the first release under that name. The old name `vexlari-proving-ground` still works as a code-free alias that installs the same version; see [releasing](docs/releasing.md) and the upgrade note below. The import package `provingground` and the CLI `pg` do not change. Trust hostnames remain `*.vexlari.tech`. The hosted cloud (Proving Ground Cloud by Axtrue) is live as an invite-only beta at https://proving-api.vexlari.tech, and Scorecard signing with production keys is live. The trust layer (transparency log, verifiable credentials, anchoring) is not live yet. Offline verification of `vexlari-verified` Scorecards needs 0.4.4 or later, which pins the production public keys; publishing 0.4.4 to PyPI is pending, and self-assessed hosted Scorecards verify on 0.4.3 with `pg verify --public-key`.
+> *(Superseded 11 Dec 2026: earlier text read "Trust hostnames remain `*.vexlari.tech`; the hosted service is not live yet.")*
 
 [![PyPI](https://img.shields.io/pypi/v/axtrue-proving-ground)](https://pypi.org/project/axtrue-proving-ground/)
 [![Python](https://img.shields.io/pypi/pyversions/axtrue-proving-ground)](https://pypi.org/project/axtrue-proving-ground/)
@@ -24,7 +25,7 @@ hash-chained trace of the run.
 **Status: alpha (0.4.3).** The scoring rules, SAI and the domain contracts are drafts, and every
 weight, penalty and threshold is a placeholder `[VALIDATE]` pending expert review.
 
-## What is new in 0.4.4 (prepared, not yet released)
+## What is new in 0.4.4 (tagged 11 Dec 2026; PyPI publishing pending)
 
 See [CHANGELOG.md](CHANGELOG.md).
 
@@ -133,6 +134,7 @@ transparency-log proofs, OpenTimestamps anchor checks, `pg trust witness`) are s
 [trust layer](docs/trust/index.md). Not shipped: hosted issuance, the hosted log and the VEXLARI
 pinned keys (the pinned keyset is still empty); see the [roadmap](docs/roadmap.md). There is no
 hosted verification yet and no pricing.
+*(Update 11 Dec 2026: the hosted cloud is live as an invite-only beta and Scorecard signing with production keys is live; the transparency log, verifiable credentials and anchoring are not live yet. Offline verification of `vexlari-verified` Scorecards needs 0.4.4 or later; publishing 0.4.4 to PyPI is pending. Self-assessed hosted Scorecards verify on 0.4.3 with `pg verify --public-key`. Hosted verification exists through the public verify page, https://proving.vexlari.tech/verify/, so "no hosted verification yet" above is out of date.)*
 *(Update 11 Dec 2026: the pinned keyset carries the production keys from 0.4.4.)*
 *(Superseded 7 Dec 2026: earlier text read "Coming, not shipped: a trust layer for hosted results".)*
 

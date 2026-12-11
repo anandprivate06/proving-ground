@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Documentation
+- README and docs no longer say the hosted service is not live. The hosted cloud (Proving Ground
+  Cloud by Axtrue) is live as an invite-only beta at https://proving-api.vexlari.tech and
+  Scorecard signing with production keys is live; the trust layer (transparency log, verifiable
+  credentials, anchoring) is not live yet. Offline verification of `vexlari-verified`
+  Scorecards needs 0.4.4 or later, which pins the production public keys; 0.4.4 publishing is
+  pending. Self-assessed hosted Scorecards verify on 0.4.3 with `pg verify --public-key`.
+
 ### Changed
 - CI: the release `sign` job now retries each `cosign sign-blob` call up to 6 times (sleeps of
   15/30/60/120/240 s, partial bundle removed before each attempt) because the public Rekor v1
@@ -13,6 +21,8 @@ All notable changes to this project are documented here. The format follows
   fails if every attempt fails; nothing is ever published unsigned. Applies to future tags only.
 
 ## [0.4.4] - 2026-12-11
+> Tagged 11 Dec 2026. Publishing to PyPI is pending (a Sigstore Rekor incident failed the signing step); until it is published, pip installs 0.4.3.
+
 ### Trust: production keys pinned
 - `src/provingground/trust/vexlari_keys.json` now carries the hosted service's three
   production public keys, exported from `https://proving-api.vexlari.tech/v1/signing-key/keyset`
