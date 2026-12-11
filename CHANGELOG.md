@@ -10,7 +10,7 @@ All notable changes to this project are documented here. The format follows
 - README and docs no longer say the hosted service is not live. The hosted cloud (Proving Ground
   Cloud by Axtrue) is live as an invite-only beta at https://proving-api.vexlari.tech and
   Scorecard signing with production keys is live; the trust layer (transparency log, verifiable
-  credentials, anchoring) is not live yet. Offline verification of `vexlari-verified` (Tier 2-3)
+  credentials, anchoring) is not live yet. Offline verification of `vexlari-verified`
   Scorecards needs 0.4.4 or later, which pins the production public keys; 0.4.4 publishing is
   pending. Self-assessed hosted Scorecards verify on 0.4.3 with `pg verify --public-key`.
 
