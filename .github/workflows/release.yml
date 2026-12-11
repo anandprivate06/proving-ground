@@ -101,6 +101,8 @@ jobs:
   sign:
     needs: build
     runs-on: ubuntu-latest
+    # Bound the retry loop: a hung cosign must not hold the runner for the 6 h default.
+    timeout-minutes: 120
     permissions:
       id-token: write
     steps:
@@ -111,6 +113,7 @@ jobs:
         # The public Rekor v1 log can answer 500 during incidents; cosign retries only twice
         # per file. Retry each file up to 6 times with backoff, drop any partial bundle before
         # each attempt, and fail the job if every attempt fails (never continue unsigned).
+        shell: bash
         run: |
           mkdir signatures
           delays=(15 30 60 120 240)
