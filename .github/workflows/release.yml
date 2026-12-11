@@ -108,10 +108,28 @@ jobs:
         with: { name: dist, path: dist/ }
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Keyless sign (GitHub OIDC)
+        # The public Rekor v1 log can answer 500 during incidents; cosign retries only twice
+        # per file. Retry each file up to 6 times with backoff, drop any partial bundle before
+        # each attempt, and fail the job if every attempt fails (never continue unsigned).
         run: |
           mkdir signatures
+          delays=(15 30 60 120 240)
           for f in dist/*; do
-            cosign sign-blob --yes --bundle "signatures/$(basename "$f").cosign.bundle" "$f"
+            bundle="signatures/$(basename "$f").cosign.bundle"
+            attempt=1
+            until rm -f "$bundle" && cosign sign-blob --yes --bundle "$bundle" "$f"; do
+              if [ "$attempt" -gt "${#delays[@]}" ]; then
+                echo "::error::cosign sign-blob failed after $attempt attempts for $(basename "$f")"
+                rm -f "$bundle"
+                exit 1
+              fi
+              delay="${delays[$((attempt - 1))]}"
+              echo "::warning::cosign sign-blob attempt $attempt of $((${#delays[@]} + 1)) failed for $(basename "$f"); retrying in ${delay}s"
+              attempt=$((attempt + 1))
+              sleep "$delay"
+            done
+            test -s "$bundle"
+            echo "signed $(basename "$f") on attempt $attempt"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: signatures, path: signatures/ }
