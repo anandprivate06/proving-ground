@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- CI: the release `sign` job now retries each `cosign sign-blob` call up to 6 times (sleeps of
+  15/30/60/120/240 s, partial bundle removed before each attempt) because the public Rekor v1
+  log intermittently returned HTTP 500 during a Sigstore incident (v0.4.4 run). The job still
+  fails if every attempt fails; nothing is ever published unsigned. Applies to future tags only.
+
 ## [0.4.4] - 2026-12-11
 ### Trust: production keys pinned
 - `src/provingground/trust/vexlari_keys.json` now carries the hosted service's three
