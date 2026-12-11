@@ -459,7 +459,7 @@ def test_verified_needs_pinned_signature() -> None:
     validate(sc)
     check_scoring(sc, keyset=_keyset(pem))  # pinned: accepted
     with pytest.raises(ScoringIntegrityError, match="unverified claim"):
-        check_scoring(sc)  # the shipped keyset is empty: rejected
+        check_scoring(sc)  # not a key of the shipped keyset: rejected
     unsigned = copy.deepcopy(sc)
     del unsigned["signature"]
     unsigned["scoring"]["signature_expected"] = False
@@ -507,8 +507,9 @@ def test_self_assessed_claim_capped_even_if_signed() -> None:
         check_scoring(sc)
 
 
-def test_shipped_keyset_is_empty_and_well_formed() -> None:
-    assert pinned_keys() == {}
+def test_shipped_keyset_is_well_formed() -> None:
+    # Empty up to 0.4.3; since 0.4.4 it pins the production keys (tests/test_trust_prod_keyset.py).
+    assert set(pinned_keys()) == {"vexlari-prod-1", "vexlari-log-1", "vexlari-cred-1"}
     with pytest.raises(TrustError, match="format"):
         parse_keyset({"keys": []})
     bad: list[Any] = [

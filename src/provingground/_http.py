@@ -11,9 +11,14 @@ import urllib.request
 from collections.abc import Mapping
 from typing import Any
 
+from provingground import __version__
 from provingground._json import loads_bounded
 
 DEFAULT_MAX_BYTES = 1_000_000
+# GET requests name the client: the hosted service's edge refuses urllib's default
+# "Python-urllib/x.y" User-Agent with HTTP 403, which the witness would report as an error
+# instead of the 404 "log not live yet".
+USER_AGENT = f"axtrue-proving-ground/{__version__}"
 
 
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -102,7 +107,9 @@ def _set_read_timeout(resp: Any, seconds: float) -> None:
 
 
 def _fetch(url: str, timeout: float, max_bytes: int, deadline: float) -> bytes:
-    req = urllib.request.Request(url, method="GET")  # noqa: S310 - scheme checked by caller
+    req = urllib.request.Request(  # noqa: S310 - scheme checked by caller
+        url, method="GET", headers={"User-Agent": USER_AGENT}
+    )
     chunks: list[bytes] = []
     total = 0
     with _OPENER.open(req, timeout=min(timeout, deadline - time.monotonic())) as resp:
