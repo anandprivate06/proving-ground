@@ -11,8 +11,8 @@ All notable changes to this project are documented here. The format follows
   Cloud by Axtrue) is live as an invite-only beta at https://proving-api.vexlari.tech and
   Scorecard signing with production keys is live; the trust layer (transparency log, verifiable
   credentials, anchoring) is not live yet. Offline verification of `vexlari-verified`
-  Scorecards needs 0.4.4 or later, which pins the production public keys; 0.4.4 publishing is
-  pending. Self-assessed hosted Scorecards verify on 0.4.3 with `pg verify --public-key`.
+  Scorecards needs 0.4.4 or later, which pins the production public keys; 0.4.4 was published
+  to PyPI on 12 Dec 2026. Self-assessed hosted Scorecards verify on 0.4.3 with `pg verify --public-key`.
 - Published copy: 0.4.4 (`axtrue-proving-ground` and its alias `vexlari-proving-ground`) was published
   to PyPI on 12 Dec 2026, with GitHub release v0.4.4. README, docs/index.md, docs/trust/index.md
   and the 0.4.4 changelog note now say so. `vexlari-verified` Scorecards need 0.4.4 or later;

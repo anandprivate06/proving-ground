@@ -24,7 +24,8 @@ regulation or standard.
 violations by rule and severity, robustness, latency, compute and cost per task, plus a
 hash-chained trace of the run.
 
-**Status: alpha (0.4.3).** The scoring rules, SAI and the domain contracts are drafts, and every
+<!-- Superseded 12 Dec 2026: the status line read "alpha (0.4.3)". -->
+**Status: alpha (0.4.4).** The scoring rules, SAI and the domain contracts are drafts, and every
 weight, penalty and threshold is a placeholder `[VALIDATE]` pending expert review.
 
 <!-- Superseded 12 Dec 2026: the heading read "What is new in 0.4.4 (tagged 11 Dec 2026; PyPI publishing pending)". -->
