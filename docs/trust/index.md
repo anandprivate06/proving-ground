@@ -4,7 +4,9 @@ The trust layer lets anyone check a VEXLARI result **offline**, without trusting
 a web page or our database. This release ships the **verification side and the formats**; the
 hosted service will issue credentials, run the log and anchor it later. Until then the pinned
 keyset (`provingground/trust/vexlari_keys.json`) is empty, so nothing verifies as VEXLARI.
-*(Update 11 Dec 2026: 0.4.4 pins the production keys, so `vexlari-verified` Scorecards verify offline from 0.4.4; 0.4.3, the latest release on PyPI, still ships an empty keyset.)*
+*(Update 12 Dec 2026: 0.4.4 pins the production keys, so `vexlari-verified` Scorecards verify offline from 0.4.4; 0.4.4 is on PyPI (published 12 Dec 2026); 0.4.3 still ships an empty keyset, though self-assessed hosted Scorecards also verify on 0.4.3 with `pg verify --public-key`.)*
+
+<!-- Superseded 12 Dec 2026: the update above was labelled "Update 11 Dec 2026" and read "0.4.3, the latest release on PyPI, still ships an empty keyset." -->
 Design record: [ADR-0011](../adr/0011-trust-layer.md). Trust hostnames remain `*.vexlari.tech`; the hosted cloud is live as an invite-only beta and signs Scorecards with production keys, but the trust layer (transparency log, verifiable credentials, anchoring) is not live yet. *(Superseded 11 Dec 2026: earlier text read "the hosted service is not live yet".)*
 
 The labels `VEXLARI-verified`, the key ids and the log names are kept for compatibility with signed formats and existing verifiers; they are names, not the current brand.

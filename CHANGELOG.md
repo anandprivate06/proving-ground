@@ -11,8 +11,12 @@ All notable changes to this project are documented here. The format follows
   Cloud by Axtrue) is live as an invite-only beta at https://proving-api.vexlari.tech and
   Scorecard signing with production keys is live; the trust layer (transparency log, verifiable
   credentials, anchoring) is not live yet. Offline verification of `vexlari-verified`
-  Scorecards needs 0.4.4 or later, which pins the production public keys; 0.4.4 publishing is
-  pending. Self-assessed hosted Scorecards verify on 0.4.3 with `pg verify --public-key`.
+  Scorecards needs 0.4.4 or later, which pins the production public keys; 0.4.4 was published
+  to PyPI on 12 Dec 2026. Self-assessed hosted Scorecards verify on 0.4.3 with `pg verify --public-key`.
+- Published copy: 0.4.4 (`axtrue-proving-ground` and its alias `vexlari-proving-ground`) was published
+  to PyPI on 12 Dec 2026, with GitHub release v0.4.4. README, docs/index.md, docs/trust/index.md
+  and the 0.4.4 changelog note now say so. `vexlari-verified` Scorecards need 0.4.4 or later;
+  self-assessed ones also verify on 0.4.3.
 
 ### Changed
 - CI: the release `sign` job now retries each `cosign sign-blob` call up to 6 times (sleeps of
@@ -21,7 +25,9 @@ All notable changes to this project are documented here. The format follows
   fails if every attempt fails; nothing is ever published unsigned. Applies to future tags only.
 
 ## [0.4.4] - 2026-12-11
-> Tagged 11 Dec 2026. Publishing to PyPI is pending (a Sigstore Rekor incident failed the signing step); until it is published, pip installs 0.4.3.
+> Tagged 11 Dec 2026; published to PyPI 12 Dec 2026 (signing was delayed by a Sigstore Rekor incident).
+
+<!-- Superseded 12 Dec 2026: this line read "Tagged 11 Dec 2026. Publishing to PyPI is pending (a Sigstore Rekor incident failed the signing step); until it is published, pip installs 0.4.3." -->
 
 ### Trust: production keys pinned
 - `src/provingground/trust/vexlari_keys.json` now carries the hosted service's three

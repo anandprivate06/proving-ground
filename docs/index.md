@@ -5,7 +5,9 @@
 Proving Ground is an **evaluation and evidence layer** for AI agents, starting with regulated finance. **What ships today:** the generic `tool-agent-safety` suites and an outline, toy finance domain pack marked `[VALIDATE]`; finance-validated suites are planned. Physical-AI and world-model robots come later. It is not
 an "OS for everything". Scorecards and tiers are evidence about how an agent behaved on a
 versioned suite; they are not legal certification and do not mean compliance with any
-regulation or standard. Trust hostnames remain `*.vexlari.tech`. The hosted cloud (Proving Ground Cloud by Axtrue) is live as an invite-only beta at https://proving-api.vexlari.tech, and Scorecard signing with production keys is live. The trust layer (transparency log, verifiable credentials, anchoring) is not live yet. Offline verification of `vexlari-verified` Scorecards needs 0.4.4 or later, which pins the production public keys; publishing 0.4.4 to PyPI is pending, and self-assessed hosted Scorecards verify on 0.4.3 with `pg verify --public-key`. *(Superseded 11 Dec 2026: earlier text read "the hosted service is not live yet".)* *(Superseded 11 Dec 2026, second review: an earlier version of this note said that offline verification of all production-signed Scorecards needs 0.4.4; that is true only of `vexlari-verified` Scorecards.)* The PyPI package is renamed to `axtrue-proving-ground` (first release under that name: 0.4.3, 10 Dec 2026; `vexlari-proving-ground` remains as an alias); see [releasing](releasing.md).
+regulation or standard. Trust hostnames remain `*.vexlari.tech`. The hosted cloud (Proving Ground Cloud by Axtrue) is live as an invite-only beta at https://proving-api.vexlari.tech, and Scorecard signing with production keys is live. The trust layer (transparency log, verifiable credentials, anchoring) is not live yet. Offline verification of `vexlari-verified` Scorecards needs 0.4.4 or later, which pins the production public keys; 0.4.4 was published to PyPI on 12 Dec 2026, and self-assessed hosted Scorecards verify on 0.4.3 with `pg verify --public-key`. *(Superseded 11 Dec 2026: earlier text read "the hosted service is not live yet".)* *(Superseded 11 Dec 2026, second review: an earlier version of this note said that offline verification of all production-signed Scorecards needs 0.4.4; that is true only of `vexlari-verified` Scorecards.)* The PyPI package is renamed to `axtrue-proving-ground` (first release under that name: 0.4.3, 10 Dec 2026; `vexlari-proving-ground` remains as an alias); see [releasing](releasing.md).
+
+<!-- Superseded 12 Dec 2026: the paragraph above said "publishing 0.4.4 to PyPI is pending" (and, on 11 Dec, that 0.4.3 was the latest release). -->
 
 Proving Ground runs an agent or robot policy against **versioned, seeded scenario suites** and
 writes a reproducible **Scorecard**: task success, safety violations by rule and severity,
@@ -38,5 +40,6 @@ transparency-log proofs, OpenTimestamps anchor checks, `pg trust witness`) are s
 keys (the pinned keyset is still empty); see the [roadmap](roadmap.md).
 *(Superseded 7 Dec 2026: earlier text read "Coming, not shipped: a trust layer for hosted results".)*
 
-Status: **alpha (v0.4.3)**. Scoring, SAI and the domain contracts are drafts and may change
+<!-- Superseded 12 Dec 2026: status read "alpha (v0.4.3)". -->
+Status: **alpha (v0.4.4)**. Scoring, SAI and the domain contracts are drafts and may change
 before 1.0; all thresholds are placeholders pending expert review.
